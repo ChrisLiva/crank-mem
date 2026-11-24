@@ -130,6 +130,37 @@ function unreadable(file: string, d: { records: number; messages: number }): boo
   return d.records === 0 && d.messages > 0 && fs.statSync(file).size > PARK_SIZE;
 }
 
+/**
+ * `crank-mem upkeep-job <root>`: the store's upkeep with no digest before it, for proposals and stale
+ * flags that the last digest left inside the consolidation window. Exit 1 asks the daemon to hold the project.
+ */
+export async function runUpkeep(args: string[]): Promise<number> {
+  const root = args[0];
+  if (root === undefined) {
+    console.error(COMMANDS["upkeep-job"].usage);
+    return 1;
+  }
+  if (readStopState() !== null || !loadConfig(path.join(root, CRANK_DIR)).digest) return 0;
+  const { flags } = parseArgs(args.slice(1), COMMANDS["upkeep-job"].value);
+  const opened = openStoreForWrite(root);
+  if (opened.status !== "open") return 1;
+  const memory = opened.memory;
+  try {
+    await embedPending(memory);
+    maintainQuietly(memory);
+    await consolidate(root, memory, {
+      timeoutMs: positive(flags["run-timeout-ms"], RUN_TIMEOUT_MS),
+      everyMs: positive(flags["consolidate-every-ms"], CONSOLIDATE_EVERY_MS),
+    });
+    return 0;
+  } catch (err) {
+    console.error(`crank-mem: consolidation failed (${errorMessage(err)})`);
+    return 1;
+  } finally {
+    memory.close();
+  }
+}
+
 /** The entry's share with each fallback no owning store holds added to its observations. */
 function keptFallbacks(share: EntryShare, held: Set<string>): EntryShare {
   const lost = share.fallbacks.filter((f) => !f.owners.some((o) => held.has(o)));

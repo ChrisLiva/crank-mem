@@ -16,6 +16,7 @@ import {
   readDaemon,
   runCli,
   runHook,
+  seedMemory,
   setMtime,
   spoolFiles,
   startDaemon,
@@ -46,7 +47,12 @@ import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import { openCodeDb, pendingCount, refreshFileFacts } from "../src/hooks/lib/code-db.ts";
 import { loadConfig } from "../src/hooks/lib/config.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
-import { okStream, refusalStream, status500Stream } from "./fixtures/claude-scenarios.ts";
+import {
+  okStream,
+  okStreamOf,
+  refusalStream,
+  status500Stream,
+} from "./fixtures/claude-scenarios.ts";
 import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
 import {
   claudePostWrite,
@@ -980,6 +986,46 @@ describe("mid-session digests", () => {
     daemon(MID, e);
     await waitFor(() => e.fake.calls().length === 1, 10_000);
     expect(e.fake.calls()[0]!.startMs - t1).toBeGreaterThanOrEqual(600);
+  }, 30_000);
+});
+
+describe("daemon upkeep", () => {
+  const DECIDES: FakeScenario = {
+    lines: okStreamOf({
+      edits: [],
+      proposals: [{ id: 1, verdict: "rejected", reason: "r" }],
+      stale: [],
+    }),
+  };
+
+  /** A registered project with digests on, or off, whose store holds one pending proposal and no spool entry. */
+  function waitingProject(e: Env, digest = true): string {
+    const root = digest ? digestProject({}, temps) : makeCrankProject();
+    if (!digest) temps.push(root);
+    seedMemory(root, [], { proposals: [{ kind: "memory", bullet: "- **Lock**: retries." }] });
+    withEnv({ CRANK_HOME: e.home }, () => registerProject(root));
+    return root;
+  }
+
+  const pendingProposals = (root: string, e: Env) =>
+    /\n  proposals: +(\d+)\n/.exec(runCli(root, ["stats"], { CRANK_HOME: e.home }).stdout)?.[1];
+
+  test("a store with a pending proposal and no spool entry is consolidated, and a failed run keeps the daemon alive for the next window", async () => {
+    const e = setup([FAIL, DECIDES]);
+    const root = waitingProject(e);
+    const d = daemon(["--idle-ms", "1", "--sweep-ms", "50", "--consolidate-every-ms", "500"], e);
+    expect(await within(d.exited, 30_000)).toBe(0);
+    expect(e.fake.calls().length).toBe(2);
+    expect(pendingProposals(root, e)).toBe("0");
+  }, 40_000);
+
+  test("a project with digests off is left alone", async () => {
+    const e = setup([DECIDES]);
+    const root = waitingProject(e, false);
+    const d = daemon(["--idle-ms", "1", "--sweep-ms", "50", "--consolidate-every-ms", "1"], e);
+    expect(await within(d.exited, 15_000)).toBe(0);
+    expect(e.fake.calls().length).toBe(0);
+    expect(pendingProposals(root, e)).toBe("1");
   }, 30_000);
 });
 

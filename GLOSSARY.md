@@ -245,7 +245,7 @@ Said only of an observation that carries a stale flag.
 _Avoid_: Stale code graph (say behind), stale hooks (say drift), stale hash (say outdated)
 
 **Consolidation**:
-The pass after a digest that checks pending proposals, stale flags and affected bullets against the code, then edits the cerebrum.
+The pass after a digest, or once the daemon finds one due, that checks pending proposals, stale flags and affected bullets against the code, then edits the cerebrum.
 _Avoid_: Cleanup, compaction, merge
 
 **Upkeep**:

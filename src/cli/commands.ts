@@ -6,7 +6,7 @@ import { cliVersion } from "./version.ts";
 // Flags kept out of `usage` exist for tests and stay unlisted.
 
 export interface CommandSpec {
-  /** The line in the command list; absent for the internal daemon, job and graph-job. */
+  /** The line in the command list; absent for the internal daemon, job, upkeep-job and graph-job. */
   summary?: string;
   usage: string;
   /** Flags that take the next argument as their value. */
@@ -157,11 +157,24 @@ export const COMMANDS = {
   },
   daemon: {
     usage: "Usage: crank-mem daemon (internal: Stop and SessionEnd start it)",
-    value: ["sweep-ms", "idle-ms", "retry-ms", "retry-cap-ms", "run-timeout-ms", "mid-session-ms"],
+    value: [
+      "sweep-ms",
+      "idle-ms",
+      "retry-ms",
+      "retry-cap-ms",
+      "run-timeout-ms",
+      "mid-session-ms",
+      "consolidate-every-ms",
+    ],
     bool: ["once"],
   },
   job: {
     usage: "Usage: crank-mem job <stem> (internal: the daemon runs it)",
+    value: ["run-timeout-ms", "consolidate-every-ms"],
+    bool: [],
+  },
+  "upkeep-job": {
+    usage: "Usage: crank-mem upkeep-job <root> (internal: the daemon runs it)",
     value: ["run-timeout-ms", "consolidate-every-ms"],
     bool: [],
   },

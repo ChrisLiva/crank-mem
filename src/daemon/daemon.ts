@@ -20,7 +20,9 @@ import {
   readJsonObject,
 } from "../hooks/lib/config.ts";
 import { GRAPH_READ_BUSY_MS, openCodeDb, pendingCount } from "../hooks/lib/code-db.ts";
+import { CEREBRUM_FILE } from "../hooks/lib/cerebrum-files.ts";
 import { trySteal } from "../hooks/lib/lock.ts";
+import { readStoreSync } from "../hooks/lib/memory.ts";
 import { installedStores } from "../hooks/lib/registry.ts";
 import {
   DAEMON_FILE,
@@ -39,12 +41,14 @@ import {
   readStopState,
   writeJsonAtomic,
 } from "../hooks/lib/user-state.ts";
+import { CONSOLIDATE_EVERY_MS } from "./consolidate.ts";
 import { RUN_TIMEOUT_MS } from "./gateway.ts";
 
 // `crank-mem daemon`: one per user, owning <crank home>/daemon.json. Each sweep
 // heartbeats, prunes the spool and starts at most one child, across every
 // project: `crank-mem graph-job` for a project with unparsed files, else
-// `crank-mem job` for a spool entry. The first sweep starts a release check when one is due;
+// `crank-mem job` for a spool entry, else `crank-mem upkeep-job` for a store whose
+// consolidation is due. The first sweep starts a release check when one is due;
 // in auto mode an installed copy runs `self-update` (or `upgrade --all` for
 // lagging projects) as that one child, between digest jobs. Hooks start it
 // through ensureDaemon; it exits when idle, stopped, upgraded, or replaced by
@@ -67,6 +71,7 @@ type Options = {
   retryCapMs: number;
   runTimeoutMs: number | null;
   midSessionMs: number;
+  consolidateEveryMs: number;
   once: boolean;
 };
 
@@ -82,6 +87,7 @@ export async function run(args: string[]): Promise<number> {
         ? null
         : positive(flags["run-timeout-ms"], RUN_TIMEOUT_MS),
     midSessionMs: positive(flags["mid-session-ms"], MID_SESSION_MS),
+    consolidateEveryMs: positive(flags["consolidate-every-ms"], CONSOLIDATE_EVERY_MS),
     once: flags.once === true,
   };
   ensureCrankHome();
@@ -207,17 +213,18 @@ class Daemon {
       return "continue";
     }
     if (this.stopping) return "exit";
-    if (readSpool().length > 0) this.busySince = Date.now();
+    if (readSpool().length > 0 || this.upkeepWaits()) this.busySince = Date.now();
     else if (Date.now() - this.busySince >= this.opts.idleMs) return "exit";
     return "continue";
   }
 
-  /** Starts at most one child, in order: an update, a graph parse (code before the next digest), the next digest. */
+  /** Starts at most one child, in order: an update, a graph parse (code before the next digest), the next digest, a due upkeep. */
   private startWork(): void {
     if (this.stopping || this.job !== null) return;
     this.startAuto();
     if (this.job === null) this.startGraph();
     if (this.job === null) this.startNext();
+    if (this.job === null) this.startUpkeep();
   }
 
   /** On the first sweep, start the release check when one is due, without waiting for it. */
@@ -260,6 +267,35 @@ class Daemon {
     }
   }
 
+  /** Start `upkeep-job` for the first installed store whose consolidation is due and has no hold. */
+  private startUpkeep(): void {
+    const now = Date.now();
+    for (const { root } of installedStores()) {
+      const key = `upkeep:${root}`;
+      if ((this.holds.get(key)?.untilMs ?? 0) > now) continue;
+      if (upkeepState(root, this.opts.consolidateEveryMs, now) !== "due") continue;
+      const argv = ["upkeep-job", root, ...this.jobFlags()];
+      this.startChild(REPO_ROOT, argv, (code) => this.settle(key, code));
+      return;
+    }
+  }
+
+  /** True while a store's pending work waits out its consolidation window, which keeps an idle daemon alive to run it. */
+  private upkeepWaits(): boolean {
+    const now = Date.now();
+    return installedStores().some(
+      ({ root }) => upkeepState(root, this.opts.consolidateEveryMs, now) === "waiting",
+    );
+  }
+
+  /** The daemon's own timing flags, passed on to a job. */
+  private jobFlags(): string[] {
+    const flags = ["--consolidate-every-ms", String(this.opts.consolidateEveryMs)];
+    if (this.opts.runTimeoutMs !== null)
+      flags.push("--run-timeout-ms", String(this.opts.runTimeoutMs));
+    return flags;
+  }
+
   /** Entries whose transcript is gone have nothing left to digest; the rest open their mid-session window on first sight. */
   private pruneSpool(): void {
     const seenMs = Date.now();
@@ -282,10 +318,9 @@ class Daemon {
   }
 
   private startJob(stem: string): void {
-    const argv = ["job", stem];
-    if (this.opts.runTimeoutMs !== null)
-      argv.push("--run-timeout-ms", String(this.opts.runTimeoutMs));
-    this.startChild(REPO_ROOT, argv, (code) => this.settle(stem, code));
+    this.startChild(REPO_ROOT, ["job", stem, ...this.jobFlags()], (code) =>
+      this.settle(stem, code),
+    );
   }
 
   /** Runs `<root>/bin/crank-mem ...argv` as the daemon's one job; `onEnd` gets its exit code, null when it could not start. */
@@ -332,6 +367,22 @@ function hasPending(root: string): boolean {
   } finally {
     opened.db.close();
   }
+}
+
+/**
+ * Where a project's consolidation stands when no digest is coming: "due" when its store holds a pending
+ * proposal or an unreviewed stale flag and no run started within `everyMs`, "waiting" inside that window,
+ * null when nothing waits, digests are off, or the project has no cerebrum to edit.
+ */
+function upkeepState(root: string, everyMs: number, now: number): "due" | "waiting" | null {
+  const crankDir = path.join(root, CRANK_DIR);
+  if (!loadConfig(crankDir).digest || !fs.existsSync(path.join(crankDir, CEREBRUM_FILE)))
+    return null;
+  const read = readStoreSync(root, (memory) => memory.pending(1));
+  if (read.status !== "open") return null;
+  const { proposals, stale, lastStartMs } = read.value;
+  if (proposals.length + stale.length === 0) return null;
+  return lastStartMs !== null && now - lastStartMs < everyMs ? "waiting" : "due";
 }
 
 /** Drop files under <crank home>/seen/ older than 7 days. */

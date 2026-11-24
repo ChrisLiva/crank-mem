@@ -172,7 +172,9 @@ history leave flagged observations out; `crank-mem search --stale` includes
 them, and `crank-mem get` shows the flag.
 
 After a digest, consolidation runs when the project has a `cerebrum.md` and
-something waits for it, at most once every 2 hours per project. It reads
+something waits for it, at most once every 2 hours per project. When a digest
+lands inside that window, the daemon stays up and runs the consolidation once
+the window passes, with no further session needed. It reads
 `cerebrum.md`, up to 20 pending proposals, up to 20 stale flags not yet
 reviewed, and the bullets whose cited files changed since the last consolidation
 that succeeded (before one, since the bullet's own date) and, until the first one succeeds,
