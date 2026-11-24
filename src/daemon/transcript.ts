@@ -8,13 +8,14 @@ import { redact, stripBlocks } from "./redact.ts";
 /**
  * `paths`: the paths the delta's tool calls name, each once, in first-seen order; absolute when the call's
  * record carries its `cwd`, else as written. `cwd`: the directory the session started in, or null when no
- * record carries one.
+ * record carries one. `messages`: the covered records that carry a `message`, conversation or not.
  */
 export type Distilled = {
   text: string;
   next: Position | null;
   truncated: boolean;
   records: number;
+  messages: number;
   paths: string[];
   cwd: string | null;
 };
@@ -72,6 +73,7 @@ export function distill(file: string, after: Position | null, maxChars: number):
     next,
     truncated,
     records,
+    messages: covered.filter((r) => isObj(r.message)).length,
     paths: [...paths],
     cwd: typeof cwd === "string" ? cwd : null,
   };

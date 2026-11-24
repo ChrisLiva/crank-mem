@@ -130,7 +130,15 @@ describe("after", () => {
   });
 
   test("after the last record, or in an empty file, gives nothing", () => {
-    const nothing = { text: "", next: null, truncated: false, records: 0, paths: [], cwd: null };
+    const nothing = {
+      text: "",
+      next: null,
+      truncated: false,
+      records: 0,
+      messages: 0,
+      paths: [],
+      cwd: null,
+    };
     expect(distill(FIXTURE, pos(29), 400_000)).toEqual(nothing);
     const file = path.join(tempDir(), "empty.jsonl");
     fs.writeFileSync(file, "");
@@ -147,6 +155,7 @@ describe("maxChars", () => {
       next: pos(2),
       truncated: true,
       records: 2,
+      messages: 3,
       paths: [],
       cwd: null,
     });

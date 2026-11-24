@@ -37,7 +37,10 @@ import { distill } from "./transcript.ts";
 export const MAX_DELTA_CHARS = 400_000;
 export const MIN_DELTA_CHARS = 2_000;
 
-/** A file this small can hold a short session; a larger one with no conversation record is not a transcript. */
+/**
+ * A file this small can hold a short session. A larger one whose message records include no conversation
+ * record is one the reader cannot follow; with no message record at all, the session closed before its first turn.
+ */
 const PARK_SIZE = 4096;
 
 /** Rows embedded per digest; rows past it wait for the next digest in the repo. */
@@ -83,7 +86,7 @@ async function digest(
   const { timeoutMs } = opts;
   const pos = memory.position(stem);
   const d = distill(entry.transcriptPath, pos, MAX_DELTA_CHARS);
-  if (pos === null && fs.statSync(entry.transcriptPath).size > PARK_SIZE && d.records === 0) {
+  if (pos === null && unreadable(entry.transcriptPath, d)) {
     settleEntry(stem, entry.updatedAt, "park");
     return 0;
   }
@@ -121,6 +124,10 @@ async function digest(
     for (const store of written) if (store.memory !== memory) store.memory.close();
   }
   return 0;
+}
+
+function unreadable(file: string, d: { records: number; messages: number }): boolean {
+  return d.records === 0 && d.messages > 0 && fs.statSync(file).size > PARK_SIZE;
 }
 
 /** The entry's share with each fallback no owning store holds added to its observations. */

@@ -341,15 +341,32 @@ describe("digest job (black-box)", () => {
         .status,
     ).toBe(0);
 
-    // Over 4096 bytes with no conversation record: parked.
-    const attachment = JSON.stringify({ type: "attachment", text: "" });
+    // Over 4096 bytes whose only message records are none the reader knows: parked.
+    const turn = JSON.stringify({ type: "turn", message: { role: "user", content: "" } });
     const junkLine =
-      JSON.stringify({ type: "attachment", text: "x".repeat(100 - attachment.length - 1) }) + "\n";
+      JSON.stringify({
+        type: "turn",
+        message: { role: "user", content: "x".repeat(100 - turn.length - 1) },
+      }) + "\n";
     expect(junkLine.length).toBe(100);
     const junk = journey(digestProject({}, temps), scenarios, { transcript: junkLine.repeat(50) });
     expect(junk.job.status).toBe(0);
     expect(junk.spool).toEqual(["parked"]);
     expect(fs.readdirSync(path.join(junk.home, "spool/parked"))).toEqual(["s1.json"]);
+
+    // Over 4096 bytes of hook output and no message record, a session closed before its first turn: entry deleted.
+    const hookLine =
+      JSON.stringify({
+        type: "attachment",
+        attachment: { type: "hook_success", stdout: "x".repeat(60) },
+      }) + "\n";
+    const noTurn = journey(digestProject({}, temps), scenarios, {
+      transcript: hookLine.repeat(50),
+    });
+    expect(hookLine.length * 50).toBeGreaterThan(4096);
+    expect(noTurn.job.status).toBe(0);
+    expect(noTurn.spool).toEqual([]);
+    expect(noTurn.fake.calls().length).toBe(0);
 
     // The transcript is gone: entry deleted.
     const gone = journey(digestProject({}, temps), scenarios, { skipJob: true });
