@@ -68,6 +68,31 @@ function writeSignal(transcriptPath: string, projectRoot: string, ended: boolean
   writeJsonAtomic(path.join(spoolDir(), stem + EXT), entry);
 }
 
+/**
+ * Queue a finished transcript that no hook signalled, sorted among the waiting entries by `updatedAt`.
+ * False when the session already has an entry, waiting or parked.
+ */
+export function queueTranscript(
+  transcriptPath: string,
+  projectRoot: string,
+  updatedAt: number,
+): boolean {
+  const stem = transcriptStem(transcriptPath);
+  if (!stem) return false;
+  ensureCrankHome();
+  const name = stem + EXT;
+  if ([spoolDir(), parkedDir()].some((dir) => fs.existsSync(path.join(dir, name)))) return false;
+  const entry: SpoolEntry = {
+    transcriptPath,
+    projectRoot,
+    agent: "claude",
+    ended: true,
+    updatedAt,
+  };
+  writeJsonAtomic(path.join(spoolDir(), name), entry);
+  return true;
+}
+
 /** The hooks' entry point: write the session's spool entry when the project turned digests on. Never throws. */
 export function signalDigest(
   payload: HookPayload,

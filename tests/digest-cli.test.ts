@@ -2,7 +2,18 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { git, gitCommit, makeCrankHome, runCli, runHook, spoolFiles } from "./helpers.ts";
+import {
+  git,
+  gitCommit,
+  makeCrankHome,
+  makeProject,
+  runCli,
+  runHook,
+  seedMemory,
+  setMtime,
+  spoolFiles,
+  stopDigests,
+} from "./helpers.ts";
 import { initedCopy } from "./release-fixtures.ts";
 import { claudeStop } from "./fixtures/payloads.ts";
 import { defaultConfig } from "../src/hooks/lib/config.ts";
@@ -79,6 +90,102 @@ describe("digest on|off", () => {
       expect(run.stdout).toBe("");
     }
     expect(fs.readFileSync(path.join(root, ".crank/config.json"), "utf-8")).toBe(before);
+  });
+});
+
+describe("sessions from before digests were on", () => {
+  const DAY = 86_400_000;
+  const QUEUED = (n: number) =>
+    `crank-mem: queued ${n} earlier session${n === 1 ? "" : "s"} from the last 7 days.\n`;
+
+  /** A Claude config dir holding `root`'s transcript folder, and a writer of one transcript there. */
+  function claudeHome(root: string) {
+    const dir = tempDir("crank-claude-");
+    const folder = path.join(dir, "projects", fs.realpathSync(root).replace(/[^A-Za-z0-9]/g, "-"));
+    fs.mkdirSync(folder, { recursive: true });
+    const session = (stem: string, ageMs: number, cwd = fs.realpathSync(root)): string => {
+      const file = path.join(folder, `${stem}.jsonl`);
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ type: "mode", mode: "normal" }) +
+          "\n" +
+          JSON.stringify({
+            type: "user",
+            uuid: stem,
+            cwd,
+            message: { role: "user", content: "hi" },
+          }) +
+          "\n",
+      );
+      setMtime(file, Date.now() - ageMs);
+      return file;
+    };
+    return { dir, session };
+  }
+
+  const entryOf = (home: string, stem: string) =>
+    JSON.parse(fs.readFileSync(path.join(home, "spool", `${stem}.json`), "utf8"));
+
+  test("digest on queues the last 7 days' undigested sessions of this project, oldest first, once", () => {
+    const root = initedCopy();
+    const home = makeCrankHome();
+    stopDigests(home);
+    const claude = claudeHome(root);
+    const newer = claude.session("newer", 60_000);
+    const older = claude.session("older", 2 * DAY);
+    claude.session("ancient", 8 * DAY);
+    claude.session("elsewhere", 60_000, "/somewhere/else");
+    claude.session("digested", DAY);
+    seedMemory(root, [], { session: "digested" });
+    const waiting = claude.session("waiting", DAY);
+    fs.mkdirSync(path.join(home, "spool"), { recursive: true });
+    const signalled = JSON.stringify({ transcriptPath: waiting, projectRoot: root, ended: false });
+    fs.writeFileSync(path.join(home, "spool/waiting.json"), signalled);
+
+    const env = { CRANK_HOME: home, CLAUDE_CONFIG_DIR: claude.dir };
+    const before = Date.now();
+    const on = runCli(root, ["digest", "on"], env);
+    expect(on.status).toBe(0);
+    expect(on.stdout).toBe(ON + QUEUED(2));
+    expect(spoolFiles(home).sort()).toEqual(["newer.json", "older.json", "waiting.json"]);
+    expect(fs.readFileSync(path.join(home, "spool/waiting.json"), "utf8")).toBe(signalled);
+    const [first, second] = [entryOf(home, "older"), entryOf(home, "newer")];
+    expect(first).toEqual({
+      transcriptPath: older,
+      projectRoot: fs.realpathSync(root),
+      agent: "claude",
+      ended: true,
+      updatedAt: expect.any(Number),
+    });
+    expect(second.transcriptPath).toBe(newer);
+    expect(first.updatedAt).toBeGreaterThanOrEqual(before);
+    expect(second.updatedAt).toBeGreaterThan(first.updatedAt);
+
+    expect(runCli(root, ["digest", "on"], env).stdout).toBe(ON);
+  });
+
+  test("init --digest on turns digests on and queues; without it init leaves them off and names the command", () => {
+    const { root } = makeProject();
+    const home = makeCrankHome();
+    stopDigests(home);
+    const claude = claudeHome(root);
+    claude.session("before-init", 60_000);
+    const env = { CRANK_HOME: home, CLAUDE_CONFIG_DIR: claude.dir };
+    const on = runCli(root, ["init", "--yes", "--codex", "skip", "--digest", "on"], env);
+    expect(on.status).toBe(0);
+    expect(on.stdout).toContain(ON + QUEUED(1));
+    expect(JSON.parse(fs.readFileSync(localConfigPath(root), "utf-8"))).toEqual({ digest: true });
+    expect(spoolFiles(home)).toEqual(["before-init.json"]);
+
+    const plain = makeProject();
+    const off = runCli(plain.root, ["init", "--yes", "--codex", "skip"]);
+    expect(off.status).toBe(0);
+    expect(off.stdout).toContain("crank-mem digest on");
+    expect(fs.existsSync(localConfigPath(plain.root))).toBe(false);
+
+    const bad = runCli(makeProject().root, ["init", "--yes", "--digest", "maybe"]);
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toBe("crank-mem: invalid --digest maybe (expected: on | off)\n");
   });
 });
 

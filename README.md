@@ -89,7 +89,7 @@ Requires bun, or node >= 23.6 (runs TypeScript directly).
 
 - `crank-mem init` — wire hooks into `.claude`/`.codex`, add the `Bash(crank-mem search *)`, `Bash(crank-mem timeline *)`, `Bash(crank-mem get *)`, `Bash(crank-mem outline *)`, `Bash(crank-mem unfold *)`, `Bash(crank-mem callers *)`, `Bash(crank-mem callees *)`, `Bash(crank-mem impact *)` and `Bash(crank-mem anatomy *)` allow rules to the Claude settings file so agents run the recall and code-reading commands without a prompt, seed `.crank/` with the project named after its folder (`-2`, `-3`, … added when another installed project has that name; set `name` in `.crank/config.json` to change it), record every file in `.crank/code.db` and start the daemon that parses them; removes crank hooks from the other Claude settings file
 - `crank-mem scan` — bring `.crank/code.db` current: record every indexable file, then parse every file that awaits a parse, with a `crank-mem: parsing N/M files…` line on stderr every 200 files. It deletes and rebuilds a store that is corrupt, at another schema version or unreadable, and fails with the OS error when it cannot delete one
-- `crank-mem digest on|off|resume` — turn background digests on or off for this checkout, a switch kept in the gitignored `.crank/config.local.json`; `resume` clears a stop and restarts the daemon
+- `crank-mem digest on|off|resume` — turn background digests on or off for this checkout, a switch kept in the gitignored `.crank/config.local.json`; `resume` clears a stop and restarts the daemon; `on` also queues the Claude Code sessions started in the project root in the last 7 days that have no digest yet. `crank-mem init` asks whether to turn digests on (`--digest on|off`; `--yes` leaves them off)
 - `crank-mem search <query>` — search stored memory by meaning or keyword (`--limit`, `--type`, `--since YYYY-MM-DD`, `--file`, `--project <name>` to search only that project's store, and `--stale` to include observations flagged stale, marked `[stale]`); keyword only until `setup` has run
 - `crank-mem timeline <id>` — the observations around one id (`--depth`)
 - `crank-mem get <id...>` — print stored observations in full, with the date and reason of a stale flag
@@ -143,7 +143,10 @@ readable `memory.db` or digests are running, a recall pointer to
 
 `crank-mem digest on` turns digests on for a checkout of a project. It writes
 the switch to the gitignored `.crank/config.local.json`, so a teammate's checkout
-or a linked worktree stays off until someone runs it there. Claude Code's Stop and
+or a linked worktree stays off until someone runs it there. It also queues the
+sessions that ran before the switch: each Claude Code transcript from the last 7
+days whose session started in the project root and that the store holds no digest
+of. Claude Code's Stop and
 SessionEnd hooks then write the session's entry into a per-user spool under
 `~/.crank` (or `$CRANK_HOME`), which crank-mem creates at mode 0700; a
 directory that already exists keeps its mode. They also start a small detached

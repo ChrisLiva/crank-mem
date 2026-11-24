@@ -20,6 +20,7 @@ import {
 import { isInstalled } from "../hooks/lib/owner.ts";
 import { unusedName } from "../hooks/lib/registry.ts";
 import { startParsing, writeFileFacts } from "./scan.ts";
+import { digestsTurnedOn } from "./digest.ts";
 
 function detectRuntime(): CrankConfig["runtime"] | null {
   if (spawnSync("bun", ["--version"], { stdio: "ignore" }).status === 0) return "bun";
@@ -36,6 +37,7 @@ const CHOICE_FLAGS = [
   ["git", ["commit", "ignore", "exclude"]],
   ["codex", ["merge", "skip"]],
   ["codex-trust", ["write", "skip"]],
+  ["digest", ["on", "off"]],
 ] as const;
 
 type Flags = Record<string, string | boolean>;
@@ -65,7 +67,7 @@ async function askChoices(
   flags: Flags,
   yes: boolean,
   root: string,
-): Promise<{ gitMode: CrankConfig["git"]; codexMode: string; codexTrust: string }> {
+): Promise<{ gitMode: CrankConfig["git"]; codexMode: string; codexTrust: string; digest: string }> {
   const gitMode = await flagOr(flags.git, yes, "exclude", () =>
     choose("Track .crank/ in git?", ["commit", "ignore", "exclude"] as const, "exclude"),
   );
@@ -83,7 +85,14 @@ async function askChoices(
   const codexTrust = await flagOr(flags["codex-trust"], yes, "skip", () =>
     choose("Write Codex trusted_hash entries to ~/.codex/config.toml?", ["write", "skip"], "skip"),
   );
-  return { gitMode, codexMode, codexTrust };
+  const digest = await flagOr(flags.digest, yes, "off", () =>
+    choose(
+      "Digest finished sessions into memory? Runs `claude -p` on your Claude login.",
+      ["on", "off"],
+      "off",
+    ),
+  );
+  return { gitMode, codexMode, codexTrust, digest };
 }
 
 function codexChoiceFor(codexMode: string, codexTrust: string): CodexChoice {
@@ -149,7 +158,7 @@ export async function run(args: string[]): Promise<number> {
     return 1;
   }
 
-  const { gitMode, codexMode, codexTrust } = await askChoices(flags, yes, root);
+  const { gitMode, codexMode, codexTrust, digest } = await askChoices(flags, yes, root);
   const adrPath = typeof flags.adr === "string" ? flags.adr : "docs/adr";
 
   const config: CrankConfig & { codex: CodexChoice } = {
@@ -161,6 +170,7 @@ export async function run(args: string[]): Promise<number> {
     clone_root: toolRoot(),
     codex: codexChoiceFor(codexMode, codexTrust),
     name: unusedName(root),
+    digest: digest === "on",
   };
 
   const result = installAll(root, crankDir, config);
@@ -171,6 +181,8 @@ export async function run(args: string[]): Promise<number> {
   console.log(`  indexed ${files} files → .crank/code.db`);
   printReport(installed);
   console.log(`Next: start a Claude Code session here — project memory injects at session start.`);
+  if (config.digest) await digestsTurnedOn(root);
+  else console.log("Optional: digest finished sessions into memory — crank-mem digest on");
   console.log(`Optional: install the audit skill — npx skills add ChrisLiva/crank-mem`);
   return 0;
 }

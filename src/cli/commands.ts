@@ -23,8 +23,8 @@ export const COMMANDS = {
   init: {
     summary: "Wire hooks into this project and run the first scan",
     usage:
-      "Usage: crank-mem init [--yes] [--git commit|ignore|exclude] [--adr <dir>] [--codex merge|skip] [--codex-trust write|skip]",
-    value: ["git", "adr", "codex", "codex-trust"],
+      "Usage: crank-mem init [--yes] [--git commit|ignore|exclude] [--adr <dir>] [--codex merge|skip] [--codex-trust write|skip] [--digest on|off]",
+    value: ["git", "adr", "codex", "codex-trust", "digest"],
     bool: ["yes"],
   },
   scan: { summary: "Full index rebuild", usage: "Usage: crank-mem scan", value: [], bool: [] },
