@@ -46,7 +46,7 @@ function snapshot(root: string): Record<string, Buffer | null> {
   );
 }
 
-test("prints files, import edges, the import specifier share and the resolved call share of each registered project, and writes nothing", () => {
+test("prints files, import edges, the import specifier share and the resolved call share of each registered project, then the pooled edit push follow-through, and writes nothing", () => {
   const home = makeCrankHome();
   const root = fs.realpathSync(initedCopy(FILES));
   buildGraph(root);
@@ -58,12 +58,44 @@ test("prints files, import edges, the import specifier share and the resolved ca
   });
   const name = projectName(root);
   const brokenName = projectName(broken);
+  const actor = { v: 1, agent: "claude", session: "s1" };
+  const symbol = (name: string, arm: string, file: string) => ({
+    name,
+    arm,
+    files: [file],
+    skip: null,
+  });
+  const planted = [
+    {
+      ts: 1,
+      channel: "edit-push",
+      path: "src/main.ts",
+      skip: null,
+      symbols: [symbol("run", "shown", "src/util.ts"), symbol("local", "silent", "src/a.ts")],
+    },
+    {
+      ts: 2,
+      channel: "file-history",
+      tool: "Read",
+      shown: [],
+      empty: [],
+      seen: ["src/util.ts"],
+      cut: [],
+      bytes: 1,
+    },
+  ];
+  fs.writeFileSync(
+    path.join(root, ".crank", "usage.jsonl"),
+    planted.map((l) => JSON.stringify({ ...actor, ...l }) + "\n").join(""),
+  );
   const before = snapshot(root);
   const run = metrics(home);
   expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: "" });
   expect(run.stdout).toContain(
     `${name}\n  files 7\n  import edges 2\n  import specifiers 2 of 3 (67%)\n  resolved calls 2 of 3 (67%)\n`,
   );
+  expect(run.stdout).toContain("edit push: shown 1 of 1 (100%), silent 0 of 1 (0%)\n");
+  expect(run.stdout).not.toContain("keep rule");
   expect(run.stdout).toContain(`${brokenName}: code graph not readable\n`);
   expect(snapshot(root)).toEqual(before);
 });

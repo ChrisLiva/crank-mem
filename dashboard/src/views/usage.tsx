@@ -165,6 +165,27 @@ function Shares({ metrics: m }: { metrics: UsageMetrics }) {
   return (
     <div className="grid gap-3">
       <RecallShares metrics={m} />
+      <EditShares metrics={m} />
+    </div>
+  );
+}
+
+function EditShares({ metrics: m }: { metrics: UsageMetrics }) {
+  const { shown, silent } = m.editFollowThrough;
+  const share = (arm: { symbols: number; followed: number }) =>
+    percent(arm.symbols === 0 ? null : arm.followed / arm.symbols);
+  return (
+    <div className={STAT_GRID}>
+      <Stat
+        label="Edit follow-through"
+        value={share(shown)}
+        detail={`${shown.symbols.toLocaleString()} pushed symbols`}
+      />
+      <Stat
+        label="Silent arm"
+        value={share(silent)}
+        detail={`${silent.symbols.toLocaleString()} withheld symbols`}
+      />
     </div>
   );
 }

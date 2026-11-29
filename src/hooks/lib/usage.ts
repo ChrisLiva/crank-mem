@@ -218,6 +218,8 @@ function isUsageLine(line: unknown): line is UsageLine {
     case "file-history":
       return (
         isStrings(line.empty) &&
+        isStrings(line.seen) &&
+        isStrings(line.cut) &&
         Array.isArray(line.shown) &&
         line.shown.every((s) => isObj(s) && typeof s.path === "string" && isIds(s.ids))
       );

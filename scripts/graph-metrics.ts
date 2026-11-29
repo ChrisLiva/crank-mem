@@ -1,6 +1,6 @@
 // `bun scripts/graph-metrics.ts`: print each registered project's code-graph figures:
 // its file and import-edge counts, how many import specifiers that name a repo file resolve,
-// and how many named-in-project call sites resolve.
+// and how many named-in-project call sites resolve, then one pooled line for the edit push.
 // A dev script: it reads every `code.db` and writes nothing.
 
 import * as fs from "node:fs";
@@ -12,6 +12,8 @@ import { CRANK_DIR, loadConfig } from "../src/hooks/lib/config.ts";
 import { specifierShare } from "../src/hooks/lib/imports.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { installedStores } from "../src/hooks/lib/registry.ts";
+import { readUsage, type UsageLine } from "../src/hooks/lib/usage.ts";
+import { editFollowThrough } from "../src/cli/usage-metrics.ts";
 
 const TOP_LEVEL_SYMBOLS = `SELECT id, path, parent_id AS parentId, qualified_name AS qualified, name,
   kind, start_line AS start, end_line AS end FROM symbols WHERE parent_id IS NULL`;
@@ -75,9 +77,37 @@ function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
   ];
 }
 
-for (const { root } of installedStores()) {
+/** The pooled edit-push line, and the keep rule once each arm holds this many symbols. */
+const KEEP_MIN_SYMBOLS = 100;
+const KEEP_MIN_POINTS = 10;
+
+function editPushLines(lines: UsageLine[]): string[] {
+  const { shown, silent } = editFollowThrough(lines);
+  const arm = (a: { symbols: number; followed: number }) =>
+    `${a.followed} of ${a.symbols} (${percent(a.followed, a.symbols)})`;
+  const out = [`edit push: shown ${arm(shown)}, silent ${arm(silent)}`];
+  if (shown.symbols >= KEEP_MIN_SYMBOLS && silent.symbols >= KEEP_MIN_SYMBOLS) {
+    const points = Math.round(
+      (100 * shown.followed) / shown.symbols - (100 * silent.followed) / silent.symbols,
+    );
+    out.push(
+      `keep rule: shown minus silent = ${points} points (keep at ${KEEP_MIN_POINTS} or more)`,
+    );
+  }
+  return out;
+}
+
+const stores = installedStores();
+for (const { root } of stores) {
   const name = projectName(root);
   const lines = readCodeDb(root, (db) => (db === null ? null : figureLines(db, root)));
   if (lines === null) console.log(`${name}: code graph not readable`);
   else console.log([name, ...lines.map((line) => `  ${line}`)].join("\n"));
 }
+
+// A session's follow can land in another store, so the figure pools every store's lines.
+console.log(
+  editPushLines(
+    stores.flatMap(({ storeDir }) => readUsage(storeDir)).sort((a, b) => a.ts - b.ts),
+  ).join("\n"),
+);

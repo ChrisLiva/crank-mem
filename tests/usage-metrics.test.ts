@@ -257,6 +257,59 @@ describe("usageMetrics (in-process)", () => {
     expect(metricsOf(lines, 7, true).surfacedFollowThrough).toBe(0.5);
   });
 
+  test("edit follow-through counts pushed and withheld symbols whose files the session then read or edited", () => {
+    const T = NOW - D;
+    const line = (ts: number, session: string | null, rest: object, agent = "claude") => ({
+      v: 1,
+      agent,
+      session,
+      ts,
+      ...rest,
+    });
+    const push = (ts: number, session: string, path: string, symbols: object[], agent = "claude") =>
+      line(ts, session, { channel: "edit-push", path, skip: null, symbols }, agent);
+    const symbol = (name: string, arm: string | null, files: string[]) => ({
+      name,
+      arm,
+      files,
+      skip: null,
+    });
+    const read = (ts: number, session: string, rest: object) =>
+      line(ts, session, {
+        channel: "file-history",
+        tool: "Read",
+        shown: [],
+        empty: [],
+        seen: [],
+        cut: [],
+        bytes: 1,
+        ...rest,
+      });
+    const lines = [
+      read(T - 60_000, "S1", { seen: ["early.ts"] }),
+      push(T, "S1", "edited.ts", [
+        symbol("followed", "shown", ["early.ts", "a.ts"]),
+        symbol("ignored", null, ["a.ts"]),
+      ]),
+      push(T + 10_000, "S1", "edited.ts", [symbol("idle", "shown", ["b.ts"])]),
+      push(T + 20_000, "S1", "edited.ts", [symbol("quiet", "silent", ["c.ts"])]),
+      read(T + 30_000, "S2", { seen: ["b.ts", "c.ts"] }),
+      read(T + 40_000, "S1", { seen: ["a.ts"] }),
+      read(T + 45_000, "S1", { cut: ["a.ts"] }),
+      push(T + 50_000, "S1", "c.ts", []),
+      push(T + 60_000, "C1", "edited.ts", [symbol("codex", "shown", ["a.ts"])], "codex"),
+      read(T + 70_000, "C1", { cut: ["a.ts"] }),
+    ];
+    expect(metricsOf(lines, 7).editFollowThrough).toEqual({
+      shown: { symbols: 2, followed: 1 },
+      silent: { symbols: 1, followed: 1 },
+    });
+    expect(metricsOf([], 7).editFollowThrough).toEqual({
+      shown: { symbols: 0, followed: 0 },
+      silent: { symbols: 0, followed: 0 },
+    });
+  });
+
   test("a child started after a zone test runs in the system zone, or the zone it is given", () => {
     inZone("Asia/Tokyo", () => undefined);
     const zoneOf = (env: NodeJS.ProcessEnv) =>

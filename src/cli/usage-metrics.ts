@@ -191,6 +191,52 @@ function surfacedFollowThrough(lines: UsageLine[]): number | null {
   return share(pairCount(opened), pairCount(surfaced));
 }
 
+type EditResult = UsageMetrics["editFollowThrough"];
+type EditPair = { files: string[]; arm: EditResult["shown"]; followed: boolean };
+
+/** Whether `l` read or edited one of `files`: a file-history line naming it, or an edit-push on it. */
+function touchesFile(l: UsageLine, files: string[]): boolean {
+  if (l.channel === "edit-push") return l.path !== null && files.includes(l.path);
+  if (l.channel !== "file-history") return false;
+  const named = [...l.shown.map((s) => s.path), ...l.empty, ...l.seen, ...l.cut];
+  return named.some((p) => files.includes(p));
+}
+
+/** The pairs `l` opens: each pushed or withheld symbol with a file, once per session, path and name. */
+function openedPairs(l: Line<"edit-push">, counted: Set<string>, result: EditResult): EditPair[] {
+  const pairs: EditPair[] = [];
+  for (const s of l.symbols) {
+    const key = `${l.session}\0${l.path}\0${s.name}`;
+    if (s.arm === null || s.files.length === 0 || counted.has(key)) continue;
+    counted.add(key);
+    result[s.arm].symbols++;
+    pairs.push({ files: s.files, arm: result[s.arm], followed: false });
+  }
+  return pairs;
+}
+
+/** Of the symbols an edit push showed or withheld in Claude sessions, how many a later line of the same session read or edited a file of. */
+export function editFollowThrough(lines: UsageLine[]): EditResult {
+  const result: EditResult = {
+    shown: { symbols: 0, followed: 0 },
+    silent: { symbols: 0, followed: 0 },
+  };
+  const pairsOf = new Map<string, EditPair[]>();
+  const counted = new Set<string>();
+  for (const l of lines) {
+    if (l.agent !== "claude" || l.session === null) continue;
+    const pairs = pairsOf.get(l.session) ?? [];
+    for (const pair of pairs) {
+      if (pair.followed || !touchesFile(l, pair.files)) continue;
+      pair.followed = true;
+      pair.arm.followed++;
+    }
+    if (l.channel === "edit-push") pairs.push(...openedPairs(l, counted, result));
+    pairsOf.set(l.session, pairs);
+  }
+  return result;
+}
+
 /** Searches grouped by normalized query, most run first. */
 function topQueries(searches: Line<"search">[]): UsageMetrics["topQueries"] {
   const groups = new Map<string, Line<"search">[]>();
@@ -258,6 +304,7 @@ export function usageMetrics(events: UsageLine[], opts: MetricsOptions): UsageMe
     followThrough: followed,
     recallReach: recallReach(lines),
     surfacedFollowThrough: surfacedFollowThrough(lines),
+    editFollowThrough: editFollowThrough(lines),
     topQueries: queries,
     surfaced,
     neverSurfacedShare: share(opts.observationCount - titles.size, opts.observationCount),

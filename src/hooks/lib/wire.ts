@@ -265,6 +265,11 @@ export type UsageMetrics = {
   followThrough: number | null;
   recallReach: number | null;
   surfacedFollowThrough: number | null;
+  /** Symbols an edit push showed or withheld, and how many of them the session then read or edited a file of. */
+  editFollowThrough: {
+    shown: { symbols: number; followed: number };
+    silent: { symbols: number; followed: number };
+  };
   topQueries: {
     query: string;
     count: number;

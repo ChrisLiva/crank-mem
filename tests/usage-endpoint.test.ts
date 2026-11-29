@@ -74,6 +74,10 @@ describe("usage window: the usage endpoint aggregates the log", () => {
       followThrough: null,
       recallReach: null,
       surfacedFollowThrough: null,
+      editFollowThrough: {
+        shown: { symbols: 0, followed: 0 },
+        silent: { symbols: 0, followed: 0 },
+      },
       topQueries: [],
       surfaced: [],
       neverSurfacedShare: null,
@@ -202,6 +206,7 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
       { channel: "get", requested: [hit], found: null },
       { channel: "file-history", empty: [] },
       { channel: "file-history", shown: [null], empty: [] },
+      { channel: "file-history", shown: [], empty: [] },
       { channel: "session-start", ids: [true] },
       { channel: "search", query: "q", ids: [[1]] },
       { channel: "timeline", anchor: hit, ids: ["1"] },
