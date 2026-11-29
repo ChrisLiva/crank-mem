@@ -1,8 +1,9 @@
 // `bun scripts/graph-metrics.ts`: print each registered project's code-graph figures:
 // its file and import-edge counts, how many import specifiers that name a repo file resolve,
 // how many named-in-project call sites resolve, how many declared rpcs pair a provider with a
-// consumer and, with a hand-checked list, how many pairs match it, then one pooled line for the
-// edit push.
+// consumer and, with a hand-checked list, how many pairs match it, how many of its queries' reads of
+// a table a linked project provides pair with a provider file and, with a hand-checked list, how
+// many of those pairs match it, then one pooled line for the edit push.
 // A dev script: it reads every `code.db` and writes nothing.
 
 import * as fs from "node:fs";
@@ -10,8 +11,9 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { readCodeDb, parseable } from "../src/hooks/lib/code-db.ts";
 import { calleesOf, type SymbolRow } from "../src/hooks/lib/code-graph.ts";
+import { storeLinks } from "../src/hooks/lib/citations.ts";
 import { CRANK_DIR, loadConfig } from "../src/hooks/lib/config.ts";
-import { rpcPairs, type RpcPair } from "../src/hooks/lib/contracts.ts";
+import { LINKED_WAIT_MS, providersOf, rpcPairs, type RpcPair } from "../src/hooks/lib/contracts.ts";
 import { specifierShare } from "../src/hooks/lib/imports.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { installedStores } from "../src/hooks/lib/registry.ts";
@@ -105,6 +107,96 @@ function rpcPairsCorrect(
   return { correct: lines.filter((l) => matches(l, pairs)).length, lines: lines.length };
 }
 
+/** The hand-checked table pairs: each line holds `consumer` as `path:line Query`, its `table` and its `provider` as `project: path`, or null for a pair that must stay unresolved. */
+const TABLE_LIST = path.join(CRANK_DIR, "eval", "contracts-table.jsonl");
+
+interface TablePair {
+  consumer: string;
+  table: string;
+  provider: string | null;
+}
+
+/** Each table a linked project's models provide, with the `project: path` of each file providing it. */
+function linkedProviders(root: string): Map<string, Set<string>> {
+  const provided = new Map<string, Set<string>>();
+  for (const linked of storeLinks(root)) {
+    const rows = readCodeDb(
+      linked.root,
+      (other) =>
+        other === null
+          ? []
+          : (other
+              .prepare(
+                "SELECT DISTINCT name, path FROM contracts WHERE kind = 'table' AND role = 'provides'",
+              )
+              .all() as { name: string; path: string }[]),
+      LINKED_WAIT_MS,
+    );
+    for (const { name, path: file } of rows) {
+      provided.set(name, (provided.get(name) ?? new Set()).add(`${linked.name}: ${file}`));
+    }
+  }
+  return provided;
+}
+
+/** Every query read of a table a linked project provides by name, with the provider file it pairs with, or null. */
+function tablePairs(db: sqlite.DatabaseSync, root: string): TablePair[] {
+  const provided = linkedProviders(root);
+  const rows = db
+    .prepare(
+      `SELECT path, line, name, symbol FROM contracts
+       WHERE kind = 'table' AND role = 'consumes' ORDER BY path, line, name`,
+    )
+    .all() as { path: string; line: number; name: string; symbol: string }[];
+  const byFile = new Map<string, string[]>();
+  const providersFor = (file: string): string[] => {
+    if (!byFile.has(file)) {
+      byFile.set(
+        file,
+        providersOf(root, file, LINKED_WAIT_MS).map((f) => `${f.project}: ${f.path}`),
+      );
+    }
+    return byFile.get(file)!;
+  };
+  return rows
+    .filter((r) => provided.has(r.name))
+    .map((r) => ({
+      consumer: `${r.path}:${r.line} ${r.symbol}`,
+      table: r.name,
+      provider: providersFor(r.path).find((label) => provided.get(r.name)!.has(label)) ?? null,
+    }));
+}
+
+/** Whether a list line names a computed pair with its consumer, table and provider; a malformed line is not correct. */
+function tableLineMatches(raw: string, pairs: TablePair[]): boolean {
+  try {
+    const want = JSON.parse(raw) as TablePair;
+    return pairs.some(
+      (p) => p.consumer === want.consumer && p.table === want.table && p.provider === want.provider,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** How many of the table list's lines the computed pairs match, and the line count; null without a list. */
+function tablePairsCorrect(
+  root: string,
+  pairs: TablePair[],
+): { correct: number; lines: number } | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, TABLE_LIST), "utf-8");
+  } catch {
+    return null;
+  }
+  const lines = text.split("\n").filter((l) => l.trim() !== "");
+  return {
+    correct: lines.filter((l) => tableLineMatches(l, pairs)).length,
+    lines: lines.length,
+  };
+}
+
 /** One line per figure; a later figure appends its line here. */
 function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
   const { resolved, named } = resolvedCalls(db);
@@ -112,6 +204,8 @@ function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
   const pairs = rpcPairs(db);
   const paired = pairs.filter((p) => p.provider !== null && p.consumers.length > 0).length;
   const listed = rpcPairsCorrect(root, pairs);
+  const tables = tablePairs(db, root);
+  const tableListed = tablePairsCorrect(root, tables);
   return [
     `files ${count(db, "SELECT count(*) AS n FROM files")}`,
     `import edges ${count(db, "SELECT count(*) AS n FROM imports")}`,
@@ -119,6 +213,10 @@ function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
     `resolved calls ${resolved} of ${named} (${percent(resolved, named)})`,
     `rpc contracts ${paired} of ${pairs.length} paired`,
     ...(listed === null ? [] : [`rpc pairs ${listed.correct} of ${listed.lines} correct`]),
+    `table contracts ${tables.filter((t) => t.provider !== null).length} of ${tables.length} paired`,
+    ...(tableListed === null
+      ? []
+      : [`table pairs ${tableListed.correct} of ${tableListed.lines} correct`]),
   ];
 }
 

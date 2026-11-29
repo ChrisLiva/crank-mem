@@ -4,7 +4,15 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
-import { buildGraph, childEnv, makeCrankHome, REPO_ROOT, withEnv } from "./helpers.ts";
+import {
+  buildGraph,
+  childEnv,
+  makeCrankHome,
+  makeCrankProject,
+  REPO_ROOT,
+  seedMemory,
+  withEnv,
+} from "./helpers.ts";
 import { rpcProject } from "./fixtures/rpc-project.ts";
 import { initedCopy } from "./release-fixtures.ts";
 
@@ -47,7 +55,10 @@ function snapshot(root: string): Record<string, Buffer | null> {
   );
 }
 
-test("prints files, import edges, the import specifier share, the resolved call share and the paired rpc contracts of each registered project, with the share of a hand-checked rpc list its pairs match, then the pooled edit push follow-through, and writes nothing", () => {
+const model = (table: string, cls: string) =>
+  `from base import Base\n\n\nclass ${cls}(Base):\n    __table__ = "${table}"\n`;
+
+test("prints files, import edges, the import specifier share, the resolved call share, the paired rpc contracts and the paired table contracts of each registered project, with the share of a hand-checked rpc list and of a hand-checked table list its pairs match, then the pooled edit push follow-through, and writes nothing", () => {
   const home = makeCrankHome();
   const root = fs.realpathSync(initedCopy(FILES));
   buildGraph(root);
@@ -72,10 +83,38 @@ test("prints files, import edges, the import specifier share, the resolved call 
     path.join(rpc, ".crank", "eval", "contracts-rpc.jsonl"),
     listed.map((l) => JSON.stringify(l) + "\n").join(""),
   );
+  // One query reads `spell`, which two model directories provide so the consumer's `dnd/` picks one,
+  // and `character_class`, whose one provider shares no directory name with the query file.
+  const provider = makeCrankProject({
+    "dnd/spells/models.py": model("spell", "Spell"),
+    "nimble/spells/models.py": model("spell", "NimbleSpell"),
+    "aime/features/models.py": model("character_class", "CharacterClass"),
+  });
+  const consumer = makeCrankProject({
+    "api/sql/dnd/queries.sql":
+      "-- name: ListSpells :many\nSELECT * FROM spell s JOIN character_class c ON c.id = s.class_id;\n",
+  });
+  const providerName = projectName(provider);
+  seedMemory(consumer, [], { links: [providerName] });
+  buildGraph(provider);
+  buildGraph(consumer);
+  const consumerRow = "api/sql/dnd/queries.sql:1 ListSpells";
+  const tableList = [
+    { consumer: consumerRow, table: "spell", provider: `${providerName}: dnd/spells/models.py` },
+    { consumer: consumerRow, table: "character_class", provider: null },
+    { consumer: consumerRow, table: "source", provider: null },
+  ];
+  fs.mkdirSync(path.join(consumer, ".crank", "eval"), { recursive: true });
+  fs.writeFileSync(
+    path.join(consumer, ".crank", "eval", "contracts-table.jsonl"),
+    tableList.map((l) => JSON.stringify(l) + "\n").join(""),
+  );
   withEnv({ CRANK_HOME: home }, () => {
     registerProject(root);
     registerProject(broken);
     registerProject(rpc);
+    registerProject(provider);
+    registerProject(consumer);
   });
   const name = projectName(root);
   const rpcName = projectName(rpc);
@@ -112,16 +151,24 @@ test("prints files, import edges, the import specifier share, the resolved call 
   );
   const before = snapshot(root);
   const rpcBefore = snapshot(rpc);
+  const consumerBefore = snapshot(consumer);
+  const providerBefore = snapshot(provider);
   const run = metrics(home);
   expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: "" });
   expect(run.stdout).toContain(
-    `${name}\n  files 7\n  import edges 2\n  import specifiers 2 of 3 (67%)\n  resolved calls 2 of 3 (67%)\n  rpc contracts 0 of 0 paired\n`,
+    `${name}\n  files 7\n  import edges 2\n  import specifiers 2 of 3 (67%)\n  resolved calls 2 of 3 (67%)\n  rpc contracts 0 of 0 paired\n  table contracts 0 of 0 paired\n`,
   );
   expect(run.stdout).toContain(`${rpcName}\n  files `);
   expect(run.stdout).toContain("  rpc contracts 2 of 2 paired\n  rpc pairs 1 of 2 correct\n");
+  expect(run.stdout).toContain(
+    `${projectName(consumer)}\n  files 1\n  import edges 0\n  import specifiers 0 of 0 (0%)\n  resolved calls 0 of 0 (0%)\n  rpc contracts 0 of 0 paired\n  table contracts 1 of 2 paired\n  table pairs 2 of 3 correct\n`,
+  );
+  expect(run.stdout).toContain(`${providerName}\n  files 3\n`);
   expect(run.stdout).toContain("edit push: shown 1 of 1 (100%), silent 0 of 1 (0%)\n");
   expect(run.stdout).not.toContain("keep rule");
   expect(run.stdout).toContain(`${brokenName}: code graph not readable\n`);
   expect(snapshot(root)).toEqual(before);
   expect(snapshot(rpc)).toEqual(rpcBefore);
+  expect(snapshot(consumer)).toEqual(consumerBefore);
+  expect(snapshot(provider)).toEqual(providerBefore);
 });
