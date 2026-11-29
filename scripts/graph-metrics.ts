@@ -1,10 +1,15 @@
 // `bun scripts/graph-metrics.ts`: print each registered project's code-graph figures:
-// its file and import-edge counts and how many named-in-project call sites resolve.
+// its file and import-edge counts, how many import specifiers that name a repo file resolve,
+// and how many named-in-project call sites resolve.
 // A dev script: it reads every `code.db` and writes nothing.
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import { readCodeDb } from "../src/hooks/lib/code-db.ts";
+import { readCodeDb, parseable } from "../src/hooks/lib/code-db.ts";
 import { calleesOf, type SymbolRow } from "../src/hooks/lib/code-graph.ts";
+import { CRANK_DIR, loadConfig } from "../src/hooks/lib/config.ts";
+import { specifierShare } from "../src/hooks/lib/imports.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { installedStores } from "../src/hooks/lib/registry.ts";
 
@@ -32,19 +37,47 @@ function resolvedCalls(db: sqlite.DatabaseSync): { resolved: number; named: numb
   return { resolved, named };
 }
 
+/** Import specifiers naming a repo file in every indexed file small enough to parse, and how many resolve. */
+function importSpecifiers(
+  db: sqlite.DatabaseSync,
+  root: string,
+): { internal: number; resolved: number } {
+  const config = loadConfig(path.join(root, CRANK_DIR));
+  const files = db.prepare("SELECT path, size FROM files").all() as unknown as {
+    path: string;
+    size: number;
+  }[];
+  const share = { internal: 0, resolved: 0 };
+  for (const file of files) {
+    if (!parseable(file.path, file.size)) continue;
+    let content: string;
+    try {
+      content = fs.readFileSync(path.join(root, file.path), "utf-8");
+    } catch {
+      continue;
+    }
+    const { internal, resolved } = specifierShare(root, file.path, content, config);
+    share.internal += internal;
+    share.resolved += resolved;
+  }
+  return share;
+}
+
 /** One line per figure; a later figure appends its line here. */
-function figureLines(db: sqlite.DatabaseSync): string[] {
+function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
   const { resolved, named } = resolvedCalls(db);
+  const specifiers = importSpecifiers(db, root);
   return [
     `files ${count(db, "SELECT count(*) AS n FROM files")}`,
     `import edges ${count(db, "SELECT count(*) AS n FROM imports")}`,
+    `import specifiers ${specifiers.resolved} of ${specifiers.internal} (${percent(specifiers.resolved, specifiers.internal)})`,
     `resolved calls ${resolved} of ${named} (${percent(resolved, named)})`,
   ];
 }
 
 for (const { root } of installedStores()) {
   const name = projectName(root);
-  const lines = readCodeDb(root, (db) => (db === null ? null : figureLines(db)));
+  const lines = readCodeDb(root, (db) => (db === null ? null : figureLines(db, root)));
   if (lines === null) console.log(`${name}: code graph not readable`);
   else console.log([name, ...lines.map((line) => `  ${line}`)].join("\n"));
 }

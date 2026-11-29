@@ -9,8 +9,14 @@ import { initedCopy } from "./release-fixtures.ts";
 
 const SCRIPT = path.join(REPO_ROOT, "scripts/graph-metrics.ts");
 const FILES = {
+  "package.json": JSON.stringify({ name: "root", workspaces: ["packages/*"] }),
+  "packages/core/package.json": JSON.stringify({ name: "@x/core", main: "src/index.ts" }),
+  "packages/core/src/index.ts": "export const core = 1;\n",
   "src/main.ts":
     'import { helper } from "./util";\n' +
+    'import { core } from "@x/core";\n' +
+    'import { missing } from "@x/core/nope";\n' +
+    'import React from "react";\n' +
     "function local() {}\n" +
     "export function run() {\n  helper();\n  local();\n  twice();\n}\n",
   "src/util.ts": "export function helper() {}\n",
@@ -40,7 +46,7 @@ function snapshot(root: string): Record<string, Buffer | null> {
   );
 }
 
-test("prints files, import edges and the resolved share of each registered project, and writes nothing", () => {
+test("prints files, import edges, the import specifier share and the resolved call share of each registered project, and writes nothing", () => {
   const home = makeCrankHome();
   const root = fs.realpathSync(initedCopy(FILES));
   buildGraph(root);
@@ -56,7 +62,7 @@ test("prints files, import edges and the resolved share of each registered proje
   const run = metrics(home);
   expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: "" });
   expect(run.stdout).toContain(
-    `${name}\n  files 4\n  import edges 1\n  resolved calls 2 of 3 (67%)\n`,
+    `${name}\n  files 7\n  import edges 2\n  import specifiers 2 of 3 (67%)\n  resolved calls 2 of 3 (67%)\n`,
   );
   expect(run.stdout).toContain(`${brokenName}: code graph not readable\n`);
   expect(snapshot(root)).toEqual(before);

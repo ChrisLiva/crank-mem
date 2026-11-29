@@ -57,9 +57,13 @@ function firstUnique(values: string[]): string[] {
   return [...new Set(values)].slice(0, MAX_LINKS);
 }
 
+function isRelativeSpecifier(specifier: string): boolean {
+  return specifier.startsWith("./") || specifier.startsWith("../");
+}
+
 /** A relative specifier against the importer's directory; any other through the nearest config's aliases. */
 function resolveTsJs(rootDir: string, fromRel: string, specifier: string): string | null {
-  if (specifier.startsWith("./") || specifier.startsWith("../")) {
+  if (isRelativeSpecifier(specifier)) {
     return resolveTsJsPath(rootDir, path.posix.join(path.posix.dirname(fromRel), specifier));
   }
   return resolveAlias(rootDir, fromRel, specifier) ?? resolveWorkspace(rootDir, specifier);
@@ -184,6 +188,14 @@ function goImportPaths(content: string): string[] {
   return importPaths;
 }
 
+function isDirectory(rootDir: string, rel: string): boolean {
+  try {
+    return fs.statSync(path.join(rootDir, rel), { throwIfNoEntry: false })?.isDirectory() === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The package's non-test `.go` files, sorted; `[]` outside the module, for a non-directory, or over the cap. */
 function goPackageFiles(
   rootDir: string,
@@ -193,11 +205,7 @@ function goPackageFiles(
   if (importPath !== mod.module && !importPath.startsWith(`${mod.module}/`)) return [];
   const pkgDir = path.posix.join(mod.dir, importPath.slice(mod.module.length));
   const abs = path.join(rootDir, pkgDir);
-  let isDir = false;
-  try {
-    isDir = fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory() === true;
-  } catch {}
-  if (!isDir) return [];
+  if (!isDirectory(rootDir, pkgDir)) return [];
   const goFiles = fs
     .readdirSync(abs, { withFileTypes: true })
     .filter((e) => e.isFile() && e.name.endsWith(".go") && !e.name.endsWith("_test.go"))
@@ -733,6 +741,118 @@ const EXTRACTORS = new Map<string, ImportExtractor>([
 /** The import targets of the extractor for `ext`, or `[]` for a language without one. */
 function importTargets(rootDir: string, importer: string, ext: string, content: string): string[] {
   return EXTRACTORS.get(ext)?.(rootDir, importer, content) ?? [];
+}
+
+/** One import specifier: whether it names a file of this repo, and the files it resolves to. */
+type Specifier = { internal: boolean; targets: string[] };
+type SpecifierWalker = (rootDir: string, importer: string, content: string) => Specifier[];
+
+/** A relative, workspace-member, `paths`-matching or `baseUrl`-resolving specifier names this repo. */
+function isInternalTsJs(rootDir: string, aliases: Aliases | null, specifier: string): boolean {
+  if (isRelativeSpecifier(specifier)) return true;
+  const named = workspaceMembers(rootDir).some(
+    (member) => specifier === member.name || specifier.startsWith(`${member.name}/`),
+  );
+  if (named) return true;
+  if (aliases === null) return false;
+  if (aliases.paths.some(([pattern]) => patternCapture(pattern, specifier) !== null)) return true;
+  return (
+    aliases.baseUrl !== null &&
+    resolveTsJsPath(rootDir, path.posix.join(aliases.baseUrl, specifier)) !== null
+  );
+}
+
+function tsJsSpecifiers(rootDir: string, importer: string, content: string): Specifier[] {
+  const aliases = nearestAliases(rootDir, importer);
+  return [...content.matchAll(TS_JS_SPECIFIER)].map((m) => {
+    const { from, bare, call } = m.groups!;
+    const specifier = (from ?? bare ?? call)!;
+    const target = resolveTsJs(rootDir, importer, specifier);
+    return {
+      internal: isInternalTsJs(rootDir, aliases, specifier),
+      targets: target === null ? [] : [target],
+    };
+  });
+}
+
+/** True when the module's first segment is a directory or a `.py` file under the root or `src/`. */
+function isInternalPython(rootDir: string, module: string): boolean {
+  const first = module.split(".")[0]!;
+  if (first === "") return false;
+  return ["", "src/"].some(
+    (prefix) =>
+      isProjectFile(rootDir, `${prefix}${first}.py`) || isDirectory(rootDir, `${prefix}${first}`),
+  );
+}
+
+function pythonSpecifiers(rootDir: string, importer: string, content: string): Specifier[] {
+  const found: Specifier[] = [];
+  for (const m of content.matchAll(PYTHON_IMPORT)) {
+    const { module, list, line, modules } = m.groups!;
+    if (modules !== undefined) {
+      for (const name of pythonNames(modules)) {
+        found.push({
+          internal: isInternalPython(rootDir, name),
+          targets: pythonPlainTargets(rootDir, name),
+        });
+      }
+    } else {
+      const absolute = !module!.startsWith(".");
+      found.push({
+        internal: !absolute || isInternalPython(rootDir, module!),
+        targets: pythonFromTargets(
+          rootDir,
+          pythonModuleBase(importer, module!),
+          list ?? line ?? "",
+          absolute,
+        ),
+      });
+    }
+  }
+  return found;
+}
+
+function goSpecifiers(rootDir: string, importer: string, content: string): Specifier[] {
+  const importPaths = goImportPaths(content);
+  const mod = importPaths.length === 0 ? null : goModule(rootDir, importer);
+  if (!mod) return [];
+  return importPaths.map((importPath) => ({
+    internal: importPath === mod.module || importPath.startsWith(`${mod.module}/`),
+    targets: goPackageFiles(rootDir, mod, importPath),
+  }));
+}
+
+const SPECIFIER_WALKERS = new Map<string, SpecifierWalker>([
+  ...TS_JS_EXTENSIONS.map((ext): [string, SpecifierWalker] => [ext, tsJsSpecifiers]),
+  [".py", pythonSpecifiers],
+  [".go", goSpecifiers],
+]);
+
+/**
+ * How many of `relPath`'s import specifiers name a file of this repo, and how many of
+ * those resolve to an indexable file. TS/JS, Python and Go only; any other language, a
+ * file over the parse limit and an unreadable one count nothing, and it never throws.
+ */
+export function specifierShare(
+  rootDir: string,
+  relPath: string,
+  content: string,
+  config: CrankConfig,
+): { internal: number; resolved: number } {
+  try {
+    const importer = toPosix(relPath);
+    const ext = path.posix.extname(importer).toLowerCase();
+    if (content.length > PARSE_MAX_BYTES) return { internal: 0, resolved: 0 };
+    const specifiers = (SPECIFIER_WALKERS.get(ext)?.(rootDir, importer, content) ?? []).filter(
+      (specifier) => specifier.internal,
+    );
+    const resolved = specifiers.filter((specifier) =>
+      specifier.targets.some((rel) => rel !== importer && isIndexableName(rel, config)),
+    );
+    return { internal: specifiers.length, resolved: resolved.length };
+  } catch {
+    return { internal: 0, resolved: 0 };
+  }
 }
 
 /**
