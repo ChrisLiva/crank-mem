@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
+import { parseApplyPatch } from "./lib/apply-patch.ts";
 import { readCodeDb, parseable } from "./lib/code-db.ts";
 import {
   callersOf,
@@ -27,9 +28,10 @@ import { transcriptStem } from "./lib/spool.ts";
 import { agentOf, markSeen, readSeen, seenFile } from "./lib/user-state.ts";
 import { hookActor, recordUsage, type EditPushSymbol } from "./lib/usage.ts";
 
-// PreToolUse hook on Claude's Edit (and, still silent, Write and Codex's apply_patch; ADR 0019).
-// An Edit inside a function, method or class shows its callers and covering tests once per
-// symbol per agent per session, from the code graph of the project that owns the file. Half the
+// PreToolUse hook on Claude's Edit and Write and Codex's apply_patch (ADR 0019). A change inside
+// a function, method or class shows its callers and covering tests once per symbol per agent
+// per session, from the code graph of the project that owns the file. A Write names the symbols
+// whose text it changes, a patch the symbols its hunks cover, and a new file stays silent. Half the
 // symbols stay silent by session, so the usage lines can compare the two arms. Advisory-only:
 // every path exits 0.
 
@@ -42,7 +44,17 @@ const GRAPH_WAIT_MS = 200;
 const SYMBOL_KINDS = new Set(["fn", "method", "class"]);
 const SEP = "\n\n";
 
-type Edit = { rel: string; abs: string; old: string; all: boolean; stem: string; session: string };
+/** The symbols a change to a file's text touches among `rows`, or the reason it names none. */
+type Touch = (text: string, rows: SymbolRow[]) => SymbolRow[] | string;
+
+type Edit = {
+  root: string;
+  rel: string;
+  abs: string;
+  stem: string;
+  session: string;
+  touch: Touch;
+};
 
 /** One line of a symbol's text, with the file it names when it is a row. */
 type Line = { text: string; file?: string; heading?: boolean };
@@ -66,16 +78,51 @@ function touchedLines(text: string, old: string, all: boolean): number[] {
   return lines;
 }
 
-/** The deepest function, method or class on each line, each once, in file order. */
+/** The deepest of `rows` on each line, each once, in file order. */
 function touchedSymbols(rows: SymbolRow[], lines: number[]): SymbolRow[] {
-  const kept = rows.filter((row) => SYMBOL_KINDS.has(row.kind));
   const hit = new Set<number>();
   for (const line of lines) {
-    const deepest = kept.findLast((row) => row.start <= line && line <= row.end);
+    const deepest = rows.findLast((row) => row.start <= line && line <= row.end);
     if (deepest) hit.add(deepest.id);
   }
-  return kept.filter((row) => hit.has(row.id));
+  return rows.filter((row) => hit.has(row.id));
 }
+
+const touchOld =
+  (old: string, all: boolean): Touch =>
+  (text, rows) =>
+    old === "" || !text.includes(old)
+      ? "no-old-text"
+      : touchedSymbols(rows, touchedLines(text, old, all));
+
+const touchHunks =
+  (hunks: string[][]): Touch =>
+  (text, rows) => {
+    const blocks = hunks.map((hunk) => hunk.join("\n"));
+    if (blocks.length === 0 || blocks.some((block) => block === "" || !text.includes(block))) {
+      return "no-old-text";
+    }
+    return touchedSymbols(
+      rows,
+      blocks.flatMap((block) => touchedLines(text, block, false)),
+    );
+  };
+
+const encloses = (outer: SymbolRow, inner: SymbolRow): boolean =>
+  inner.start >= outer.start &&
+  inner.end <= outer.end &&
+  (inner.start !== outer.start || inner.end !== outer.end);
+
+/** The symbols whose current text `content` does not hold verbatim, leaving out one with a touched descendant. */
+const touchWrite =
+  (content: string): Touch =>
+  (text, rows) => {
+    const lines = text.split("\n");
+    const changed = rows.filter(
+      (row) => !content.includes(lines.slice(row.start - 1, row.end).join("\n")),
+    );
+    return changed.filter((row) => !changed.some((other) => encloses(row, other)));
+  };
 
 /** The files of `sites`, most calls first then by path, each with its sites in line order. */
 function groupByFile(sites: Site[]): { path: string; sites: Site[] }[] {
@@ -192,17 +239,16 @@ function planEdit(db: sqlite.DatabaseSync, edit: Edit, seen: string[]): Plan | n
   } catch {
     return null;
   }
-  if (edit.old === "" || !text.includes(edit.old)) return skipped("no-old-text");
-  const rows = touchedSymbols(symbolsInFile(db, edit.rel), touchedLines(text, edit.old, edit.all));
-  if (rows.length === 0) return skipped("outside-symbol");
-  return { skip: null, symbols: planSymbols(db, edit, rows, seen) };
+  const rows = symbolsInFile(db, edit.rel).filter((row) => SYMBOL_KINDS.has(row.kind));
+  const touched = edit.touch(text, rows);
+  if (typeof touched === "string") return skipped(touched);
+  if (touched.length === 0) return skipped("outside-symbol");
+  return { skip: null, symbols: planSymbols(db, edit, touched, seen) };
 }
 
-/** The Edit a payload makes, placed under the project that owns its file; null for anything else. */
-function editOf(payload: HookPayload, cwd: string): (Edit & { root: string }) | null {
-  const { file_path, old_string, replace_all } = payload.tool_input ?? {};
-  if (payload.tool_name !== "Edit" || typeof file_path !== "string") return null;
-  const owner = ownerOf(path.resolve(cwd, file_path));
+/** `file` placed under the project that owns it; null when no project owns it or no session names it. */
+function place(payload: HookPayload, cwd: string, file: string, touch: Touch): Edit | null {
+  const owner = ownerOf(path.resolve(cwd, file));
   const owned = ownedPath(owner);
   if (owner.kind === "unowned" || owned === null) return null;
   const session = hookActor(payload).session;
@@ -215,11 +261,52 @@ function editOf(payload: HookPayload, cwd: string): (Edit & { root: string }) | 
     root: owner.root,
     rel: owned.rel,
     abs: path.join(tree, owned.rel),
-    old: typeof old_string === "string" ? old_string : "",
-    all: replace_all === true,
     stem,
     session: session ?? stem,
+    touch,
   };
+}
+
+function claudeTouch(payload: HookPayload): Touch | null {
+  const { old_string, replace_all, content } = payload.tool_input ?? {};
+  if (payload.tool_name === "Edit") {
+    return touchOld(typeof old_string === "string" ? old_string : "", replace_all === true);
+  }
+  if (payload.tool_name === "Write" && typeof content === "string") return touchWrite(content);
+  return null;
+}
+
+/** The file changes a payload makes, each placed under its owning project; an added file has none. */
+function editsOf(payload: HookPayload, cwd: string): Edit[] {
+  const input = payload.tool_input ?? {};
+  if (payload.tool_name === "apply_patch") {
+    if (typeof input.command !== "string") return [];
+    return parseApplyPatch(input.command)
+      .filter((op) => op.kind === "update")
+      .flatMap((op) => place(payload, cwd, op.path, touchHunks(op.hunks)) ?? []);
+  }
+  const touch = claudeTouch(payload);
+  if (touch === null || typeof input.file_path !== "string") return [];
+  const edit = place(payload, cwd, input.file_path, touch);
+  return edit ? [edit] : [];
+}
+
+/** Records one file's push and marks its symbols; returns the texts the arm shows. */
+function pushFor(edit: Edit, payload: HookPayload): string[] {
+  const marks = seenFile(edit.stem, agentOf(payload));
+  const seen = readSeen(marks);
+  const plan = readCodeDb(edit.root, (db) => (db ? planEdit(db, edit, seen) : null), GRAPH_WAIT_MS);
+  if (plan === null) return [];
+
+  const marked = plan.symbols.filter((s) => s.arm !== null).map((s) => s.key);
+  if (marked.length > 0) markSeen(marks, marked);
+  recordUsage(edit.root, hookActor(payload), {
+    channel: "edit-push",
+    path: edit.rel,
+    skip: plan.skip,
+    symbols: plan.symbols.map(({ name, arm, files, skip }) => ({ name, arm, files, skip })),
+  });
+  return plan.symbols.flatMap((s) => (s.text === null ? [] : [s.text]));
 }
 
 async function main(): Promise<void> {
@@ -227,24 +314,8 @@ async function main(): Promise<void> {
   if (!payload) return;
   const ctx = projectContext(payload);
   if (!ctx) return;
-  const edit = editOf(payload, ctx.cwd);
-  if (!edit) return;
-
-  const marks = seenFile(edit.stem, agentOf(payload));
-  const seen = readSeen(marks);
-  const plan = readCodeDb(edit.root, (db) => (db ? planEdit(db, edit, seen) : null), GRAPH_WAIT_MS);
-  if (plan === null) return;
-
-  const marked = plan.symbols.filter((s) => s.arm !== null).map((s) => s.key);
-  if (marked.length > 0) markSeen(marks, marked);
-  const shown = plan.symbols.flatMap((s) => (s.text === null ? [] : [s.text]));
+  const shown = editsOf(payload, ctx.cwd).flatMap((edit) => pushFor(edit, payload));
   if (shown.length > 0) emitAdditionalContext("PreToolUse", shown.join(SEP));
-  recordUsage(edit.root, hookActor(payload), {
-    channel: "edit-push",
-    path: edit.rel,
-    skip: plan.skip,
-    symbols: plan.symbols.map(({ name, arm, files, skip }) => ({ name, arm, files, skip })),
-  });
 }
 
 await runAdvisoryHook("pre-edit", main);

@@ -8,16 +8,24 @@ import {
   makeCrankHome,
   runHook,
   setMtime,
+  stopDigests,
   writeFiles,
   type HookRun,
 } from "./helpers.ts";
-import { claudePreEdit } from "./fixtures/payloads.ts";
+import {
+  claudePreEdit,
+  claudePreWrite,
+  claudeSessionStart,
+  codexPreApplyPatch,
+} from "./fixtures/payloads.ts";
 import { usageLines } from "./fixtures/usage-lines.ts";
 import { workspace } from "./workspace.ts";
 
 const HOOK = "src/hooks/pre-edit.ts";
-/** A session whose symbols `target`, `core` and `price` land in the shown arm. */
+/** A session whose symbols `target`, `core`, `price` and `Cart.total` land in the shown arm. */
 const SHOWN = "session-2";
+/** A session whose symbols `alpha`, `beta` and `gamma` land in the shown arm. */
+const PATCHED = "session-0";
 
 function edit(
   root: string,
@@ -32,6 +40,21 @@ function edit(
     replaceAll: opts.replaceAll,
   });
   return runHook(HOOK, JSON.stringify(payload), opts.cwd ?? root, { CRANK_HOME: home });
+}
+
+function write(root: string, home: string, file: string, content: string): HookRun {
+  const payload = claudePreWrite(root, path.join(root, file), content, { sessionId: SHOWN });
+  return runHook(HOOK, JSON.stringify(payload), root, { CRANK_HOME: home });
+}
+
+function patch(
+  root: string,
+  home: string,
+  text: string,
+  opts: { transcriptPath?: string | null } = {},
+): HookRun {
+  const payload = codexPreApplyPatch(root, text, { sessionId: PATCHED, ...opts });
+  return runHook(HOOK, JSON.stringify(payload), root, { CRANK_HOME: home });
 }
 
 /** The edit-push usage lines of a project, oldest first. */
@@ -263,5 +286,155 @@ describe("pre-edit push", () => {
       symbols: [{ name: "price", arm: "shown", files: ["src/cart.ts"] }],
     });
     expect(fs.existsSync(path.join(ws.H, ".crank/usage.jsonl"))).toBe(false);
+  }, 30_000);
+
+  test("a Write shows the symbols whose text changed", () => {
+    const cart = (total: string) =>
+      `export class Cart {\n  total(): number {\n    return ${total};\n  }\n  count(): number {\n    return 2;\n  }\n}\n`;
+    const root = graphProject({
+      "src/cart.ts": cart("1"),
+      "src/use.ts": `import { Cart } from "./cart";\nexport function use() {\n  const c = new Cart();\n  c.total();\n  c.count();\n}\n`,
+    });
+    const home = makeCrankHome();
+    const run = write(root, home, "src/cart.ts", cart("10"));
+    expect(run.stderr).toBe("");
+    expect(hookContext(run, "PreToolUse")).toBe(
+      "Editing Cart.total (src/cart.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/use.ts:4 use",
+    );
+    expect(pushes(root).at(-1)).toMatchObject({
+      path: "src/cart.ts",
+      skip: null,
+      symbols: [{ name: "Cart.total", arm: "shown", skip: null }],
+    });
+
+    const before = pushes(root).length;
+    const fresh = write(root, home, "src/fresh.ts", "export const fresh = 1;\n");
+    expect([fresh.status, fresh.stdout, fresh.stderr]).toEqual([0, "", ""]);
+    expect(pushes(root)).toHaveLength(before);
+  }, 30_000);
+
+  test("a Codex patch shows the symbols its hunks touch", () => {
+    const root = graphProject({
+      "src/p.ts":
+        "export function alpha(): number {\n  return 1;\n}\nexport function beta(): number {\n  return 2;\n}\n",
+      "src/q.ts": "export function gamma(): number {\n  return 3;\n}\n",
+      "src/use.ts": `import { alpha, beta } from "./p";\nimport { gamma } from "./q";\nexport function use() {\n  alpha();\n  beta();\n  gamma();\n}\n`,
+    });
+    const alpha =
+      "Editing alpha (src/p.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/use.ts:4 use";
+    const beta =
+      "Editing beta (src/p.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/use.ts:5 use";
+    const gamma =
+      "Editing gamma (src/q.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/use.ts:6 use";
+    const alphaHunk = " export function alpha(): number {\n-  return 1;\n+  return 11;\n }";
+    const betaHunk = " export function beta(): number {\n-  return 2;\n+  return 22;\n }";
+    const gammaHunk = " export function gamma(): number {\n-  return 3;\n+  return 33;\n }";
+    const wrap = (...parts: string[]) => `*** Begin Patch\n${parts.join("\n")}\n*** End Patch`;
+    const update = (file: string, ...hunks: string[]) =>
+      [`*** Update File: ${file}`, ...hunks.map((h) => `@@\n${h}`)].join("\n");
+
+    const relative = patch(root, makeCrankHome(), wrap(update("src/p.ts", alphaHunk, betaHunk)));
+    expect(relative.stderr).toBe("");
+    expect(hookContext(relative, "PreToolUse")).toBe(`${alpha}\n\n${beta}`);
+    expect(pushes(root).at(-1)).toMatchObject({
+      agent: "codex",
+      session: PATCHED,
+      path: "src/p.ts",
+      skip: null,
+      symbols: [
+        { name: "alpha", arm: "shown", skip: null },
+        { name: "beta", arm: "shown", skip: null },
+      ],
+    });
+
+    const absolute = patch(
+      root,
+      makeCrankHome(),
+      wrap(update(path.join(root, "src/p.ts"), alphaHunk, betaHunk)),
+    );
+    expect(hookContext(absolute, "PreToolUse")).toBe(`${alpha}\n\n${beta}`);
+
+    const before = pushes(root).length;
+    const two = patch(
+      root,
+      makeCrankHome(),
+      wrap(update("src/p.ts", alphaHunk), update("src/q.ts", gammaHunk)),
+    );
+    expect(hookContext(two, "PreToolUse")).toBe(`${alpha}\n\n${gamma}`);
+    expect(
+      pushes(root)
+        .slice(before)
+        .map((l) => [l.path, l.symbols.map((s: { name: string }) => s.name)]),
+    ).toEqual([
+      ["src/p.ts", ["alpha"]],
+      ["src/q.ts", ["gamma"]],
+    ]);
+
+    const absent = patch(
+      root,
+      makeCrankHome(),
+      wrap(
+        update("src/p.ts", " export function delta(): number {\n-  return 4;\n+  return 44;\n }"),
+      ),
+    );
+    expect([absent.status, absent.stdout, absent.stderr]).toEqual([0, "", ""]);
+    expect(pushes(root).at(-1)).toMatchObject({
+      path: "src/p.ts",
+      skip: "no-old-text",
+      symbols: [],
+    });
+
+    const count = pushes(root).length;
+    const added = patch(
+      root,
+      makeCrankHome(),
+      wrap("*** Add File: src/new.ts\n+export const x = 1;"),
+    );
+    expect([added.status, added.stdout, added.stderr]).toEqual([0, "", ""]);
+    expect(pushes(root)).toHaveLength(count);
+
+    const home = makeCrankHome();
+    const same = wrap(update("src/p.ts", alphaHunk));
+    expect(hookContext(patch(root, home, same, { transcriptPath: null }), "PreToolUse")).toBe(
+      alpha,
+    );
+    const repeat = patch(root, home, same, { transcriptPath: null });
+    expect([repeat.status, repeat.stdout, repeat.stderr]).toEqual([0, "", ""]);
+    expect(pushes(root).at(-1)).toMatchObject({
+      symbols: [{ name: "alpha", arm: null, skip: "seen" }],
+    });
+    expect(fs.existsSync(path.join(home, `seen/${PATCHED}-main.seen`))).toBe(true);
+  }, 60_000);
+
+  test("a subagent gets its own push, and a compaction lets the main agent see it again", () => {
+    const root = graphProject({
+      "src/target.ts": TARGET,
+      "src/a.ts": user("./target", "target", 1, "useA"),
+    });
+    const home = makeCrankHome();
+    const text =
+      "Editing target (src/target.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/a.ts:3 useA";
+    const run = (agentId?: string): HookRun => {
+      const payload = claudePreEdit(root, path.join(root, "src/target.ts"), "return 1;", "x", {
+        sessionId: SHOWN,
+        agentId,
+      });
+      return runHook(HOOK, JSON.stringify(payload), root, { CRANK_HOME: home });
+    };
+    expect(hookContext(run(), "PreToolUse")).toBe(text);
+    expect(run().stdout).toBe("");
+    expect(hookContext(run("a1b2"), "PreToolUse")).toBe(text);
+    expect(run("a1b2").stdout).toBe("");
+
+    stopDigests(home);
+    const start = runHook(
+      "src/hooks/session-start.ts",
+      JSON.stringify({ ...claudeSessionStart(root), source: "compact" }),
+      root,
+      { CRANK_HOME: home },
+    );
+    expect(start.status).toBe(0);
+    expect(hookContext(run(), "PreToolUse")).toBe(text);
+    expect(run("a1b2").stdout).toBe("");
   }, 30_000);
 });
