@@ -13,7 +13,7 @@ import {
   type Site,
   type SymbolRow,
 } from "./lib/code-graph.ts";
-import { consumersOf, type Consumer } from "./lib/contracts.ts";
+import { consumersOf, LINKED_WAIT_MS, type Consumer } from "./lib/contracts.ts";
 import {
   readStdin,
   parsePayload,
@@ -43,8 +43,6 @@ const MAX_SYMBOLS = 3;
 const MAX_BYTES = 1024;
 /** How long the hook waits on a writer of the owner's code.db before it stays silent. */
 const GRAPH_WAIT_MS = 200;
-/** How long the hook waits on a writer of each linked project's code.db. */
-const LINKED_WAIT_MS = 100;
 const SYMBOL_KINDS = new Set(["fn", "method", "class"]);
 const SEP = "\n\n";
 
@@ -164,10 +162,13 @@ function testLines(groups: { path: string; sites: Site[] }[]): Line[] {
 
 function consumerLines(consumers: Consumer[]): Line[] {
   if (consumers.length === 0) return [];
-  const rows = consumers.slice(0, CONSUMER_ROWS).map((c) => ({
-    text: `- ${c.path}:${c.line} ${c.name ?? TOP_LEVEL}`,
-    file: c.path,
-  }));
+  // A linked project's row names no file: that project's own store records reads of its files.
+  const rows = consumers.slice(0, CONSUMER_ROWS).map((c): Line => {
+    const where = `${c.path}:${c.line} ${c.name ?? TOP_LEVEL}`;
+    return c.project === null
+      ? { text: `- ${where}`, file: c.path }
+      : { text: `- ${c.project}: ${where}` };
+  });
   const more = consumers.length - rows.length;
   const tail = more > 0 ? [{ text: `+${more} more consumers` }] : [];
   return [{ text: "Consumers:", heading: true }, ...rows, ...tail];
@@ -191,9 +192,7 @@ function pushOf(
   const sites = callersOf(db, [row]).resolved.filter((site) => site.path !== rel);
   const tests = sites.filter((site) => TEST_PATH.test(site.path));
   const others = sites.filter((site) => !TEST_PATH.test(site.path));
-  const consumers = consumersOf(db, root, row, LINKED_WAIT_MS).consumers.filter(
-    (c) => c.project === null,
-  );
+  const { consumers } = consumersOf(db, root, row, LINKED_WAIT_MS);
   if (sites.length === 0 && consumers.length === 0) return null;
   const callerGroups = groupByFile(others);
   const testGroups = groupByFile(tests);

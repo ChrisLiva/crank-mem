@@ -310,6 +310,9 @@ function consumersOfRpc(db: sqlite.DatabaseSync, rpc: string): Consumer[] {
   return rows.map((r) => ({ project: null, ...r }));
 }
 
+/** How long a pairing waits on a writer of each linked project's `code.db`. */
+export const LINKED_WAIT_MS = 100;
+
 /** The most linked projects a pairing reads. */
 const MAX_LINKED = 3;
 
@@ -466,6 +469,56 @@ export function consumersOf(
     consumers: [...[...rpc, ...table.own].sort(byPathLine), ...cross],
     pending: table.pending,
   };
+}
+
+/** A provider file of a table, in a linked project. */
+export interface ProviderFile {
+  project: string;
+  root: string;
+  path: string;
+}
+
+/**
+ * The provider files, in `root`'s linked projects, of every table the queries of `rel` read: the
+ * files `consumersOf` pairs `rel` with, found from the other side. Empty for a file that reads no
+ * table. `busyMs` is how long each `code.db` read waits on a writer.
+ */
+export function providersOf(root: string, rel: string, busyMs: number): ProviderFile[] {
+  const names = readCodeDb(
+    root,
+    (db) =>
+      db === null
+        ? []
+        : (
+            db
+              .prepare(
+                `SELECT DISTINCT name FROM contracts
+                 WHERE kind = 'table' AND role = 'consumes' AND path = ?`,
+              )
+              .all(rel) as { name: string }[]
+          ).map((r) => r.name),
+    busyMs,
+  );
+  if (names.length === 0) return [];
+  const found: ProviderFile[] = [];
+  for (const linked of linkedRoots(root)) {
+    readCodeDb(
+      linked.root,
+      (other) => {
+        if (other === null) return;
+        const provided = tableRows(other, "provides", names);
+        for (const p of provided) {
+          const candidates = provided.filter((o) => o.name === p.name);
+          const known = found.some((f) => f.root === linked.root && f.path === p.path);
+          if (!known && pairs(rel, p, candidates)) {
+            found.push({ project: linked.name, root: linked.root, path: p.path });
+          }
+        }
+      },
+      busyMs,
+    );
+  }
+  return found.sort((a, b) => byCodeUnit(a.project, b.project) || byCodeUnit(a.path, b.path));
 }
 
 /** One declared rpc, its provider when one method serves it, and the lines that consume it (none without a provider). */

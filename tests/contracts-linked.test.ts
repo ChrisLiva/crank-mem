@@ -3,8 +3,52 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { openCodeDb, refreshFileFacts } from "../src/hooks/lib/code-db.ts";
 import { loadConfig } from "../src/hooks/lib/config.ts";
-import { runCli } from "./helpers.ts";
-import { DND_QUERIES, tableProjects } from "./fixtures/table-projects.ts";
+import { byCodeUnit } from "../src/hooks/lib/indexable.ts";
+import { memoryPath } from "../src/hooks/lib/memory.ts";
+import { projectName } from "../src/hooks/lib/owner.ts";
+import {
+  holdCodeDb,
+  hookContext,
+  plantMemory,
+  runCli,
+  runHook,
+  seedMemory,
+  type HookRun,
+} from "./helpers.ts";
+import { claudePostRead, claudePreEdit } from "./fixtures/payloads.ts";
+import { usageLines } from "./fixtures/usage-lines.ts";
+import { DND_QUERIES, tableProjects, type TableProjects } from "./fixtures/table-projects.ts";
+
+const DND = "api/sql/dnd/queries.sql";
+const MODELS = "dnd/spells/models.py";
+/** Sessions whose `Spell` class in `MODELS` lands in the shown arm. */
+const SHOWN = ["session-0", "session-1", "session-3"];
+
+/** An `Edit` inside the dnd `Spell` class, in its own session so no seen mark carries over. */
+function pushSpell(p: TableProjects, session: string): HookRun {
+  const payload = claudePreEdit(
+    p.provider,
+    path.join(p.provider, MODELS),
+    '__table__ = "spell"',
+    "replaced",
+    { sessionId: session, transcriptPath: `/u/.claude/projects/-p/${session}.jsonl` },
+  );
+  return runHook("src/hooks/pre-edit.ts", JSON.stringify(payload), p.provider, {
+    CRANK_HOME: p.home,
+  });
+}
+
+/** A `Read` of the consumer's dnd queries, in its own transcript so no seen mark carries over. */
+function readQueries(p: TableProjects, stem: string): HookRun {
+  const payload = claudePostRead(
+    p.consumer,
+    path.join(p.consumer, DND),
+    `/u/.claude/projects/-c/${stem}.jsonl`,
+  );
+  return runHook("src/hooks/post-read.ts", JSON.stringify(payload), p.consumer, {
+    CRANK_HOME: p.home,
+  });
+}
 
 /** The 1-based line of the first line of `text` that starts with `prefix`. */
 function lineStarting(text: string, prefix: string): number {
@@ -75,4 +119,73 @@ describe("a table's model lists the queries in a linked project that read it", (
       true,
     );
   });
+});
+
+describe("a table's contracts reach the push, the read and the search", () => {
+  test("the provider's push lists the consumer by name, its read shows the provider's history, search finds it", () => {
+    const p = tableProjects();
+    p.scanAll();
+    const env = { CRANK_HOME: p.home };
+    const [observation] = seedMemory(p.provider, [
+      { title: "Spell table keys", narrative: "Spell rows key on id.", filesRead: [MODELS] },
+    ]);
+    const list = lineStarting(DND_QUERIES, "-- name: ListSpells");
+
+    const started = performance.now();
+    const pushed = pushSpell(p, SHOWN[0]!);
+    const unheld = performance.now() - started;
+    expect(pushed.stderr).toBe("");
+    expect(hookContext(pushed, "PreToolUse")).toContain(
+      `Consumers:\n- ${p.consumerName}: ${DND}:${list} ListSpells\n`,
+    );
+    const push = usageLines(p.provider).findLast((l) => l.channel === "edit-push")!;
+    expect(push.symbols).toMatchObject([{ name: "Spell", arm: "shown" }]);
+    expect(JSON.stringify(push.symbols[0].files)).not.toContain("queries.sql");
+
+    const release = holdCodeDb(p.consumer, { exclusive: true });
+    try {
+      const heldAt = performance.now();
+      const held = pushSpell(p, SHOWN[1]!);
+      const heldMs = performance.now() - heldAt;
+      expect([held.status, held.stderr, held.stdout]).toEqual([0, "", ""]);
+      expect(heldMs - unheld).toBeLessThan(800);
+    } finally {
+      release();
+    }
+
+    const read = readQueries(p, "551be959");
+    expect([read.status, read.stderr]).toEqual([0, ""]);
+    const context = hookContext(read);
+    expect(context).toContain(
+      `History of ${p.providerName}/${MODELS}, paired with ${DND}:\n` +
+        `${p.providerName}#${observation} `,
+    );
+    expect(context).not.toContain(`History of ${DND}`);
+
+    const found = runCli(p.consumer, ["search", DND], env).stdout.split("\n");
+    expect(found.some((l) => l.startsWith(`${p.providerName}#${observation} `))).toBe(true);
+
+    plantMemory(p.provider, "unreadable");
+    const db = memoryPath(p.provider);
+    fs.chmodSync(db, 0o000);
+    try {
+      const sealed = readQueries(p, "661be959");
+      expect([sealed.status, sealed.stderr]).toEqual([0, ""]);
+      expect(sealed.stdout).not.toContain("History of");
+    } finally {
+      fs.chmodSync(db, 0o644);
+    }
+  }, 60_000);
+
+  test("the push lists the first three linked projects by name and no more", () => {
+    const p = tableProjects(3);
+    p.scanAll();
+    const names = [p.consumer, ...p.extras].map(projectName).sort(byCodeUnit);
+    const list = lineStarting(DND_QUERIES, "-- name: ListSpells");
+    const text = hookContext(pushSpell(p, SHOWN[0]!), "PreToolUse");
+    for (const name of names.slice(0, 3)) {
+      expect(text).toContain(`- ${name}: ${DND}:${list} ListSpells`);
+    }
+    expect(text).not.toContain(names[3]!);
+  }, 60_000);
 });

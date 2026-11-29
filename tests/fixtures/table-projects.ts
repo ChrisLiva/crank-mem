@@ -39,6 +39,8 @@ export type TableProjects = {
   consumer: string;
   /** Installed with a `queries.sql` reading `spell`, linked by nobody. */
   stranger: string;
+  /** More installed projects like `consumer`, each linking the provider. */
+  extras: string[];
   providerName: string;
   consumerName: string;
   /** Scans each project, so every `code.db` is current. */
@@ -48,9 +50,10 @@ export type TableProjects = {
 /**
  * Three installed projects under one home: a provider whose models `provide` `spell` (in `dnd/` and
  * `nimble/`, and again in a test file) and `character_class`, a consumer linking it with the SQL
- * queries that read those tables, and an unlinked project reading `spell`.
+ * queries that read those tables, and an unlinked project reading `spell`. `extraConsumers` adds
+ * that many projects with the consumer's `api/sql/dnd/queries.sql`, each linking the provider.
  */
-export function tableProjects(): TableProjects {
+export function tableProjects(extraConsumers = 0): TableProjects {
   const home = makeCrankHome();
   const provider = makeCrankProject({
     "dnd/spells/models.py": model("spell", "Spell", "@dataclass\n"),
@@ -68,12 +71,16 @@ export function tableProjects(): TableProjects {
   const stranger = makeCrankProject({
     "queries.sql": "-- name: Other :many\nSELECT * FROM spell;\n",
   });
-  for (const root of [provider, consumer, stranger]) {
+  const extras = Array.from({ length: extraConsumers }, () =>
+    makeCrankProject({ "api/sql/dnd/queries.sql": DND_QUERIES }),
+  );
+  const all = [provider, consumer, stranger, ...extras];
+  for (const root of all) {
     withEnv({ CRANK_HOME: home }, () => registerProject(root));
   }
-  seedMemory(consumer, [], { links: [projectName(provider)] });
+  for (const root of [consumer, ...extras]) seedMemory(root, [], { links: [projectName(provider)] });
   const scanAll = () => {
-    for (const root of [provider, consumer, stranger]) {
+    for (const root of all) {
       const run = runCli(root, ["scan"], { CRANK_HOME: home });
       if (run.status !== 0) throw new Error(`scan failed: ${run.stderr}`);
     }
@@ -83,6 +90,7 @@ export function tableProjects(): TableProjects {
     provider,
     consumer,
     stranger,
+    extras,
     providerName: projectName(provider),
     consumerName: projectName(consumer),
     scanAll,

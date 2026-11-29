@@ -16,6 +16,7 @@ import { debugEvent, safePath } from "./lib/debug.ts";
 import { citationCheck } from "./lib/citations.ts";
 import { readCodeDb } from "./lib/code-db.ts";
 import { callerFiles, parsedAt } from "./lib/code-graph.ts";
+import { LINKED_WAIT_MS, providersOf } from "./lib/contracts.ts";
 import { excerptOf, readCerebrum } from "./lib/injection.ts";
 import { formatLine, memoryPath, readStore, type MemoryReader } from "./lib/memory.ts";
 import { ownerOf, projectName } from "./lib/owner.ts";
@@ -91,7 +92,8 @@ function resolveReads(cwd: string, paths: string[], session: string | null): Rea
   return [...reads.values()];
 }
 
-type Pair = { project: string; path: string };
+/** `root` is set for a contract pair, whose project the code graph already placed. */
+type Pair = { project: string; path: string; root?: string };
 /** A stored line with its dedupe key. */
 type PairLine = { line: ObservationLine; hash: string | undefined };
 /** A file's lines and the other projects' files they cite. */
@@ -104,17 +106,32 @@ function linesOf(m: MemoryReader, rel: string): PairLine[] {
   return lines.map((line) => ({ line, hash: hashes.get(line.id) }));
 }
 
-function historyOf(m: MemoryReader, rel: string): History {
+/** `rel`'s lines and paired files: the files its lines cite, then the providers of the tables it reads. */
+function historyOf(m: MemoryReader, rel: string, contract: Pair[]): History {
   const lines = linesOf(m, rel);
-  return { lines, pairs: lines.length === 0 ? [] : m.pairedPaths(rel, PAIRED_FILES) };
+  const stored = lines.length === 0 ? [] : m.pairedPaths(rel, PAIRED_FILES);
+  const extra = contract.filter(
+    (c) => !stored.some((p) => p.project === c.project && p.path === c.path),
+  );
+  return { lines, pairs: [...stored, ...extra] };
 }
+
+/** The provider files, in linked projects, of the tables `read`'s queries read. */
+const contractPairs = (read: Read): Pair[] =>
+  providersOf(read.owner, read.rel, LINKED_WAIT_MS)
+    .slice(0, PAIRED_FILES)
+    .map(({ project, root, path: file }) => ({ project, root, path: file }));
 
 /** Each owner's history for its unseen reads; an owner whose store does not open is absent. */
 async function fetchHistories(reads: Read[], isSeen: (r: Read) => boolean): Promise<Histories> {
   const out: Histories = new Map();
   for (const owner of new Set(reads.map((r) => r.owner))) {
-    const rels = reads.filter((r) => r.owner === owner && !isSeen(r)).map((r) => r.rel);
-    const got = await readStore(owner, (m) => new Map(rels.map((rel) => [rel, historyOf(m, rel)])));
+    const unseen = reads.filter((r) => r.owner === owner && !isSeen(r));
+    const contract = new Map(unseen.map((r) => [r.rel, contractPairs(r)]));
+    const got = await readStore(
+      owner,
+      (m) => new Map(unseen.map((r) => [r.rel, historyOf(m, r.rel, contract.get(r.rel)!)])),
+    );
     if (got.status === "open") out.set(owner, got.value);
   }
   return out;
@@ -125,14 +142,18 @@ type PairStore = { root: string; store: string; files: Map<string, PairLine[]> }
 
 /** Each paired project's store that resolves and opens as "open", keyed by project name. */
 async function fetchPairs(found: Histories): Promise<Map<string, PairStore>> {
-  const wanted = new Map<string, Set<string>>();
+  const wanted = new Map<string, { root: string | null; paths: Set<string> }>();
   for (const history of found.values())
     for (const h of history.values())
-      for (const p of h.pairs)
-        wanted.set(p.project, (wanted.get(p.project) ?? new Set()).add(p.path));
+      for (const p of h.pairs) {
+        const want = wanted.get(p.project) ?? {
+          root: p.root ?? rootOfName(p.project),
+          paths: new Set(),
+        };
+        wanted.set(p.project, { root: want.root, paths: want.paths.add(p.path) });
+      }
   const out = new Map<string, PairStore>();
-  for (const [project, paths] of wanted) {
-    const root = rootOfName(project);
+  for (const [project, { root, paths }] of wanted) {
     if (root === null) continue;
     const store = memoryPath(root);
     const files = await readStore(root, (m) => new Map([...paths].map((p) => [p, linesOf(m, p)])));
@@ -201,7 +222,7 @@ function show(out: Assembled, tally: Tally, read: Read, lines: ObservationLine[]
   if (place(out, tally, read.rel, section(read, lines, handle), ids)) out.marked.push(read);
 }
 
-/** `read`'s paired files' sections, leaving out lines that repeat one of `read`'s; never marked seen. */
+/** `read`'s paired files' sections, leaving out lines that repeat one already shown for `read`; never marked seen. */
 function showPairs(
   out: Assembled,
   startStore: string,
@@ -209,13 +230,15 @@ function showPairs(
   own: History,
   pairStores: Map<string, PairStore>,
 ) {
-  const ownHashes = new Set(own.lines.map((l) => l.hash));
+  const shownHashes = new Set(own.lines.map((l) => l.hash));
   for (const pair of own.pairs) {
     const ps = pairStores.get(pair.project);
-    const lines = (ps?.files.get(pair.path) ?? [])
-      .filter((l) => l.hash === undefined || !ownHashes.has(l.hash))
-      .map((l) => l.line);
-    if (!ps || lines.length === 0) continue;
+    const fresh = (ps?.files.get(pair.path) ?? []).filter(
+      (l) => l.hash === undefined || !shownHashes.has(l.hash),
+    );
+    if (!ps || fresh.length === 0) continue;
+    for (const l of fresh) shownHashes.add(l.hash);
+    const lines = fresh.map((l) => l.line);
     const handle = ps.store === startStore ? "" : pair.project;
     const body = lines.map((l) => handle + formatLine(l)).join("\n");
     const text = `History of ${pair.project}/${pair.path}, paired with ${read.rel}:\n${body}`;
