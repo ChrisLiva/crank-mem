@@ -89,6 +89,10 @@ export function crankHooks(runtime: CrankConfig["runtime"], agent: Agent): Hooks
     SessionStart: [{ hooks: [entry("session-start.ts")] }],
     PostToolUse: [{ matcher, hooks: [entry("post-write.ts")] }],
   };
+  // After the existing keys, so SessionStart stays first in the map.
+  map.PreToolUse = [
+    { matcher: agent === "claude" ? "Edit|Write" : "apply_patch", hooks: [entry("pre-edit.ts")] },
+  ];
   // File history, Stop, SessionEnd and SubagentStart are Claude-only; Codex has no digests.
   if (agent === "claude") {
     // After the write group, so PostToolUse[0] stays the write matcher.

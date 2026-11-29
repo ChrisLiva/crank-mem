@@ -46,6 +46,15 @@ describe("mergeHooksIntoFile", () => {
     ]);
     expect(crankHooks("bun", "codex").PostToolUse).toHaveLength(1);
 
+    const [preEdit] = claude.PreToolUse!;
+    expect(preEdit!.matcher).toBe("Edit|Write");
+    expect(preEdit!.hooks).toEqual([
+      { type: "command", command: hookCommand("bun", "pre-edit.ts", "claude"), timeout: 10 },
+    ]);
+    const [codexPre] = crankHooks("node", "codex").PreToolUse!;
+    expect(codexPre!.matcher).toBe("apply_patch");
+    expect(codexPre!.hooks[0]!.command).toEndWith("pre-edit.ts");
+
     const [sessionEnd] = claude.SessionEnd![0]!.hooks;
     expect(sessionEnd!.timeout).toBe(10);
     expect(sessionEnd!.command).toEndWith("session-end.ts");

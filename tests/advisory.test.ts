@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { makeCrankHome, runHook, tempDir } from "./helpers.ts";
 import {
   claudePostRead,
+  claudePreEdit,
   claudePostWrite,
   claudeSessionEnd,
   claudeSessionStart,
@@ -15,6 +16,7 @@ const HOOKS: Array<[string, (bare: string) => Record<string, unknown>]> = [
   ["session-start", (bare) => claudeSessionStart(bare)],
   ["subagent-start", (bare) => claudeSubagentStart(bare)],
   ["post-write", (bare) => claudePostWrite(bare, "a.ts")],
+  ["pre-edit", (bare) => claudePreEdit(bare, "a.ts", "a", "b")],
   ["post-read", (bare) => claudePostRead(bare, "a.ts", path.join(bare, "t.jsonl"))],
   ["stop", (bare) => claudeStop(bare)],
   ["session-end", (bare) => claudeSessionEnd(bare, path.join(bare, "t.jsonl"))],

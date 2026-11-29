@@ -60,11 +60,13 @@ describe("crankTrust", () => {
     const t = crankTrust(hooksJson);
     expect(t.entries.map((e) => e.key).sort()).toEqual([
       `${hooksJson}:post_tool_use:0:0`,
+      `${hooksJson}:pre_tool_use:0:0`,
       `${hooksJson}:session_start:1:0`, // after the user's group
     ]);
     // Stale keys must name the same positions, or a strip would miss them.
     expect([...t.staleKeys].sort()).toEqual([
       `${hooksJson}:PostToolUse:0:0`,
+      `${hooksJson}:PreToolUse:0:0`,
       `${hooksJson}:SessionStart:1:0`,
     ]);
     // A missing file yields no entries.
