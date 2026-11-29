@@ -130,10 +130,6 @@ _Avoid_: Activity, hotness
 A file the code graph ranks first because an agent wrote it or its churn is high.
 _Avoid_: Hot file, recent file
 
-### Cerebrum
-
-**Cerebrum**:
-The short list of facts that every session on a project should start with.
 **Co-change**:
 How often two files change in the same commit.
 _Avoid_: Coupling, change affinity
@@ -142,6 +138,10 @@ _Avoid_: Coupling, change affinity
 A name two pieces of code agree on without one importing the other, such as an RPC or a database table. One side provides it and the other consumes it.
 _Avoid_: Bridge, API link
 
+### Cerebrum
+
+**Cerebrum**:
+The short list of facts that every session on a project should start with.
 _Avoid_: Semantic memory, notes, knowledge base
 
 **Bullet**:
