@@ -53,15 +53,6 @@ export type UsageEvent =
       bytes: number;
     }
   | {
-      channel: "symbol-lookup";
-      tool: string;
-      /** Every name the call's greps asked about, in order. */
-      symbols: string[];
-      /** The names whose callers line reached the context. */
-      shown: string[];
-      bytes: number;
-    }
-  | {
       channel: "search";
       query: string;
       limit: number;
@@ -216,8 +207,6 @@ function isUsageLine(line: unknown): line is UsageLine {
         Array.isArray(line.shown) &&
         line.shown.every((s) => isObj(s) && typeof s.path === "string" && isIds(s.ids))
       );
-    case "symbol-lookup":
-      return isStrings(line.symbols) && isStrings(line.shown);
     case "subagent-start":
     case "outline":
     case "unfold":

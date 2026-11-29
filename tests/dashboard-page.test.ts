@@ -125,14 +125,14 @@ test("the focused project's tiles name its digest state and whether its observat
   await unmount();
 });
 
-test("the usage view shows the recall tiles, then the graph tiles in a grid of their own, and a null figure as a dash", async () => {
+test("the usage view shows the recall tiles, and a null figure as a dash", async () => {
   const zero = Object.fromEntries(USAGE_CHANNELS.map((c) => [c, 0]));
   const perDay = Array.from({ length: 7 }, (_, i) => ({
     date: `2026-11-0${i + 1}`,
     counts: {
       ...zero,
       ...(i === 0
-        ? { outline: 1, callers: 2, callees: 1, impact: 1, anatomy: 1, "symbol-lookup": 3 }
+        ? { outline: 1, callers: 2, callees: 1, impact: 1, anatomy: 1, "file-history": 3 }
         : {}),
     },
   }));
@@ -148,8 +148,6 @@ test("the usage view shows the recall tiles, then the graph tiles in a grid of t
         followThrough: null,
         recallReach: 0.5,
         surfacedFollowThrough: null,
-        graphShare: 0.25,
-        symbolFollowThrough: null,
         topQueries: [],
         surfaced: [],
         neverSurfacedShare: null,
@@ -161,12 +159,6 @@ test("the usage view shows the recall tiles, then the graph tiles in a grid of t
       [...tileOf(page, label).parentElement.children].map(
         (c: any) => c.firstElementChild.textContent,
       );
-    expect(labelsBeside("Graph share")).toEqual(["Graph share", "Symbol follow-through"]);
-    expect(tileOf(page, "Graph share").parentElement.className).toBe(
-      tileOf(page, "Searches").parentElement.className,
-    );
-    expect(tile(page, "Graph share")).toStartWith("25%");
-    expect(tile(page, "Symbol follow-through")).toStartWith("—");
     expect(page.textContent).toContain("3 injected");
     expect(labelsBeside("Searches")).toEqual([
       "Recall reach",

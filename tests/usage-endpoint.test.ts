@@ -4,12 +4,7 @@ import * as path from "node:path";
 import { cleanup, makeCrankHome, plantMemory, runCli, runHook, seedMemory } from "./helpers.ts";
 import { projectId, registeredCopy, startDashboard } from "./release-fixtures.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
-import {
-  claudePostBash,
-  claudePostRead,
-  claudeSessionStart,
-  claudeSubagentStart,
-} from "./fixtures/payloads.ts";
+import { claudePostRead, claudeSessionStart, claudeSubagentStart } from "./fixtures/payloads.ts";
 import {
   channelCounts,
   claudeCli,
@@ -74,8 +69,6 @@ describe("usage window: the usage endpoint aggregates the log", () => {
       followThrough: null,
       recallReach: null,
       surfacedFollowThrough: null,
-      graphShare: null,
-      symbolFollowThrough: null,
       topQueries: [],
       surfaced: [],
       neverSurfacedShare: null,
@@ -164,7 +157,6 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
     const home = makeCrankHome();
     const root = registeredCopy(home);
     fs.writeFileSync(path.join(root, "code.ts"), THREE);
-    fs.writeFileSync(path.join(root, "shaped.ts"), "export function shapedName() {}\n");
     const hit = seedMemory(root, [{ title: "Epsilon finding", filesRead: ["a.ts"] }])[0]!;
     const hook = (file: string, payload: object) =>
       runHook(file, JSON.stringify(payload), root, { CRANK_HOME: home });
@@ -186,7 +178,6 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
     expect(claude(["unfold", "code.ts", "one"]).status).toBe(0);
     for (const args of [["anatomy"], ["callers", "one"], ["callees", "one"], ["impact", "one"]])
       expect(claude(args).status).toBe(0);
-    expect(hook(READ_HOOK, claudePostBash(root, "rg -n shapedName .", TRANSCRIPT)).status).toBe(0);
     const manual = runCli(root, ["search", "epsilon"], {
       CLAUDECODE: "",
       CLAUDE_CODE_SESSION_ID: "",
@@ -212,8 +203,7 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
       { channel: "file-history", shown: [], empty: [{}] },
       { channel: "file-history", shown: [{ path: 7, ids: [hit] }], empty: [] },
       { channel: "search", query: "q", ids: [], session: undefined },
-      { channel: "symbol-lookup", symbols: ["shapedName"] },
-      { channel: "symbol-lookup", symbols: ["shapedName"], shown: [7] },
+      { channel: "symbol-lookup", symbols: ["shapedName"], shown: ["shapedName"] },
       { channel: "bogus", ids: [hit] },
     ];
     fs.appendFileSync(
@@ -228,7 +218,6 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
         "session-start": 1,
         "subagent-start": 1,
         "file-history": 1,
-        "symbol-lookup": 1,
         search: 3,
         timeline: 1,
         get: 1,

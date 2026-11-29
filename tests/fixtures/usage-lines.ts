@@ -49,7 +49,6 @@ export const CHANNELS = [
   "search",
   "session-start",
   "subagent-start",
-  "symbol-lookup",
   "timeline",
   "unfold",
 ];

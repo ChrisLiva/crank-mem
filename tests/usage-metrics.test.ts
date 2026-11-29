@@ -257,49 +257,6 @@ describe("usageMetrics (in-process)", () => {
     expect(metricsOf(lines, 7, true).surfacedFollowThrough).toBe(0.5);
   });
 
-  test("graph share and symbol follow-through count graph questions against symbol lookups", () => {
-    const T = NOW - D;
-    let tick = 0;
-    const line = (session: string | null, rest: object, agent = "claude") => ({
-      v: 1,
-      agent,
-      session,
-      ts: T + 60_000 * tick++,
-      ...rest,
-    });
-    const graph = { path: null, matches: 1, chars: 1, capped: false, pending: 0, outcome: "ok" };
-    const ask = (channel: string, symbol: string | null) => ({ channel, symbol, ...graph, ms: 1 });
-    const lookup = (shown: string[], symbols = shown) => ({
-      channel: "symbol-lookup",
-      tool: "Bash",
-      symbols,
-      shown,
-      bytes: 1,
-    });
-    const lines = [
-      line("S1", ask("callers", "early")),
-      line("S1", lookup(["early", "fooBar", "bazQux"], ["early", "fooBar", "bazQux", "dupName"])),
-      line("S1", lookup(["fooBar"])),
-      line("S1", ask("callers", "fooBar")),
-      line("S1", ask("impact", "Store.bazQux")),
-      line("S1", ask("impact", null)),
-      line("S1", { channel: "anatomy", from: null, ...graph, ms: 1 }),
-      line("S2", ask("callees", "early")),
-      line("S2", lookup(["other"])),
-      line(null, lookup(["noSession"])),
-      line(null, ask("callers", "other"), "manual"),
-    ];
-    // Claude lines: 5 callers, callees and impact against 4 symbol lookups.
-    expect(metricsOf(lines, 7).graphShare).toBeCloseTo(5 / 9);
-    expect(metricsOf(lines, 7, true).graphShare).toBeCloseTo(5 / 9);
-    // Shown pairs: S1 early, fooBar and bazQux, S2 other. S1 then asked about fooBar and bazQux.
-    expect(metricsOf(lines, 7).symbolFollowThrough).toBe(0.5);
-    expect(metricsOf(lines, 7, true).symbolFollowThrough).toBe(0.5);
-    expect(totals(metricsOf(lines, 7))).toEqual(
-      channelCounts({ callers: 2, callees: 1, impact: 2, anatomy: 1, "symbol-lookup": 4 }),
-    );
-  });
-
   test("a child started after a zone test runs in the system zone, or the zone it is given", () => {
     inZone("Asia/Tokyo", () => undefined);
     const zoneOf = (env: NodeJS.ProcessEnv) =>
