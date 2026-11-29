@@ -26,6 +26,7 @@ import {
   type FileRow,
 } from "../hooks/lib/code-db.ts";
 import { CRANK_DIR, loadConfig } from "../hooks/lib/config.ts";
+import { consumersOf, type Consumer } from "../hooks/lib/contracts.ts";
 import { parseArgs, stringFlag } from "./args.ts";
 import {
   cliActor,
@@ -365,6 +366,20 @@ function countLine(sites: Site[], filesOf: (site: Site) => string): string {
   return `${sites.length} call sites in ${new Set(sites.map(filesOf)).size} files.\n`;
 }
 
+/** The consumers of the set's symbols, in path then line order. */
+function setConsumers(db: sqlite.DatabaseSync, set: SymbolRow[]): Consumer[] {
+  return set.flatMap((row) => consumersOf(db, row));
+}
+
+/** The `Consumers:` block, one `<path>:<line> <name>` row each; empty for none. */
+function consumersBlock(consumers: Consumer[]): string {
+  if (consumers.length === 0) return "";
+  const rows = consumers.map((c) =>
+    c.name === null ? `${c.path}:${c.line}` : `${c.path}:${c.line} ${c.name}`,
+  );
+  return `Consumers:\n${rows.join("\n")}\n`;
+}
+
 function callersReport(db: sqlite.DatabaseSync, root: string, set: SymbolRow[]): Listing {
   const sites = callersOf(db, set);
   const source = sourceReader(root);
@@ -379,16 +394,18 @@ function callersReport(db: sqlite.DatabaseSync, root: string, set: SymbolRow[]):
   const unresolved = sites.unresolved.map(rowOf);
   const all = [...resolved, ...unresolved];
   const first = sites.resolved.find((site) => site.caller !== null);
+  const consumers = setConsumers(db, set);
   const text =
     header(set[0]!) +
     renderRows(resolved, all) +
     countLine(sites.resolved, (site) => site.path) +
+    consumersBlock(consumers) +
     (unresolved.length > 0
       ? `Call sites named ${set[0]!.name} with no single definition:\n${renderRows(unresolved, all)}`
       : "") +
     (first ? `Open one: crank-mem unfold ${first.path} ${first.caller!.qualified}\n` : "") +
     `Wider: crank-mem impact ${pasteable(db, set[0]!)}\n`;
-  return { text, matches: resolved.length };
+  return { text, matches: resolved.length + consumers.length };
 }
 
 /** The resolved sites by the file defining each callee, then by the call's line. */
@@ -484,18 +501,31 @@ function symbolImpact(
   const set = chosenSymbol(db, args.at(-1)!, named ? prefix : null, named ? args[0] : undefined);
   if (!Array.isArray(set)) return set;
   const root = impactOf(db, [set], depth)[0]!;
-  return { text: renderTree(root), matches: callerCount(root), capped: false, outcome: "ok" };
+  const consumers = setConsumers(db, set);
+  return {
+    text: renderTree(root) + consumersBlock(consumers),
+    matches: callerCount(root) + consumers.length,
+    capped: false,
+    outcome: "ok",
+  };
 }
 
 /** The file, the callers of each symbol in it that has any, then the files importing it. */
 function fileImpact(db: sqlite.DatabaseSync, file: string, depth: number): Answer {
   const sets = symbolSets(symbolsInFile(db, file));
-  const roots = impactOf(db, sets, depth).filter((root) => root.children.length > 0 || root.shown);
+  const roots = impactOf(db, sets, depth)
+    .map((root, i) => ({ root, consumers: setConsumers(db, sets[i]!) }))
+    .filter(
+      ({ root, consumers }) => root.children.length > 0 || root.shown || consumers.length > 0,
+    );
   const importers = importersOf(db, file);
   const text =
-    `${file}\n${roots.map(renderTree).join("")}` +
+    `${file}\n${roots.map(({ root, consumers }) => renderTree(root) + consumersBlock(consumers)).join("")}` +
     (importers.length > 0 ? `Imported by:\n${importers.join("\n")}\n` : "Imported by: none\n");
-  const matches = roots.reduce((sum, root) => sum + callerCount(root), 0);
+  const matches = roots.reduce(
+    (sum, { root, consumers }) => sum + callerCount(root) + consumers.length,
+    0,
+  );
   return { text, matches, capped: false, outcome: "ok" };
 }
 

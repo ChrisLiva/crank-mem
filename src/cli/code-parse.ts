@@ -15,6 +15,7 @@ import {
   type CodeDbOpen,
   type PendingFile,
 } from "../hooks/lib/code-db.ts";
+import { fileContracts, type ContractRow } from "../hooks/lib/contracts.ts";
 import { fileLinks, type FileLinks } from "../hooks/lib/imports.ts";
 import { isInstalled } from "../hooks/lib/owner.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
@@ -145,11 +146,12 @@ interface FileStamp {
   mtimeMs: number;
 }
 
-/** A file's parsed rows: its symbols and call sites, its links, and the text its symbols were measured on. */
+/** A file's parsed rows: its symbols and call sites, its links and contracts, and the text its symbols were measured on. */
 interface Extracted {
   text: string;
   facts: { symbols: CodeSymbol[]; calls: CallSite[] };
   links: FileLinks;
+  contracts: ContractRow[];
 }
 
 /** What reading and parsing one file produced: its rows, or the `error` its stamp records for a read or parse that failed. */
@@ -165,19 +167,33 @@ function readText(file: string): { text: string } | { error: string } | null {
   }
 }
 
-/** The file's rows; a parse that throws records its message as the file's `error`; "no-parser" when nothing loaded. */
+/** The symbols and their children, parent first. */
+function flatten(symbols: CodeSymbol[]): CodeSymbol[] {
+  return symbols.flatMap((s) => [s, ...flatten(s.children)]);
+}
+
+/**
+ * The file's rows; a parse that throws records its message as the file's `error`; "no-parser" when
+ * nothing loaded. A file with no grammar is read as text: it yields contract rows and no symbols,
+ * calls or links.
+ */
 async function extract(
   rel: string,
   text: string,
   root: string,
   config: CrankConfig,
-  grammar: NonNullable<ReturnType<typeof grammarFor>>,
+  grammar: ReturnType<typeof grammarFor>,
 ): Promise<Extracted | { error: string } | "no-parser"> {
   try {
+    if (grammar === null) {
+      const facts = { symbols: [], calls: [] };
+      return { text, facts, links: {}, contracts: fileContracts(root, rel, text, []) };
+    }
     const facts = await codeFacts(text, grammar);
     // Nothing loaded: leave the file pending rather than stamp it parsed and empty.
     if (facts === null) return "no-parser";
-    return { text, facts, links: fileLinks(root, rel, text, config) };
+    const contracts = fileContracts(root, rel, text, flatten(facts.symbols));
+    return { text, facts, links: fileLinks(root, rel, text, config), contracts };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
@@ -198,7 +214,7 @@ async function parseFile(
   } catch {
     return "skipped";
   }
-  if (grammar === null || !parseable(rel, stat.size)) return "skipped";
+  if (!parseable(rel, stat.size)) return "skipped";
   const read = readText(path.join(root, rel));
   if (read === null) return "skipped";
   afterRead?.(rel);
@@ -237,6 +253,9 @@ function prepareWriter(db: sqlite.DatabaseSync): Writer {
   );
   const importRow = db.prepare("INSERT OR IGNORE INTO imports (from_path, to_path) VALUES (?, ?)");
   const namespace = db.prepare("INSERT INTO namespaces (path, namespace, role) VALUES (?, ?, ?)");
+  const contract = db.prepare(
+    "INSERT INTO contracts (path, line, kind, role, name, symbol, via) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  );
 
   /** Inserts the symbols parent first, as `code.ts` → `preorder` lists them; returns each row id in that order. */
   function insertSymbols(parsed: FileStamp & Extracted): number[] {
@@ -274,6 +293,9 @@ function prepareWriter(db: sqlite.DatabaseSync): Writer {
     const { declares = [], uses = [] } = parsed.links.namespaces ?? {};
     for (const name of declares) namespace.run(parsed.rel, name, "declares");
     for (const name of uses) namespace.run(parsed.rel, name, "uses");
+    for (const c of parsed.contracts) {
+      contract.run(parsed.rel, c.line, c.kind, c.role, c.name, c.symbol, c.via);
+    }
   }
 
   return {

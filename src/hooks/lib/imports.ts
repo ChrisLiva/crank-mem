@@ -62,7 +62,7 @@ function isRelativeSpecifier(specifier: string): boolean {
 }
 
 /** A relative specifier against the importer's directory; any other through the nearest config's aliases. */
-function resolveTsJs(rootDir: string, fromRel: string, specifier: string): string | null {
+export function resolveTsJs(rootDir: string, fromRel: string, specifier: string): string | null {
   if (isRelativeSpecifier(specifier)) {
     return resolveTsJsPath(rootDir, path.posix.join(path.posix.dirname(fromRel), specifier));
   }
@@ -605,7 +605,7 @@ function resolveWorkspace(rootDir: string, specifier: string): string | null {
 
 // A braced import list (`import { a, b as c }`, `import type { … }`, or one after a default
 // import) and its quoted specifier.
-const TS_JS_NAMED =
+export const TS_JS_NAMED =
   /\bimport\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{(?<names>[^}]*)\}\s*from\s*["'](?<spec>[^"'\n]+)["']/dg;
 // A re-export (`export { a, b as c }` or `export *`, each followed by a quoted specifier);
 // `export * as ns` names one binding.
@@ -625,7 +625,7 @@ type ModuleExports = {
 const moduleExports = new Map<string, { stamp: string; exports: ModuleExports }>();
 
 /** Each `a` or `a as b` of a brace list as [source name, bound name], `type` modifiers dropped. */
-function braceNames(list: string): [string, string][] {
+export function braceNames(list: string): [string, string][] {
   const out: [string, string][] = [];
   for (const item of list.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "").split(",")) {
     const m = /^\s*(?:type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?\s*$/.exec(item);
