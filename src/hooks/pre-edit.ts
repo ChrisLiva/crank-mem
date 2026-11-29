@@ -43,6 +43,8 @@ const MAX_SYMBOLS = 3;
 const MAX_BYTES = 1024;
 /** How long the hook waits on a writer of the owner's code.db before it stays silent. */
 const GRAPH_WAIT_MS = 200;
+/** How long the hook waits on a writer of each linked project's code.db. */
+const LINKED_WAIT_MS = 100;
 const SYMBOL_KINDS = new Set(["fn", "method", "class"]);
 const SEP = "\n\n";
 
@@ -182,13 +184,16 @@ function fit(lines: Line[]): Line[] {
 /** A symbol's text and the distinct files it names, or null when no other file calls it and no line consumes it. */
 function pushOf(
   db: sqlite.DatabaseSync,
+  root: string,
   row: SymbolRow,
   rel: string,
 ): { text: string; files: string[] } | null {
   const sites = callersOf(db, [row]).resolved.filter((site) => site.path !== rel);
   const tests = sites.filter((site) => TEST_PATH.test(site.path));
   const others = sites.filter((site) => !TEST_PATH.test(site.path));
-  const consumers = consumersOf(db, row);
+  const consumers = consumersOf(db, root, row, LINKED_WAIT_MS).consumers.filter(
+    (c) => c.project === null,
+  );
   if (sites.length === 0 && consumers.length === 0) return null;
   const callerGroups = groupByFile(others);
   const testGroups = groupByFile(tests);
@@ -223,7 +228,7 @@ function planSymbols(
     const key = `edit:${edit.abs}#${row.qualified}`;
     const none = { name: row.qualified, arm: null, files: [], key, text: null };
     if (seen.includes(key)) return { ...none, skip: "seen" };
-    const push = pushOf(db, row, edit.rel);
+    const push = pushOf(db, edit.root, row, edit.rel);
     if (push === null) return { ...none, skip: "no-callers" };
     if (++reached > MAX_SYMBOLS) return { ...none, skip: "over-cap" };
     const arm = armOf(edit.session, edit.rel, row.qualified);

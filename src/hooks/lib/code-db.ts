@@ -12,7 +12,7 @@ import type { GraphStatus } from "./wire.ts";
 // other-version file is deleted and rebuilt, never migrated.
 
 export const CODE_DB = "code.db";
-const CODE_SCHEMA_VERSION = 3;
+const CODE_SCHEMA_VERSION = 4;
 /** Files larger than this are never parsed. */
 export const PARSE_MAX_BYTES = 256 * 1024;
 
