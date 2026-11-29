@@ -80,6 +80,8 @@ checkout that has the committed settings file but no `.crank/hooks/` exits 0
 instead of reporting a hook error. Codex hashes each hook command for its
 trust check, so the first upgrade that rewrites the Codex commands makes
 Codex ask once for a hooks review: open codex in the project and accept it.
+The `PreToolUse` entry for the edit push (see Edit push) is one of those
+commands, so an install that gains it gets the same review.
 An install made with `--codex-trust write` skips that, because upgrade
 recomputes the trusted hashes.
 
@@ -118,7 +120,7 @@ consolidation removed or replaced, each with its reason; never injected),
 plus `backups/cerebrum/`: the last 5 copies of cerebrum.md, taken before each
 consolidation edit and before an upgrade replaces the 0.8.1 template preamble, and `backups/memory/`: the daily snapshots of
 `memory.db`), `usage.jsonl` (the always-on usage log, kept out of git: one line
-per session start, subagent start and file read the hooks handle, and per
+per session start, subagent start, file read and edit of an indexed file the hooks handle, and per
 `search`, `timeline`, `get`, `outline`, `unfold`, `callers`, `callees`, `impact` and `anatomy` run; at 4 MiB it rotates
 to `usage.1.jsonl`, replacing the older one). A `journal.md` from an earlier
 release stays on disk, but nothing reads or writes it.
@@ -138,6 +140,21 @@ preferences and the newest memory bullets, a pointer to `cerebrum.md`, a
 pointer to `crank-mem outline` and `unfold`, and, when the project has a
 readable `memory.db` or digests are running, a recall pointer to
 `crank-mem search`, `timeline` and `get`; custom and plugin agents get nothing. The parent session does not see it. See ADR 0007.
+
+### Edit push
+
+Before a Claude `Edit` or `Write` or a Codex `apply_patch` changes a function,
+method or class that the code graph knows, the `PreToolUse` hook `pre-edit.ts`
+shows the agent the symbol's callers and the test files that cover it. It shows
+each symbol once per agent per session, at most 3 symbols and 1,024 bytes each,
+and stays silent for a new file, a file the graph has not parsed yet or a graph
+that stays locked past 200 ms. Half the symbols, chosen by a hash of the
+session, stay silent so the dashboard's Usage view can compare what agents do
+next with and without the push; every edit of an indexed file records one
+`edit-push` line in `usage.jsonl` either way. Codex hashes the `PreToolUse`
+command like any other hook, so the first `crank-mem upgrade` that wires it
+makes Codex ask for a hooks review: open codex in the project and accept it. See
+ADR 0019.
 
 ### Digests
 
