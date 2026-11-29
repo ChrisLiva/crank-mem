@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
 import { buildGraph, childEnv, makeCrankHome, REPO_ROOT, withEnv } from "./helpers.ts";
+import { rpcProject } from "./fixtures/rpc-project.ts";
 import { initedCopy } from "./release-fixtures.ts";
 
 const SCRIPT = path.join(REPO_ROOT, "scripts/graph-metrics.ts");
@@ -46,17 +47,38 @@ function snapshot(root: string): Record<string, Buffer | null> {
   );
 }
 
-test("prints files, import edges, the import specifier share and the resolved call share of each registered project, then the pooled edit push follow-through, and writes nothing", () => {
+test("prints files, import edges, the import specifier share, the resolved call share and the paired rpc contracts of each registered project, with the share of a hand-checked rpc list its pairs match, then the pooled edit push follow-through, and writes nothing", () => {
   const home = makeCrankHome();
   const root = fs.realpathSync(initedCopy(FILES));
   buildGraph(root);
   const broken = fs.realpathSync(initedCopy());
   fs.writeFileSync(path.join(broken, ".crank", "code.db"), "not a database");
+  const rpc = fs.realpathSync(rpcProject());
+  buildGraph(rpc);
+  fs.mkdirSync(path.join(rpc, ".crank", "eval"), { recursive: true });
+  const listed = [
+    {
+      rpc: "fx.dnd.v1.SpellService/ListSpells",
+      provider: "api/dnd_spell.go:7",
+      consumers: ["web/src/queries.ts:5"],
+    },
+    {
+      rpc: "fx.nimble.v1.SpellService/ListSpells",
+      provider: "api/nimble_spell.go:7",
+      consumers: [],
+    },
+  ];
+  fs.writeFileSync(
+    path.join(rpc, ".crank", "eval", "contracts-rpc.jsonl"),
+    listed.map((l) => JSON.stringify(l) + "\n").join(""),
+  );
   withEnv({ CRANK_HOME: home }, () => {
     registerProject(root);
     registerProject(broken);
+    registerProject(rpc);
   });
   const name = projectName(root);
+  const rpcName = projectName(rpc);
   const brokenName = projectName(broken);
   const actor = { v: 1, agent: "claude", session: "s1" };
   const symbol = (name: string, arm: string, file: string) => ({
@@ -89,13 +111,17 @@ test("prints files, import edges, the import specifier share and the resolved ca
     planted.map((l) => JSON.stringify({ ...actor, ...l }) + "\n").join(""),
   );
   const before = snapshot(root);
+  const rpcBefore = snapshot(rpc);
   const run = metrics(home);
   expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: "" });
   expect(run.stdout).toContain(
-    `${name}\n  files 7\n  import edges 2\n  import specifiers 2 of 3 (67%)\n  resolved calls 2 of 3 (67%)\n`,
+    `${name}\n  files 7\n  import edges 2\n  import specifiers 2 of 3 (67%)\n  resolved calls 2 of 3 (67%)\n  rpc contracts 0 of 0 paired\n`,
   );
+  expect(run.stdout).toContain(`${rpcName}\n  files `);
+  expect(run.stdout).toContain("  rpc contracts 2 of 2 paired\n  rpc pairs 1 of 2 correct\n");
   expect(run.stdout).toContain("edit push: shown 1 of 1 (100%), silent 0 of 1 (0%)\n");
   expect(run.stdout).not.toContain("keep rule");
   expect(run.stdout).toContain(`${brokenName}: code graph not readable\n`);
   expect(snapshot(root)).toEqual(before);
+  expect(snapshot(rpc)).toEqual(rpcBefore);
 });

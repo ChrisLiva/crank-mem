@@ -18,6 +18,7 @@ import {
   claudeSessionStart,
   codexPreApplyPatch,
 } from "./fixtures/payloads.ts";
+import { consumerLine, rpcProject } from "./fixtures/rpc-project.ts";
 import { usageLines } from "./fixtures/usage-lines.ts";
 import { workspace } from "./workspace.ts";
 
@@ -260,6 +261,47 @@ describe("pre-edit push", () => {
     expect(marks.split("\n").filter(Boolean)).toEqual(
       ["f1", "f2", "f3"].map((n) => `edit:${path.join(four, "src/four.ts")}#${n}`),
     );
+  }, 60_000);
+
+  test("a provider method with no callers is pushed with the lines that consume its rpc", () => {
+    const rpcRoot = rpcProject();
+    buildGraph(rpcRoot);
+    const run = edit(rpcRoot, makeCrankHome(), "api/dnd_spell.go", "return nil", {
+      sessionId: PATCHED,
+    });
+    expect(run.stderr).toBe("");
+    expect(hookContext(run, "PreToolUse")).toBe(
+      [
+        "Editing dndSpellServer.ListSpells (api/dnd_spell.go): 0 calls in 0 other files, 0 in 0 test files.",
+        "Consumers:",
+        "- web/src/queries.ts:5 dndSpells",
+      ].join("\n"),
+    );
+    expect(pushes(rpcRoot).at(-1)!.symbols).toMatchObject([
+      { name: "dndSpellServer.ListSpells", arm: "shown", files: ["web/src/queries.ts"] },
+    ]);
+
+    const many = Array.from(
+      { length: 5 },
+      (_, i) => `export function more${i}() {\n${consumerLine("DndSpellService")}\n}\n`,
+    );
+    const crowded = rpcProject({
+      "web/src/more.ts": [
+        'import { SpellService as DndSpellService } from "@fx/common/gen/fx/dnd/v1/spell_pb";',
+        ...many,
+      ].join("\n"),
+    });
+    buildGraph(crowded);
+    const text = hookContext(
+      edit(crowded, makeCrankHome(), "api/dnd_spell.go", "return nil", { sessionId: PATCHED }),
+      "PreToolUse",
+    );
+    const lines = text.split("\n");
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(1024);
+    expect(lines.slice(1, 3)).toEqual(["Consumers:", "- web/src/more.ts:3 more0"]);
+    expect(lines.filter((l) => l.startsWith("- "))).toHaveLength(5);
+    expect(lines.at(-1)).toBe("+1 more consumers");
+    expect(pushes(crowded).at(-1)!.symbols[0].files).toEqual(["web/src/more.ts"]);
   }, 60_000);
 
   test("an edit to another project's file pushes from that project's graph and records there", () => {

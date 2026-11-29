@@ -165,7 +165,14 @@ export function fileContracts(
   }
 }
 
-type Provider = { path: string; from: string; id: number; name: string };
+type Candidate = { path: string; from: string; id: number; name: string; line: number };
+
+/** The method that serves an rpc: its symbol id, file and start line. */
+interface RpcProvider {
+  id: number;
+  path: string;
+  line: number;
+}
 
 /** The rpc names declared by a `.proto` file whose method is `symbol`'s name. */
 function declaredRpcs(db: sqlite.DatabaseSync, symbol: SymbolRow): string[] {
@@ -177,18 +184,19 @@ function declaredRpcs(db: sqlite.DatabaseSync, symbol: SymbolRow): string[] {
 }
 
 /** The one method that serves `rpc`, or null when no method or several could. */
-function providerOf(db: sqlite.DatabaseSync, rpc: string): number | null {
+function providerOf(db: sqlite.DatabaseSync, rpc: string): RpcProvider | null {
   const method = rpc.slice(rpc.lastIndexOf("/") + 1);
   const candidates = db
     .prepare(
-      `SELECT c.path AS path, i.from_path AS "from", s.id AS id, s.name AS name
+      `SELECT c.path AS path, i.from_path AS "from", s.id AS id, s.name AS name,
+              s.start_line AS line
        FROM contracts c
        JOIN imports i ON i.to_path = c.path
        JOIN symbols s ON s.path = i.from_path AND s.kind = 'method'
        WHERE c.kind = 'rpc' AND c.role = 'procedure' AND c.name = ?`,
     )
-    .all(rpc) as unknown as Provider[];
-  const ids = new Set(
+    .all(rpc) as unknown as Candidate[];
+  const serving = new Map(
     candidates
       .filter(
         (p) =>
@@ -196,9 +204,9 @@ function providerOf(db: sqlite.DatabaseSync, rpc: string): number | null {
           !TEST_PATH.test(p.from) &&
           path.dirname(p.from) !== path.dirname(p.path),
       )
-      .map((p) => p.id),
+      .map((p) => [p.id, { id: p.id, path: p.from, line: p.line }]),
   );
-  return ids.size === 1 ? [...ids][0]! : null;
+  return serving.size === 1 ? [...serving.values()][0]! : null;
 }
 
 /** The lines that call `rpc` through a generated client of its service. */
@@ -226,7 +234,44 @@ function consumersOfRpc(db: sqlite.DatabaseSync, rpc: string): Consumer[] {
 export function consumersOf(db: sqlite.DatabaseSync, symbol: SymbolRow): Consumer[] {
   if (symbol.kind !== "method") return [];
   const consumers = declaredRpcs(db, symbol)
-    .filter((rpc) => providerOf(db, rpc) === symbol.id)
+    .filter((rpc) => providerOf(db, rpc)?.id === symbol.id)
     .flatMap((rpc) => consumersOfRpc(db, rpc));
   return consumers.sort((a, b) => byCodeUnit(a.path, b.path) || a.line - b.line);
+}
+
+/** One declared rpc, its provider when one method serves it, and the lines that consume it (none without a provider). */
+export interface RpcPair {
+  rpc: string;
+  provider: RpcProvider | null;
+  consumers: Consumer[];
+}
+
+/** Every rpc a `.proto` file declares, in code-unit name order, each paired as `consumersOf` pairs it. */
+export function rpcPairs(db: sqlite.DatabaseSync): RpcPair[] {
+  const names = db
+    .prepare("SELECT DISTINCT name FROM contracts WHERE kind = 'rpc' AND role = 'declares'")
+    .all() as { name: string }[];
+  return names
+    .map((r) => r.name)
+    .sort(byCodeUnit)
+    .map((rpc) => {
+      const provider = providerOf(db, rpc);
+      const consumers = provider === null ? [] : consumersOfRpc(db, rpc);
+      return { rpc, provider, consumers };
+    });
+}
+
+/**
+ * The files `file` shares a contract with: the consumer files of every rpc it provides and the
+ * provider files of every rpc it consumes, each file once.
+ */
+export function contractNeighbours(db: sqlite.DatabaseSync, file: string): string[] {
+  const near = new Set<string>();
+  for (const { provider, consumers } of rpcPairs(db)) {
+    if (provider === null) continue;
+    if (provider.path === file) for (const c of consumers) near.add(c.path);
+    if (consumers.some((c) => c.path === file)) near.add(provider.path);
+  }
+  near.delete(file);
+  return [...near];
 }

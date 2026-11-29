@@ -1,6 +1,8 @@
 // `bun scripts/graph-metrics.ts`: print each registered project's code-graph figures:
 // its file and import-edge counts, how many import specifiers that name a repo file resolve,
-// and how many named-in-project call sites resolve, then one pooled line for the edit push.
+// how many named-in-project call sites resolve, how many declared rpcs pair a provider with a
+// consumer and, with a hand-checked list, how many pairs match it, then one pooled line for the
+// edit push.
 // A dev script: it reads every `code.db` and writes nothing.
 
 import * as fs from "node:fs";
@@ -9,6 +11,7 @@ import type * as sqlite from "node:sqlite";
 import { readCodeDb, parseable } from "../src/hooks/lib/code-db.ts";
 import { calleesOf, type SymbolRow } from "../src/hooks/lib/code-graph.ts";
 import { CRANK_DIR, loadConfig } from "../src/hooks/lib/config.ts";
+import { rpcPairs, type RpcPair } from "../src/hooks/lib/contracts.ts";
 import { specifierShare } from "../src/hooks/lib/imports.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { installedStores } from "../src/hooks/lib/registry.ts";
@@ -65,15 +68,57 @@ function importSpecifiers(
   return share;
 }
 
+/** The hand-checked rpc pairs: each line holds `rpc`, its `provider` as `path:line` and its `consumers` as `path:line`. */
+const RPC_LIST = path.join(CRANK_DIR, "eval", "contracts-rpc.jsonl");
+
+const at = (p: { path: string; line: number }) => `${p.path}:${p.line}`;
+const sameSet = (a: string[], b: string[]) =>
+  JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
+
+/** Whether the computed pair for a list line's rpc has that line's provider and consumer set; a malformed line is not correct. */
+function matches(raw: string, pairs: RpcPair[]): boolean {
+  try {
+    const want = JSON.parse(raw) as { rpc: string; provider: string; consumers: string[] };
+    const got = pairs.find((p) => p.rpc === want.rpc);
+    return (
+      got?.provider != null &&
+      at(got.provider) === want.provider &&
+      sameSet(got.consumers.map(at), want.consumers)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** How many of the list's lines the computed pairs match, and the line count; null without a list. */
+function rpcPairsCorrect(
+  root: string,
+  pairs: RpcPair[],
+): { correct: number; lines: number } | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, RPC_LIST), "utf-8");
+  } catch {
+    return null;
+  }
+  const lines = text.split("\n").filter((l) => l.trim() !== "");
+  return { correct: lines.filter((l) => matches(l, pairs)).length, lines: lines.length };
+}
+
 /** One line per figure; a later figure appends its line here. */
 function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
   const { resolved, named } = resolvedCalls(db);
   const specifiers = importSpecifiers(db, root);
+  const pairs = rpcPairs(db);
+  const paired = pairs.filter((p) => p.provider !== null && p.consumers.length > 0).length;
+  const listed = rpcPairsCorrect(root, pairs);
   return [
     `files ${count(db, "SELECT count(*) AS n FROM files")}`,
     `import edges ${count(db, "SELECT count(*) AS n FROM imports")}`,
     `import specifiers ${specifiers.resolved} of ${specifiers.internal} (${percent(specifiers.resolved, specifiers.internal)})`,
     `resolved calls ${resolved} of ${named} (${percent(resolved, named)})`,
+    `rpc contracts ${paired} of ${pairs.length} paired`,
+    ...(listed === null ? [] : [`rpc pairs ${listed.correct} of ${listed.lines} correct`]),
   ];
 }
 

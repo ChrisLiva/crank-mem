@@ -99,7 +99,7 @@ A caller is the symbol whose body holds a call site; the callee is the symbol th
 _Avoid_: Parent and child, dependent and dependency
 
 **Graph list**:
-The observations reached through the code graph from a query's seed files and symbols: search ranks them beside its text and meaning lists. A file a query names by path passes its weight to the files it shares an import, namespace or resolved call with; a symbol it names passes its weight to the files of that symbol's resolved callers and callees.
+The observations reached through the code graph from a query's seed files and symbols: search ranks them beside its text and meaning lists. A file a query names by path passes its weight to the files it shares an import, namespace, resolved call or contract with; a symbol it names passes its weight to the files of that symbol's resolved callers and callees.
 _Avoid_: Related list, neighbour search
 
 **Impact**:

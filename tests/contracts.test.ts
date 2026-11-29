@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { runCli } from "./helpers.ts";
+import { runCli, seedMemory } from "./helpers.ts";
 import { consumerLine, rpcProject } from "./fixtures/rpc-project.ts";
 
 /** The 1-based line of the first line of `rel` equal to `text`. */
@@ -48,6 +48,22 @@ describe("an rpc's provider lists the lines that consume it", () => {
     const byName = runCli(root, ["impact", "api/dnd_spell.go", "dndSpellServer.ListSpells"]);
     expect(byName.stdout).toContain(`Consumers:\nweb/src/queries.ts:${dndLine} dndSpells\n`);
 
+    // The graph list passes weight between the provider and its consumer file, in either direction.
+    const [consumerRow, providerRow] = seedMemory(root, [
+      {
+        title: "Spell queries rework",
+        narrative: "Reworked the spellbook list.",
+        filesRead: ["web/src/queries.ts"],
+      },
+      { title: "Spell server tuning", narrative: "Tuned paging.", filesRead: ["api/dnd_spell.go"] },
+    ]);
+    const ranked = (query: string, id: number | undefined) =>
+      runCli(root, ["search", query], { CLAUDECODE: "" })
+        .stdout.split("\n")
+        .some((l) => l.startsWith(`#${id} `));
+    expect(ranked("api/dnd_spell.go", consumerRow)).toBe(true);
+    expect(ranked("web/src/queries.ts", providerRow)).toBe(true);
+
     // A second non-test file serving the dnd rpc leaves two candidates: unresolved.
     fs.writeFileSync(
       path.join(root, "api/dnd_spell_alt.go"),
@@ -63,5 +79,7 @@ describe("an rpc's provider lists the lines that consume it", () => {
       expect(runCli(root, ["callers", file, symbol]).stdout).not.toContain("Consumers:");
     }
     expect(runCli(root, ["impact", "api/dnd_spell.go"]).stdout).not.toContain("Consumers:");
+    expect(ranked("api/dnd_spell.go", consumerRow)).toBe(false);
+    expect(ranked("web/src/queries.ts", providerRow)).toBe(false);
   });
 });

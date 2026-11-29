@@ -13,6 +13,7 @@ import {
   type Site,
   type SymbolRow,
 } from "./lib/code-graph.ts";
+import { consumersOf, type Consumer } from "./lib/contracts.ts";
 import {
   readStdin,
   parsePayload,
@@ -37,6 +38,7 @@ import { hookActor, recordUsage, type EditPushSymbol } from "./lib/usage.ts";
 
 const CALLER_ROWS = 5;
 const TEST_ROWS = 5;
+const CONSUMER_ROWS = 5;
 const MAX_SYMBOLS = 3;
 const MAX_BYTES = 1024;
 /** How long the hook waits on a writer of the owner's code.db before it stays silent. */
@@ -158,6 +160,17 @@ function testLines(groups: { path: string; sites: Site[] }[]): Line[] {
   return [{ text: "Tests:", heading: true }, ...rows, ...tail];
 }
 
+function consumerLines(consumers: Consumer[]): Line[] {
+  if (consumers.length === 0) return [];
+  const rows = consumers.slice(0, CONSUMER_ROWS).map((c) => ({
+    text: `- ${c.path}:${c.line} ${c.name ?? TOP_LEVEL}`,
+    file: c.path,
+  }));
+  const more = consumers.length - rows.length;
+  const tail = more > 0 ? [{ text: `+${more} more consumers` }] : [];
+  return [{ text: "Consumers:", heading: true }, ...rows, ...tail];
+}
+
 /** The lines cut from the end until they fit MAX_BYTES, with a section heading left bare cut too. */
 function fit(lines: Line[]): Line[] {
   const kept = [...lines];
@@ -166,7 +179,7 @@ function fit(lines: Line[]): Line[] {
   return kept;
 }
 
-/** A symbol's text and the distinct files it names, or null when no other file calls it. */
+/** A symbol's text and the distinct files it names, or null when no other file calls it and no line consumes it. */
 function pushOf(
   db: sqlite.DatabaseSync,
   row: SymbolRow,
@@ -175,7 +188,8 @@ function pushOf(
   const sites = callersOf(db, [row]).resolved.filter((site) => site.path !== rel);
   const tests = sites.filter((site) => TEST_PATH.test(site.path));
   const others = sites.filter((site) => !TEST_PATH.test(site.path));
-  if (sites.length === 0) return null;
+  const consumers = consumersOf(db, row);
+  if (sites.length === 0 && consumers.length === 0) return null;
   const callerGroups = groupByFile(others);
   const testGroups = groupByFile(tests);
   const header =
@@ -185,6 +199,7 @@ function pushOf(
     { text: header },
     ...callerLines(row, callerGroups),
     ...testLines(testGroups),
+    ...consumerLines(consumers),
   ]);
   const files = lines.flatMap((l) => (l.file === undefined ? [] : [l.file]));
   return { text: lines.map((l) => l.text).join("\n"), files: [...new Set(files)] };
