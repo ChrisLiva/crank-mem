@@ -82,13 +82,23 @@ function resolveTsJsPath(rootDir: string, base: string): string | null {
   return null;
 }
 
+/** The first of `candidates` under the project root; an absolute import also tries `src/`, and the root wins. */
+function pythonRootFile(rootDir: string, candidates: string[], absolute: boolean): string | null {
+  for (const prefix of absolute ? ["", "src/"] : [""]) {
+    const found = candidates.map((rel) => prefix + rel).find((rel) => isProjectFile(rootDir, rel));
+    if (found) return found;
+  }
+  return null;
+}
+
 /** A dotted module path (slashes already) as `<p>.py`, else `<p>/__init__.py`. */
-function resolvePythonModule(rootDir: string, modulePath: string): string | null {
+function resolvePythonModule(
+  rootDir: string,
+  modulePath: string,
+  absolute: boolean,
+): string | null {
   if (modulePath === "." || modulePath === ".." || modulePath.startsWith("../")) return null;
-  return (
-    [`${modulePath}.py`, `${modulePath}/__init__.py`].find((rel) => isProjectFile(rootDir, rel)) ??
-    null
-  );
+  return pythonRootFile(rootDir, [`${modulePath}.py`, `${modulePath}/__init__.py`], absolute);
 }
 
 /** Each name or module before an optional `as`, dropping comments and parentheses. */
@@ -104,7 +114,7 @@ function pythonNames(list: string): string[] {
 function pythonPlainTargets(rootDir: string, modules: string): string[] {
   const found: string[] = [];
   for (const name of pythonNames(modules)) {
-    const rel = resolvePythonModule(rootDir, name.replaceAll(".", "/"));
+    const rel = resolvePythonModule(rootDir, name.replaceAll(".", "/"), true);
     if (rel) found.push(rel);
   }
   return found;
@@ -120,11 +130,18 @@ function pythonModuleBase(importer: string, module: string): string {
 }
 
 /** Each name as a submodule of `base`, else `base` itself. */
-function pythonFromTargets(rootDir: string, base: string, names: string): string[] {
+function pythonFromTargets(
+  rootDir: string,
+  base: string,
+  names: string,
+  absolute: boolean,
+): string[] {
   const found: string[] = [];
   for (const name of pythonNames(names)) {
     const submodule = path.posix.join(base, name.replaceAll(".", "/")) + ".py";
-    const rel = isProjectFile(rootDir, submodule) ? submodule : resolvePythonModule(rootDir, base);
+    const rel =
+      pythonRootFile(rootDir, [submodule], absolute) ??
+      resolvePythonModule(rootDir, base, absolute);
     if (rel) found.push(rel);
   }
   return found;
@@ -137,7 +154,7 @@ function pythonImports(rootDir: string, importer: string, content: string): stri
     if (modules !== undefined) found.push(...pythonPlainTargets(rootDir, modules));
     else {
       const base = pythonModuleBase(importer, module!);
-      found.push(...pythonFromTargets(rootDir, base, list ?? line ?? ""));
+      found.push(...pythonFromTargets(rootDir, base, list ?? line ?? "", !module!.startsWith(".")));
     }
   }
   return found;

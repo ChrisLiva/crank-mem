@@ -384,6 +384,33 @@ test("TS/JS aliases resolve through the nearest tsconfig or jsconfig paths and b
   expect(graph["js/main.js"]?.imports).toEqual(["js/lib/x.js"]);
 });
 
+test("workspace packages and a src/ Python package produce import edges", () => {
+  const root = makeCrankProject({
+    "src/lftpq/config.py": "class Config:\n    pass\n",
+    "src/lftpq/preview.py": "from lftpq.config import Config\n",
+    "src/lftpq/cli.py": "import lftpq.config\n",
+    "src/lftpq/app.py": "from lftpq import config\n",
+    "pkg/a.py": "A = 1\n",
+    "src/pkg/a.py": "A = 2\n",
+    "use_pkg.py": "from pkg import a\n",
+  });
+  expect(runCli(root, ["scan"]).status).toBe(0);
+  const graph = readGraph(root);
+  expect(graph["use_pkg.py"]?.imports).toEqual(["pkg/a.py"]);
+  const run = runCli(root, ["impact", "src/lftpq/config.py"]);
+  expect(run.status).toBe(0);
+  expect(run.stdout).toBe(
+    [
+      "src/lftpq/config.py",
+      "Imported by:",
+      "src/lftpq/app.py",
+      "src/lftpq/cli.py",
+      "src/lftpq/preview.py",
+      "",
+    ].join("\n"),
+  );
+});
+
 test("a named import also links the file declaring each name behind the module's re-exports", () => {
   const graph = scanIndex({
     "src/index.ts": [
