@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isObj, type CrankConfig } from "./config.ts";
+import { isExcluded, isObj, readJsonObject, type CrankConfig } from "./config.ts";
 import { isProjectFile } from "./hook-io.ts";
 import { isIndexableName, toPosix } from "./indexable.ts";
 import { PARSE_MAX_BYTES } from "./code-db.ts";
@@ -62,7 +62,7 @@ function resolveTsJs(rootDir: string, fromRel: string, specifier: string): strin
   if (specifier.startsWith("./") || specifier.startsWith("../")) {
     return resolveTsJsPath(rootDir, path.posix.join(path.posix.dirname(fromRel), specifier));
   }
-  return resolveAlias(rootDir, fromRel, specifier);
+  return resolveAlias(rootDir, fromRel, specifier) ?? resolveWorkspace(rootDir, specifier);
 }
 
 /** Exact path, then each extension, then `/index` + each; a `.js` path falls back to `.ts` then `.tsx`. Null outside the root. */
@@ -430,6 +430,169 @@ function resolveAlias(rootDir: string, importer: string, specifier: string): str
   return aliases.baseUrl === null
     ? null
     : resolveTsJsPath(rootDir, path.posix.join(aliases.baseUrl, specifier));
+}
+
+// Workspace packages: `pnpm-workspace.yaml` `packages` and `package.json` `workspaces` list member
+// directories, and a bare specifier naming a member resolves through its `exports`, `main` or
+// `src/index`. The member list is read once per set of manifest mtimes and sizes, a failed read
+// included.
+type Member = { dir: string; name: string; manifest: Record<string, unknown> };
+const workspaceMemo = new Map<string, { stamp: string; manifests: string[]; members: Member[] }>();
+const EXPORT_CONDITIONS = "types import default".split(" ");
+
+/** One quoted or bare YAML scalar, comment and quotes dropped. */
+function yamlScalar(raw: string): string | null {
+  const m = /^(?:"([^"]*)"|'([^']*)'|([^\s#"'][^#]*?))\s*(?:#.*)?$/.exec(raw.trim());
+  return m ? (m[1] ?? m[2] ?? m[3] ?? null) : null;
+}
+
+/** The entries of a top-level `packages:` key, as an inline list or a block list that ends at the next top-level key. */
+function pnpmPackages(text: string): string[] {
+  const out: string[] = [];
+  let inBlock = false;
+  for (const line of text.split(/\r?\n/)) {
+    const key = /^(?<name>[^\s#-][^:]*):(?<rest>.*)$/.exec(line);
+    if (key) {
+      inBlock = key.groups!.name === "packages";
+      const inline = /^\s*\[(?<list>.*)\]\s*(?:#.*)?$/.exec(key.groups!.rest!)?.groups!.list;
+      if (inBlock && inline !== undefined) {
+        out.push(...inline.split(",").flatMap((item) => yamlScalar(item) ?? []));
+        inBlock = false;
+      }
+    } else if (inBlock) {
+      const entry = /^\s*-\s+(?<value>.*)$/.exec(line)?.groups!.value;
+      const value = entry === undefined ? null : yamlScalar(entry);
+      if (value !== null) out.push(value);
+    }
+  }
+  return out;
+}
+
+function workspacePatterns(rootDir: string): { patterns: string[]; manifests: string[] } {
+  const manifests = ["pnpm-workspace.yaml", "package.json"];
+  const patterns: string[] = [];
+  try {
+    patterns.push(...pnpmPackages(fs.readFileSync(path.join(rootDir, manifests[0]!), "utf-8")));
+  } catch {
+    // No pnpm workspace file.
+  }
+  const workspaces = readJsonObject(path.join(rootDir, manifests[1]!))?.workspaces;
+  const list = Array.isArray(workspaces)
+    ? workspaces
+    : isObj(workspaces) && Array.isArray(workspaces.packages)
+      ? workspaces.packages
+      : [];
+  patterns.push(...list.filter((p): p is string => typeof p === "string"));
+  return { patterns, manifests };
+}
+
+/** A glob entry as a plain directory pattern: no leading `./`, no trailing `/`. */
+function memberGlob(pattern: string): string {
+  return pattern.replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+/** The directories under `rootDir` holding a `package.json` that a pattern lists and no `!` pattern removes. */
+function memberDirs(rootDir: string, patterns: string[]): string[] {
+  const removed = patterns.filter((p) => p.startsWith("!")).map((p) => memberGlob(p.slice(1)));
+  const dirs = new Set<string>();
+  for (const pattern of patterns.filter((p) => !p.startsWith("!"))) {
+    try {
+      for (const rel of fs.globSync(`${memberGlob(pattern)}/package.json`, { cwd: rootDir })) {
+        const dir = path.posix.dirname(toPosix(rel));
+        if (dir === "." || isExcluded(dir, ["node_modules"])) continue;
+        if (!removed.some((glob) => path.matchesGlob(dir, glob))) dirs.add(dir);
+      }
+    } catch {
+      // An unreadable directory or a bad pattern lists no member.
+    }
+  }
+  return [...dirs];
+}
+
+function manifestStamp(rootDir: string, rel: string): string {
+  try {
+    const stat = fs.statSync(path.join(rootDir, rel));
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return "missing";
+  }
+}
+
+/** The named workspace members of `rootDir`. */
+function workspaceMembers(rootDir: string): Member[] {
+  const memo = workspaceMemo.get(rootDir);
+  const stampOf = (manifests: string[]) =>
+    manifests.map((rel) => manifestStamp(rootDir, rel)).join("|");
+  if (memo && memo.stamp === stampOf(memo.manifests)) return memo.members;
+  const { patterns, manifests } = workspacePatterns(rootDir);
+  const members: Member[] = [];
+  for (const dir of memberDirs(rootDir, patterns)) {
+    const rel = `${dir}/package.json`;
+    manifests.push(rel);
+    const manifest = readJsonObject(path.join(rootDir, rel));
+    if (manifest && typeof manifest.name === "string") {
+      members.push({ dir, name: manifest.name, manifest });
+    }
+  }
+  workspaceMemo.set(rootDir, { stamp: stampOf(manifests), manifests, members });
+  return members;
+}
+
+/** The first file an `exports` target names: a string, an array's first hit, or a conditions object's `types`, `import` or `default`. */
+function exportsTarget(
+  rootDir: string,
+  dir: string,
+  target: unknown,
+  capture: string,
+): string | null {
+  if (typeof target === "string") {
+    return resolveTsJsPath(rootDir, path.posix.join(dir, target.replaceAll("*", capture)));
+  }
+  const nested = Array.isArray(target)
+    ? target
+    : isObj(target)
+      ? EXPORT_CONDITIONS.filter((c) => c in target).map((c) => target[c])
+      : [];
+  for (const entry of nested) {
+    const found = exportsTarget(rootDir, dir, entry, capture);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** The member's `exports` entry for `subpath` (`.` or `./rest`): an exact key, else the longest single-`*` key. */
+function resolveExports(rootDir: string, member: Member, subpath: string): string | null {
+  const exp = member.manifest.exports;
+  const table =
+    isObj(exp) && Object.keys(exp).some((key) => key.startsWith(".")) ? exp : { ".": exp };
+  let best: { prefix: number; key: string; capture: string } | null = null;
+  for (const key of Object.keys(table)) {
+    const capture = patternCapture(key, subpath);
+    const prefix = key.includes("*") ? key.indexOf("*") : key.length;
+    if (capture !== null && (best === null || prefix > best.prefix))
+      best = { prefix, key, capture };
+  }
+  return best === null ? null : exportsTarget(rootDir, member.dir, table[best.key], best.capture);
+}
+
+/** A bare specifier naming a workspace member, resolved to the member's source file; null for any other. */
+function resolveWorkspace(rootDir: string, specifier: string): string | null {
+  let member: Member | null = null;
+  for (const candidate of workspaceMembers(rootDir)) {
+    const named = specifier === candidate.name || specifier.startsWith(`${candidate.name}/`);
+    if (named && (member === null || candidate.name.length > member.name.length))
+      member = candidate;
+  }
+  if (member === null) return null;
+  const subpath = specifier === member.name ? "." : `./${specifier.slice(member.name.length + 1)}`;
+  const viaExports = resolveExports(rootDir, member, subpath);
+  if (viaExports !== null || subpath !== ".") return viaExports;
+  const { main } = member.manifest;
+  return (
+    (typeof main === "string"
+      ? resolveTsJsPath(rootDir, path.posix.join(member.dir, main))
+      : null) ?? resolveTsJsPath(rootDir, `${member.dir}/src/index`)
+  );
 }
 
 // A braced import list (`import { a, b as c }`, `import type { … }`, or one after a default

@@ -409,6 +409,106 @@ test("workspace packages and a src/ Python package produce import edges", () => 
       "",
     ].join("\n"),
   );
+
+  const pkg = (name: string, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ name, ...extra });
+  const importedBy = (project: string, rel: string) => {
+    const impact = runCli(project, ["impact", rel]);
+    expect(impact.status).toBe(0);
+    return impact.stdout;
+  };
+  const pnpm = makeCrankProject({
+    "pnpm-workspace.yaml": [
+      "packages:",
+      '  - "packages/*"',
+      "  - apps/*",
+      "  - 'common'  # one quoted entry with a comment",
+      '  - "!packages/legacy"',
+      "catalog:",
+      "  - not-a-member/*",
+      "",
+    ].join("\n"),
+    "packages/core/package.json": pkg("@fx/core", {
+      exports: { ".": "./src/index.ts", "./testing": "./test/index.ts" },
+    }),
+    "packages/core/src/index.ts": ONE_LINE,
+    "packages/core/test/index.ts": ONE_LINE,
+    "packages/str/package.json": pkg("@fx/str", { exports: "./src/index.ts" }),
+    "packages/str/src/index.ts": ONE_LINE,
+    "common/package.json": pkg("@fx/common", { exports: { "./gen/*": "./src/gen/*.ts" } }),
+    "common/src/gen/a/b_pb.ts": ONE_LINE,
+    "packages/cond/package.json": pkg("@fx/cond", {
+      exports: { ".": { types: "./dist/index.d.ts", import: "./src/index.ts" } },
+    }),
+    "packages/cond/src/index.ts": ONE_LINE,
+    "packages/main/package.json": pkg("@fx/main", { main: "lib/entry.ts" }),
+    "packages/main/lib/entry.ts": ONE_LINE,
+    "packages/bare/package.json": pkg("@fx/bare"),
+    "packages/bare/src/index.ts": ONE_LINE,
+    "packages/built/package.json": pkg("@fx/built", { exports: "./dist/index.js" }),
+    "packages/built/dist/index.js": ONE_LINE,
+    "packages/built/src/index.ts": ONE_LINE,
+    "packages/legacy/package.json": pkg("@fx/legacy"),
+    "packages/legacy/src/index.ts": ONE_LINE,
+    "not-a-member/package.json": pkg("@fx/nope"),
+    "not-a-member/src/index.ts": ONE_LINE,
+    "packages/lib/package.json": pkg("@fx/lib", { exports: "./src/index.ts" }),
+    "packages/lib/src/index.ts": 'export { check } from "./validate";\n',
+    "packages/lib/src/validate.ts": "export function check() {}\n",
+    "apps/web/package.json": pkg("web"),
+    "apps/web/src/main.ts": [
+      'import { a } from "@fx/core";',
+      'import { t } from "@fx/core/testing";',
+      'import { s } from "@fx/str";',
+      'import { b } from "@fx/common/gen/a/b_pb";',
+      'import { c } from "@fx/cond";',
+      'import { m } from "@fx/main";',
+      'import { e } from "@fx/bare";',
+      'import { check } from "@fx/lib";',
+      "",
+    ].join("\n"),
+    "apps/web/src/built.ts": 'import { x } from "@fx/built";\n',
+    "apps/web/src/legacy.ts": 'import { x } from "@fx/legacy";\n',
+    "apps/web/src/nope.ts": 'import { x } from "@fx/nope";\n',
+  });
+  expect(runCli(pnpm, ["scan"]).status).toBe(0);
+  const web = "apps/web/src/main.ts";
+  for (const target of [
+    "packages/core/src/index.ts",
+    "packages/core/test/index.ts",
+    "packages/str/src/index.ts",
+    "common/src/gen/a/b_pb.ts",
+    "packages/cond/src/index.ts",
+    "packages/main/lib/entry.ts",
+    "packages/bare/src/index.ts",
+    "packages/lib/src/index.ts",
+  ]) {
+    expect(importedBy(pnpm, target)).toBe(`${target}\nImported by:\n${web}\n`);
+  }
+  expect(importedBy(pnpm, "packages/lib/src/validate.ts")).toBe(
+    `packages/lib/src/validate.ts\nImported by:\n${web}\npackages/lib/src/index.ts\n`,
+  );
+  for (const [target, importer] of [
+    ["packages/built/src/index.ts", "built.ts"],
+    ["packages/legacy/src/index.ts", "legacy.ts"],
+    ["not-a-member/src/index.ts", "nope.ts"],
+  ] as const) {
+    expect(importedBy(pnpm, target)).toBe(`${target}\nImported by: none\n`);
+    expect(readGraph(pnpm)[`apps/web/src/${importer}`]).not.toHaveProperty("imports");
+  }
+
+  for (const workspaces of [["libs/*"], { packages: ["libs/*"] }]) {
+    const npm = makeCrankProject({
+      "package.json": JSON.stringify({ name: "root", workspaces }),
+      "libs/ui/package.json": pkg("@fx/ui", { main: "./src/main.ts" }),
+      "libs/ui/src/main.ts": ONE_LINE,
+      "app.ts": 'import { u } from "@fx/ui";\n',
+    });
+    expect(runCli(npm, ["scan"]).status).toBe(0);
+    expect(importedBy(npm, "libs/ui/src/main.ts")).toBe(
+      "libs/ui/src/main.ts\nImported by:\napp.ts\n",
+    );
+  }
 });
 
 test("a named import also links the file declaring each name behind the module's re-exports", () => {
