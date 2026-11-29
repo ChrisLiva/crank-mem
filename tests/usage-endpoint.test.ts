@@ -4,7 +4,12 @@ import * as path from "node:path";
 import { cleanup, makeCrankHome, plantMemory, runCli, runHook, seedMemory } from "./helpers.ts";
 import { projectId, registeredCopy, startDashboard } from "./release-fixtures.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
-import { claudePostRead, claudeSessionStart, claudeSubagentStart } from "./fixtures/payloads.ts";
+import {
+  claudePostRead,
+  claudePreEdit,
+  claudeSessionStart,
+  claudeSubagentStart,
+} from "./fixtures/payloads.ts";
 import {
   channelCounts,
   claudeCli,
@@ -178,6 +183,8 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
     expect(claude(["unfold", "code.ts", "one"]).status).toBe(0);
     for (const args of [["anatomy"], ["callers", "one"], ["callees", "one"], ["impact", "one"]])
       expect(claude(args).status).toBe(0);
+    const preEdit = claudePreEdit(root, path.join(root, "code.ts"), "function one", "function uno");
+    expect(hook("src/hooks/pre-edit.ts", preEdit).status).toBe(0);
     const manual = runCli(root, ["search", "epsilon"], {
       CLAUDECODE: "",
       CLAUDE_CODE_SESSION_ID: "",
@@ -204,6 +211,19 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
       { channel: "file-history", shown: [{ path: 7, ids: [hit] }], empty: [] },
       { channel: "search", query: "q", ids: [], session: undefined },
       { channel: "symbol-lookup", symbols: ["shapedName"], shown: ["shapedName"] },
+      { channel: "edit-push", path: 7, skip: null, symbols: [] },
+      {
+        channel: "edit-push",
+        path: null,
+        skip: null,
+        symbols: [{ name: "f", arm: "loud", files: [] }],
+      },
+      {
+        channel: "edit-push",
+        path: null,
+        skip: null,
+        symbols: [{ name: "f", arm: null, files: [3] }],
+      },
       { channel: "bogus", ids: [hit] },
     ];
     fs.appendFileSync(
@@ -218,6 +238,7 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
         "session-start": 1,
         "subagent-start": 1,
         "file-history": 1,
+        "edit-push": 1,
         search: 3,
         timeline: 1,
         get: 1,

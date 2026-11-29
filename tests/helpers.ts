@@ -268,11 +268,18 @@ export function plantCodeDb(root: string, state: "newer"): void {
   db.close();
 }
 
-/** Hold code.db's write lock so the next writer times out; returns the release. */
-export function holdCodeDb(root: string): () => void {
+/**
+ * Hold code.db's write lock so the next writer times out; returns the release. A plain hold blocks
+ * only writers. With `exclusive`, the holder switches to exclusive locking and writes inside its
+ * transaction, which also blocks readers.
+ */
+export function holdCodeDb(root: string, opts: { exclusive?: boolean } = {}): () => void {
   const opened = openCodeDb(root, "write");
   expect(opened.status).toBe("open");
+  if (opts.exclusive) opened.db!.exec("PRAGMA locking_mode=EXCLUSIVE");
   opened.db!.exec("BEGIN IMMEDIATE");
+  if (opts.exclusive)
+    opened.db!.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('held', 'yes')");
   return () => {
     opened.db!.exec("ROLLBACK");
     opened.db!.close();

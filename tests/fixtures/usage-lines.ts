@@ -42,6 +42,7 @@ export const CHANNELS = [
   "anatomy",
   "callees",
   "callers",
+  "edit-push",
   "file-history",
   "get",
   "impact",

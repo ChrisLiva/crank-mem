@@ -23,7 +23,7 @@ import { rootOfName } from "./lib/registry.ts";
 import { recordUntouched } from "./lib/untouched.ts";
 import { shellHistoryPaths, shellReadPaths } from "./lib/shell-reads.ts";
 import { transcriptStem } from "./lib/spool.ts";
-import { MAIN_AGENT, seenFile } from "./lib/user-state.ts";
+import { agentOf, markSeen, readSeen, seenFile } from "./lib/user-state.ts";
 import { hookActor, recordUsage } from "./lib/usage.ts";
 import type { ObservationLine } from "./lib/wire.ts";
 
@@ -55,27 +55,12 @@ function readPaths(payload: HookPayload): string[] {
   return [];
 }
 
-/** The paths a marker holds, one per line; a missing marker holds none. */
-function readSeen(file: string): string[] {
-  try {
-    return fs.readFileSync(file, "utf-8").split("\n").filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
 function changedSince(file: string, ms: number): boolean {
   try {
     return fs.statSync(file).mtimeMs > ms;
   } catch {
     return false;
   }
-}
-
-function agentOf(payload: HookPayload): string {
-  return typeof payload.agent_id === "string" && /^[\w-]+$/.test(payload.agent_id)
-    ? payload.agent_id
-    : MAIN_AGENT;
 }
 
 /** A read path its owner holds: the owner-relative path, the tree it sits in, and the store it reads. */
@@ -404,16 +389,6 @@ function excerptBlock(
   const check = citationCheck({ root });
   const text = excerptOf(md, budget, check, true).text;
   return text ? { text: head + SEP + text, mark: CEREBRUM_MARK + root } : null;
-}
-
-/** Appends, so parallel hooks on one transcript each keep their marks. */
-function markSeen(file: string, marked: string[]): void {
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.appendFileSync(file, marked.map((p) => p + "\n").join(""));
-  } catch {
-    // A lost marker costs only a repeat of this history.
-  }
 }
 
 async function main(): Promise<void> {

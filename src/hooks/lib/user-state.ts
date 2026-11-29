@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { readJsonObject } from "./config.ts";
+import type { HookPayload } from "./hook-io.ts";
 
 // Per-user state under <crank home>: $CRANK_HOME when set, otherwise ~/.crank.
 
@@ -21,6 +22,32 @@ export function crankHome(): string {
 /** The seen file of one agent of a session; `stem` is the session transcript's stem. */
 export function seenFile(stem: string, agent: string): string {
   return path.join(crankHome(), SEEN_DIR, `${stem}-${agent}.seen`);
+}
+
+/** The agent a payload comes from: its subagent id, else the session's main agent. */
+export function agentOf(payload: HookPayload): string {
+  return typeof payload.agent_id === "string" && /^[\w-]+$/.test(payload.agent_id)
+    ? payload.agent_id
+    : MAIN_AGENT;
+}
+
+/** The marks a seen file holds, one per line; a missing file holds none. */
+export function readSeen(file: string): string[] {
+  try {
+    return fs.readFileSync(file, "utf-8").split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** Appends, so parallel hooks on one transcript each keep their marks. */
+export function markSeen(file: string, marked: string[]): void {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.appendFileSync(file, marked.map((p) => p + "\n").join(""));
+  } catch {
+    // A lost mark costs only a repeat of what it recorded.
+  }
 }
 
 export function ensureCrankHome(): string {

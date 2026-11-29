@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { makeCrankHome, runHook, tempDir } from "./helpers.ts";
+import {
+  graphProject,
+  holdCodeDb,
+  makeCrankHome,
+  plantCodeDb,
+  runHook,
+  tempDir,
+} from "./helpers.ts";
 import {
   claudePostRead,
   claudePreEdit,
@@ -35,5 +42,82 @@ describe.each(HOOKS)("%s hook stays advisory", (hook, payload) => {
     expect(run.stdout).toBe("");
     expect(run.stderr).toBe("");
     expect(fs.existsSync(path.join(home, "spool"))).toBe(false);
+  });
+});
+
+describe("pre-edit stays silent", () => {
+  const CALLER = 'import { target } from "./target";\nexport function use() {\n  target();\n}\n';
+  const BIG = "// pad\n".repeat(40_000) + "export function big() {\n  return 1;\n}\n";
+
+  function project(): string {
+    return graphProject({
+      "src/target.ts": "export function target() {\n  return 1;\n}\n",
+      "src/use.ts": CALLER,
+      "src/big.ts": BIG,
+      ".env": "TOKEN=secret\n",
+    });
+  }
+
+  function push(root: string, file: string, old: string) {
+    const payload = claudePreEdit(root, path.join(root, file), old, "x", {
+      sessionId: "session-2",
+    });
+    const started = Date.now();
+    const run = runHook("src/hooks/pre-edit.ts", JSON.stringify(payload), root, {
+      CRANK_HOME: makeCrankHome(),
+    });
+    return { run, ms: Date.now() - started };
+  }
+
+  const silent = (run: { status: number; stdout: string; stderr: string }) =>
+    expect([run.status, run.stdout, run.stderr]).toEqual([0, "", ""]);
+
+  test("the project pushes before it is broken", () => {
+    const root = project();
+    expect(push(root, "src/target.ts", "return 1;").run.stdout).toContain('"PreToolUse"');
+  });
+
+  test.each([
+    ["a new file", "src/new.ts", "x"],
+    ["a sensitive file", ".env", "TOKEN"],
+    ["a file over 256 KiB", "src/big.ts", "return 1;"],
+  ])("%s", (_name, file, old) => {
+    silent(push(project(), file, old).run);
+  });
+
+  test("a missing code.db, or one at a newer version", () => {
+    const root = project();
+    const crank = path.join(root, ".crank");
+    for (const name of ["code.db", "code.db-wal", "code.db-shm"])
+      fs.rmSync(path.join(crank, name), { force: true });
+    silent(push(root, "src/target.ts", "return 1;").run);
+    plantCodeDb(root, "newer");
+    silent(push(root, "src/target.ts", "return 1;").run);
+  });
+
+  test("a code.db nobody may read", () => {
+    const root = project();
+    const files = ["code.db", "code.db-wal", "code.db-shm"]
+      .map((name) => path.join(root, ".crank", name))
+      .filter((file) => fs.existsSync(file));
+    try {
+      for (const file of files) fs.chmodSync(file, 0o000);
+      silent(push(root, "src/target.ts", "return 1;").run);
+    } finally {
+      for (const file of files) fs.chmodSync(file, 0o644);
+    }
+  });
+
+  test("a code.db held busy for readers waits 200 ms, not the default second", () => {
+    const root = project();
+    const unheld = push(root, "src/target.ts", "return 1;");
+    const release = holdCodeDb(root, { exclusive: true });
+    try {
+      const held = push(root, "src/target.ts", "return 1;");
+      silent(held.run);
+      expect(held.ms - unheld.ms).toBeLessThan(800);
+    } finally {
+      release();
+    }
   });
 });

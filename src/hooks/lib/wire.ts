@@ -244,6 +244,7 @@ export const USAGE_CHANNELS = [
   "session-start",
   "subagent-start",
   "file-history",
+  "edit-push",
   "search",
   "timeline",
   "get",

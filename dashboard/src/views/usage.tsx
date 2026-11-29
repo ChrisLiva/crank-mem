@@ -32,7 +32,7 @@ const KINDS: { key: string; label: string; color: string; channels: UsageChannel
     key: "injected",
     label: "Injected",
     color: "var(--series-1)",
-    channels: ["session-start", "subagent-start", "file-history"],
+    channels: ["session-start", "subagent-start", "file-history", "edit-push"],
   },
   {
     key: "recall",

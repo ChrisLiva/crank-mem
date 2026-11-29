@@ -212,10 +212,15 @@ export const GRAPH_READ_BUSY_MS = 1000;
 /**
  * Runs `fn` over the project's `code.db`, opened for read and closed after. A store that is
  * missing, will not open, or throws mid-read reads as absent: `fn` gets null, so every reader
- * answers "no graph" the same way. The linked projects' stores read through here too, never for write.
+ * answers "no graph" the same way. `busyMs` is how long the open waits on a writer. The linked
+ * projects' stores read through here too, never for write.
  */
-export function readCodeDb<T>(root: string, fn: (db: sqlite.DatabaseSync | null) => T): T {
-  const opened = openCodeDb(root, "read", GRAPH_READ_BUSY_MS);
+export function readCodeDb<T>(
+  root: string,
+  fn: (db: sqlite.DatabaseSync | null) => T,
+  busyMs = GRAPH_READ_BUSY_MS,
+): T {
+  const opened = openCodeDb(root, "read", busyMs);
   if (opened.status !== "open" || !opened.db) return fn(null);
   try {
     return fn(opened.db);
