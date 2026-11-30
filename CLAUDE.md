@@ -46,6 +46,8 @@ The shared core is `src/hooks/lib/`: `owner.ts` (`ownerOf`, the one ownership wa
 - The sensitive-file filter in `config.ts` is not configurable — never index secrets.
 - Model-visible output goes only through `hookSpecificOutput.additionalContext` on stdout; stderr is human/debug-only (see ADR 0001).
 - Debug logging is subject to the same advisory-only contract: `debug.ts` never throws, never writes to stdout, and never records a sensitive path.
+- A stored path looked up in a project's `memory.db` first goes through that project's own `renames` table (`code-graph.ts` → `expandPaths(root, paths, LINKED_WAIT_MS)` for a linked or paired project), and a stored commit anchors only in the repo it came from: a citation into a linked project takes `commitAtOrBefore` in that repo (the review of the anchors branch found 3 sites that skipped this).
+- The `(YYYY-MM-DD @sha)` stamp grammar lives only in `bullets.ts` → `STAMPED_DATE`; the reader, the stamp writer in `cerebrum-edit.ts` and `memory-write.ts` → `bulletHash` all build on it, so never spell the stamp in a new regex.
 
 ### ADRs record probe-verified agent behavior
 
