@@ -14,7 +14,7 @@ import {
 } from "./memory-schema.ts";
 import * as searching from "./memory-search.ts";
 import * as writes from "./memory-write.ts";
-import { idOfName, refResolver } from "./registry.ts";
+import { idOfName, projectResolver } from "./registry.ts";
 import type { Neighbour } from "./related-files.ts";
 import { saveCurrentStore, snapshotBeforeMigration } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
@@ -388,7 +388,7 @@ export function openStoreForWrite(root: string): MemoryWrite {
 
 /**
  * Fills the null project ids `idOf` now answers, and lists each stored name whose refs and links
- * reach no installed project (`registry.ts` → `refResolver`), with its row count.
+ * reach no installed project (`registry.ts` → `projectResolver`), with its row count.
  */
 function settleRefs(storeFile: string, idOf: (name: string) => string | null): OrphanedProject[] {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
@@ -397,7 +397,7 @@ function settleRefs(storeFile: string, idOf: (name: string) => string | null): O
   try {
     return transaction(db, () => {
       reresolveIds(db, idOf);
-      const resolves = refResolver();
+      const resolve = projectResolver();
       const rows = db
         .prepare(
           `SELECT name, id, SUM(n) AS n FROM (
@@ -408,7 +408,8 @@ function settleRefs(storeFile: string, idOf: (name: string) => string | null): O
         .all() as { name: string; id: string | null; n: number }[];
       const byName = new Map<string, number>();
       for (const r of rows)
-        if (!resolves(r.name, r.id)) byName.set(r.name, (byName.get(r.name) ?? 0) + Number(r.n));
+        if (resolve({ name: r.name, id: r.id }) === null)
+          byName.set(r.name, (byName.get(r.name) ?? 0) + Number(r.n));
       return [...byName].map(([name, refs]) => ({ name, refs }));
     });
   } finally {

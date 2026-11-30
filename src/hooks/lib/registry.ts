@@ -127,18 +127,6 @@ export function idOfName(name: string): string | null {
   return null;
 }
 
-/**
- * A check of whether a stored ref, by name and by id (null when none was stored), reaches an
- * installed project: its name is an installed project's, or its id is held by one's config.
- */
-export function refResolver(): (name: string, id: string | null) => boolean {
-  const byName = rootsByName();
-  const ids = new Set<string>();
-  for (const roots of byName.values())
-    for (const root of roots) ids.add(loadConfig(path.join(root, CRANK_DIR)).id);
-  return (name, id) => byName.has(name) || (id !== null && ids.has(id));
-}
-
 /** `root`'s name (`owner.ts` → `projectName`), or the first `<name>-2`, `<name>-3`, … no other installed store has. */
 export function unusedName(root: string): string {
   const name = projectName(root);
