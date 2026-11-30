@@ -4,12 +4,16 @@
 export const ISO_DATE = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
 
 /**
- * The commit a bullet was last confirmed at: the last `@<hex>` written right after a date, as in
- * `(2026-11-24 @a1b2c3d4e5f6)`; null when the text carries none. Any other `@` text is ignored.
+ * A date with the `@<hex>` commit stamp written right after it, if any, as in
+ * `(2026-11-24 @a1b2c3d4e5f6)`: group 1 the date, group 2 the stamp's hex. Global: use matchAll or
+ * replace, never test or exec. Any other `@` text is no stamp.
  */
+export const STAMPED_DATE = /\b(\d{4}-\d{2}-\d{2})(?:\s+@([0-9a-f]{7,40}))?\b/g;
+
+/** The commit a bullet was last confirmed at: its last date's stamp; null when the text carries none. */
 export function bulletSha(text: string): string | null {
   let sha: string | null = null;
-  for (const m of text.matchAll(/\b\d{4}-\d{2}-\d{2}\s+@([0-9a-f]{7,40})\b/g)) sha = m[1]!;
+  for (const m of text.matchAll(STAMPED_DATE)) sha = m[2] ?? sha;
   return sha;
 }
 

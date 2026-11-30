@@ -1,4 +1,4 @@
-import { ISO_DATE, parseBlocks } from "../hooks/lib/bullets.ts";
+import { ISO_DATE, parseBlocks, STAMPED_DATE } from "../hooks/lib/bullets.ts";
 import { PRUNE_LINE_LIMIT, PRUNE_TOKEN_LIMIT } from "../hooks/lib/cerebrum-files.ts";
 import { estimateProseTokens } from "../hooks/lib/tokens.ts";
 import { redact } from "./redact.ts";
@@ -65,8 +65,6 @@ export function numberBullets(md: string): NumberedCerebrum {
   return { headings, bullets };
 }
 
-/** A date with the `@sha` stamp after it, if any. */
-const STAMPED_DATE = /\b(\d{4}-\d{2}-\d{2})(?:\s+@[0-9a-f]{7,40})?\b/g;
 const STAMP_LENGTH = 12;
 
 /**

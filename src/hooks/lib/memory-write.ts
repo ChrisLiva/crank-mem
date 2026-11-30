@@ -1,6 +1,6 @@
 import * as crypto from "node:crypto";
 import type * as sqlite from "node:sqlite";
-import { ISO_DATE } from "./bullets.ts";
+import { STAMPED_DATE } from "./bullets.ts";
 import type { DigestInput, Memory, NewObservation, Position, SessionKey } from "./memory.ts";
 import { one, position } from "./memory-read.ts";
 import { transaction } from "./transaction.ts";
@@ -26,12 +26,7 @@ function contentHash(title: string, narrative: string): string {
 
 /** A proposal's dedupe key: its normalized bullet without dates, their `@sha` stamps or the `()` they leave empty. */
 function bulletHash(bullet: string): string {
-  return normalizedHash(
-    bullet
-      .replace(/\s*@[0-9a-f]{7,40}/g, "")
-      .replace(ISO_DATE, "")
-      .replace(/\(\s*\)/g, ""),
-  );
+  return normalizedHash(bullet.replace(STAMPED_DATE, "").replace(/\(\s*\)/g, ""));
 }
 
 export function samePosition(a: Position | null, b: Position | null): boolean {

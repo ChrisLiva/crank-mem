@@ -560,8 +560,11 @@ describe("proposals and stale flags", () => {
     propose(4, "- **Lock**: retry 3 s");
     expect(memory.stats("m", 0).pendingProposals).toBe(2);
     propose(5, "- **Lock**: retry 2 s (2026-11-04 @0123456789ab)");
-    propose(6, "- **Lock**: retry 2 s (@0123456789abcdef0123456789abcdef01234567)");
+    propose(6, "- **Lock**: retry 2 s (2026-11-05 @0123456789abcdef0123456789abcdef01234567)");
     expect(memory.stats("m", 0).pendingProposals).toBe(2);
+    propose(7, "- **Hash**: see @abcdef1 in the log");
+    propose(8, "- **Hash**: see @abcdef2 in the log");
+    expect(memory.stats("m", 0).pendingProposals).toBe(4);
   });
 
   test("a second flag on a stale row keeps the first", async () => {
