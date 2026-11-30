@@ -223,8 +223,7 @@ function sqlContracts(rel: string, lines: string[]): ContractRow[] {
  * The contract rows of one file's text: a `.proto` file's rpcs, a Go file's procedure constants, a
  * generated TS client's services and the lines that use one, a non-test Python class's
  * `__table__` and the tables a SQL file's queries name. `symbols` are the file's own symbols,
- * flattened. `[]` when nothing matches; never throws, since one bad file must not stop a parse run
- * in `src/cli/code-parse.ts`.
+ * flattened. `[]` when nothing matches.
  */
 export function fileContracts(
   rootDir: string,
@@ -232,21 +231,17 @@ export function fileContracts(
   content: string,
   symbols: EnclosingSymbol[],
 ): ContractRow[] {
-  try {
-    const ext = path.posix.extname(relPath).toLowerCase();
-    const lines = content.split("\n");
-    if (ext === ".proto") return protoContracts(relPath, content, lines);
-    if (ext === ".go") return goContracts(relPath, lines);
-    if (ext === ".py") return pythonContracts(relPath, lines, symbols);
-    if (ext === ".sql") return sqlContracts(relPath, lines);
-    if (!TS_JS_EXTENSIONS.has(ext)) return [];
-    return [
-      ...clientContracts(relPath, lines),
-      ...usesContracts(rootDir, relPath, content, lines, symbols),
-    ];
-  } catch {
-    return [];
-  }
+  const ext = path.posix.extname(relPath).toLowerCase();
+  const lines = content.split("\n");
+  if (ext === ".proto") return protoContracts(relPath, content, lines);
+  if (ext === ".go") return goContracts(relPath, lines);
+  if (ext === ".py") return pythonContracts(relPath, lines, symbols);
+  if (ext === ".sql") return sqlContracts(relPath, lines);
+  if (!TS_JS_EXTENSIONS.has(ext)) return [];
+  return [
+    ...clientContracts(relPath, lines),
+    ...usesContracts(rootDir, relPath, content, lines, symbols),
+  ];
 }
 
 type Candidate = { path: string; from: string; id: number; name: string; line: number };

@@ -169,7 +169,12 @@ function goModule(rootDir: string, importer: string): { dir: string; module: str
   for (let dir = path.posix.dirname(importer); ; dir = path.posix.dirname(dir)) {
     const rel = path.posix.join(dir, "go.mod");
     if (isProjectFile(rootDir, rel)) {
-      const text = fs.readFileSync(path.join(rootDir, rel), "utf-8");
+      let text: string;
+      try {
+        text = fs.readFileSync(path.join(rootDir, rel), "utf-8");
+      } catch {
+        return null;
+      }
       const module = /^[ \t]*module[ \t]+"?(?<module>[^"\s]+)"?/m.exec(text)?.groups!.module;
       return module ? { dir, module } : null;
     }
@@ -206,8 +211,13 @@ function goPackageFiles(
   const pkgDir = path.posix.join(mod.dir, importPath.slice(mod.module.length));
   const abs = path.join(rootDir, pkgDir);
   if (!isDirectory(rootDir, pkgDir)) return [];
-  const goFiles = fs
-    .readdirSync(abs, { withFileTypes: true })
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(abs, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const goFiles = entries
     .filter((e) => e.isFile() && e.name.endsWith(".go") && !e.name.endsWith("_test.go"))
     .map((e) => path.posix.join(pkgDir, e.name))
     .sort();
@@ -231,8 +241,11 @@ function resolveRustModule(rootDir: string, modulePath: string): string | null {
   );
 }
 
-/** Every path a use tree names, with `{a, b::c}` groups expanded and `as` aliases dropped. */
-function rustUsePaths(tree: string): string[][] {
+const NESTING_MAX = 64;
+
+/** Every path a use tree names, with `{a, b::c}` groups expanded and `as` aliases dropped; none past `NESTING_MAX` levels of groups. */
+function rustUsePaths(tree: string, level = 0): string[][] {
+  if (level > NESTING_MAX) return [];
   const text = tree.replace(/\s+as\s+\w+/g, "").replace(/\s+/g, "");
   const open = text.indexOf("{");
   if (open === -1) return [text.split("::").filter(Boolean)];
@@ -253,7 +266,7 @@ function rustUsePaths(tree: string): string[][] {
   return branches
     .filter((branch) => branch !== "")
     .flatMap((branch) =>
-      branch === "self" ? [prefix] : rustUsePaths(branch).map((p) => [...prefix, ...p]),
+      branch === "self" ? [prefix] : rustUsePaths(branch, level + 1).map((p) => [...prefix, ...p]),
     );
 }
 
@@ -550,13 +563,15 @@ function workspaceMembers(rootDir: string): Member[] {
   return members;
 }
 
-/** The first file an `exports` target names: a string, an array's first hit, or a conditions object's `types`, `import` or `default`. */
+/** The first file an `exports` target names: a string, an array's first hit, or a conditions object's `types`, `import` or `default`; none past `NESTING_MAX` levels. */
 function exportsTarget(
   rootDir: string,
   dir: string,
   target: unknown,
   capture: string,
+  level = 0,
 ): string | null {
+  if (level > NESTING_MAX) return null;
   if (typeof target === "string") {
     return resolveTsJsPath(rootDir, path.posix.join(dir, target.replaceAll("*", capture)));
   }
@@ -566,7 +581,7 @@ function exportsTarget(
       ? EXPORT_CONDITIONS.filter((c) => c in target).map((c) => target[c])
       : [];
   for (const entry of nested) {
-    const found = exportsTarget(rootDir, dir, entry, capture);
+    const found = exportsTarget(rootDir, dir, entry, capture, level + 1);
     if (found) return found;
   }
   return null;
@@ -861,8 +876,7 @@ export function specifierShare(
 
 /**
  * The files `relPath` imports, as repo-relative paths in source order, or for
- * C# the namespaces it declares and uses. `{}` when nothing resolves; never
- * throws, since one bad file must not stop a parse run in `src/cli/code-parse.ts`.
+ * C# the namespaces it declares and uses. `{}` when nothing resolves.
  */
 export function fileLinks(
   rootDir: string,
@@ -870,20 +884,16 @@ export function fileLinks(
   content: string,
   config: CrankConfig,
 ): FileLinks {
-  try {
-    const importer = toPosix(relPath);
-    if (content.length > PARSE_MAX_BYTES) return {};
-    const ext = path.posix.extname(importer).toLowerCase();
-    if (ext === ".cs") {
-      const namespaces = csNamespaces(content);
-      return Object.keys(namespaces).length > 0 ? { namespaces } : {};
-    }
-    const targets = importTargets(rootDir, importer, ext, content);
-    const imports = firstUnique(
-      targets.filter((rel) => rel !== importer && isIndexableName(rel, config)),
-    );
-    return imports.length > 0 ? { imports } : {};
-  } catch {
-    return {};
+  const importer = toPosix(relPath);
+  if (content.length > PARSE_MAX_BYTES) return {};
+  const ext = path.posix.extname(importer).toLowerCase();
+  if (ext === ".cs") {
+    const namespaces = csNamespaces(content);
+    return Object.keys(namespaces).length > 0 ? { namespaces } : {};
   }
+  const targets = importTargets(rootDir, importer, ext, content);
+  const imports = firstUnique(
+    targets.filter((rel) => rel !== importer && isIndexableName(rel, config)),
+  );
+  return imports.length > 0 ? { imports } : {};
 }
