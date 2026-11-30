@@ -93,11 +93,16 @@ export function ownedBy(root: string): (absPath: string) => boolean {
 }
 
 /** The installed main checkout of the linked worktree at `top`, read from disk on every call; else null. */
-export function worktreeMain(top: string): string | null {
+function worktreeMain(top: string): string | null {
   const entry = gitEntry(top);
   if (entry === null || entry === "dir") return null;
   const main = mainOfGitFile(top, entry.file);
   return main !== null && isInstalled(main) ? main : null;
+}
+
+/** The `.crank` directory holding the store for `root`: the installed main checkout's when `root` is a linked worktree, else `root`'s own. */
+export function storeDir(root: string): string {
+  return path.join(worktreeMain(root) ?? root, CRANK_DIR);
 }
 
 const NAME = /^[A-Za-z0-9._-]+$/;

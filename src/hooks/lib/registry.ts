@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { CRANK_DIR, loadConfig, readJsonObject } from "./config.ts";
 import { byCodeUnit } from "./indexable.ts";
 import type { MemoryReader, ProjectRef } from "./memory.ts";
-import { isInstalled, projectName, worktreeMain } from "./owner.ts";
+import { isInstalled, projectName, storeDir } from "./owner.ts";
 import { crankHome, ensureCrankHome, writeJsonAtomic } from "./user-state.ts";
 
 // The per-user list of project roots, kept at <crank home>/projects.json.
@@ -65,10 +65,10 @@ type Store = { root: string; storeDir: string; addedAtMs: number };
 export function installedStores(): Store[] {
   const byDir = new Map<string, Store>();
   for (const e of readEntries().filter((e) => isInstalled(e.root))) {
-    const storeDir = path.join(worktreeMain(e.root) ?? e.root, CRANK_DIR);
-    const seen = byDir.get(storeDir);
+    const dir = storeDir(e.root);
+    const seen = byDir.get(dir);
     const addedAtMs = Math.max(e.addedAtMs, seen?.addedAtMs ?? -Infinity);
-    byDir.set(storeDir, { root: path.dirname(storeDir), storeDir, addedAtMs });
+    byDir.set(dir, { root: path.dirname(dir), storeDir: dir, addedAtMs });
   }
   return [...byDir.values()];
 }

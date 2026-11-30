@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import { CRANK_DIR, errorMessage } from "./config.ts";
+import { errorMessage } from "./config.ts";
 import { localUserId } from "./identity.ts";
 import * as queries from "./memory-read.ts";
-import { isInstalled, worktreeMain } from "./owner.ts";
+import { isInstalled, storeDir } from "./owner.ts";
 import {
   migrate,
   reresolveIds,
@@ -223,10 +223,10 @@ export interface Memory {
 
 /**
  * The store for the project at `root`. A linked worktree shares its main checkout's store
- * when that checkout is installed (`owner.ts` → `worktreeMain`).
+ * when that checkout is installed (`owner.ts` → `storeDir`).
  */
 export function memoryPath(root: string): string {
-  return path.join(worktreeMain(root) ?? root, CRANK_DIR, MEMORY_FILE);
+  return path.join(storeDir(root), MEMORY_FILE);
 }
 
 /**
