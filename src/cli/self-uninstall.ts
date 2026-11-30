@@ -2,12 +2,17 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import {
+  BACKUPS_DIR,
+  PREFERENCES_ARCHIVE_FILE,
+  PREFERENCES_BACKUP_DIR,
+} from "../hooks/lib/cerebrum-files.ts";
 import { errorMessage } from "../hooks/lib/config.ts";
 import { USER_FILE } from "../hooks/lib/identity.ts";
 import { installedRoots, REGISTRY_FILE } from "../hooks/lib/registry.ts";
 import { UNTOUCHED_FILE } from "../hooks/lib/untouched.ts";
 import { DAEMON_FILE, daemonAlive, readDaemonState, spoolDir } from "../hooks/lib/spool.ts";
-import { crankHome, SEEN_DIR, STOP_FILE } from "../hooks/lib/user-state.ts";
+import { crankHome, PREFERENCES_FILE, SEEN_DIR, STOP_FILE } from "../hooks/lib/user-state.ts";
 import { modelsDir } from "../daemon/embedder.ts";
 import { RUN_DIR } from "../daemon/gateway.ts";
 import { parseArgs, stringFlag } from "./args.ts";
@@ -43,7 +48,14 @@ function ownedEntries(): string[] {
     spoolDir(),
     path.join(home, SEEN_DIR),
     modelsDir(),
-    ...[DAEMON_FILE, STOP_FILE, USER_FILE].map((name) => path.join(home, name)),
+    ...[
+      DAEMON_FILE,
+      STOP_FILE,
+      USER_FILE,
+      PREFERENCES_FILE,
+      PREFERENCES_ARCHIVE_FILE,
+      PREFERENCES_BACKUP_DIR,
+    ].map((name) => path.join(home, name)),
   ];
 }
 
@@ -129,6 +141,12 @@ async function uninstall(opts: Options): Promise<number> {
   console.log("crank-mem: removed the installed crank-mem");
   if (opts.purge) {
     for (const entry of ownedEntries()) fs.rmSync(entry, { recursive: true, force: true });
+    // Another tool may share `backups/`: rmdir takes it only when the preferences copies were all it held.
+    try {
+      fs.rmdirSync(path.join(crankHome(), BACKUPS_DIR));
+    } catch {
+      // Not empty, or already gone.
+    }
     console.log(`crank-mem: removed crank-mem's state from ${crankHome()}`);
   }
   return status;

@@ -13,7 +13,7 @@ export const SEEN_DIR = "seen";
 export const MAIN_AGENT = "main";
 
 /** The user's own preferences, shared by every project: markdown bullets, oldest first. */
-const PREFERENCES_FILE = "preferences.md";
+export const PREFERENCES_FILE = "preferences.md";
 
 export type StopState = { reason: "credential" | "login"; atMs: number; detail: string };
 

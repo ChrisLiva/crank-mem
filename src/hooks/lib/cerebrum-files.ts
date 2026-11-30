@@ -20,9 +20,12 @@ export const MANIFEST_FILE = "manifest.json";
 // mistakes this dir for an init/upgrade backup (cli/backups.ts);
 // `uninstall --delete-crank` removes it by name.
 export const BACKUP_DIR = path.join(BACKUPS_DIR, "cerebrum");
+// The same for the per-user preferences.md, under <crank home>.
+export const PREFERENCES_BACKUP_DIR = path.join(BACKUPS_DIR, "preferences");
 export const CEREBRUM_FILE = "cerebrum.md";
 // Where superseded entries go; never injected.
 export const ARCHIVE_FILE = "cerebrum-archive.md";
+export const PREFERENCES_ARCHIVE_FILE = "preferences-archive.md";
 const BACKUP_KEEP = 5;
 
 // Episodic memory, `.crank/journal.md`. No hook reads or writes it.
@@ -44,14 +47,12 @@ export function fileStamp(): string {
 }
 
 /**
- * Copy cerebrum.md, given as text or raw bytes, to
- * backups/cerebrum/<timestamp>.md unless the newest copy already matches,
- * keeping the last BACKUP_KEEP. Returns the project-relative
- * path of the copy that matches the file now, or null when the copy failed.
+ * Copy `text`, given as text or raw bytes, to `<dir>/<timestamp>.md` unless the newest copy
+ * already matches, keeping the last BACKUP_KEEP. Returns the path of the copy that matches
+ * the text, or null when the copy failed.
  */
-export function backupCerebrum(crankDir: string, text: string | Buffer): string | null {
+export function backupText(dir: string, text: string | Buffer): string | null {
   try {
-    const dir = path.join(crankDir, BACKUP_DIR);
     fs.mkdirSync(dir, { recursive: true });
     // ISO stamps sort chronologically, so the last name is the newest copy.
     const copies = fs
@@ -66,13 +67,18 @@ export function backupCerebrum(crankDir: string, text: string | Buffer): string 
     }
     for (const old of copies.slice(0, -BACKUP_KEEP))
       fs.rmSync(path.join(dir, old), { force: true });
-    return path.join(".crank", BACKUP_DIR, name);
+    return path.join(dir, name);
   } catch (err) {
-    debugEvent("cerebrum-backup-failed", {
+    debugEvent("backup-failed", {
       error: errorMessage(err),
     });
     return null;
   }
+}
+
+/** Back up cerebrum.md into `<crankDir>/backups/cerebrum/`; null when the copy failed. */
+export function backupCerebrum(crankDir: string, text: string | Buffer): string | null {
+  return backupText(path.join(crankDir, BACKUP_DIR), text);
 }
 
 /**

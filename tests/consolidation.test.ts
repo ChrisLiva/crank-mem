@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { consolidationRequest } from "../src/daemon/consolidate.ts";
 import { isSensitiveFile } from "../src/hooks/lib/config.ts";
 import { memoryPath } from "../src/hooks/lib/memory.ts";
+import type { ProposalKind } from "../src/hooks/lib/wire.ts";
 import {
   buildGraph,
   appendRecords,
@@ -14,6 +15,8 @@ import {
   git,
   gitCommit,
   gitCommitAt,
+  hookContext,
+  makeCrankHome,
   readRecord,
   runCli,
   runHook,
@@ -723,10 +726,16 @@ describe("consolidation edge outcomes", () => {
     root: string,
     a: number,
     rest: FakeScenario[],
-    opts: { skipJob?: boolean; env?: Record<string, string>; args?: string[] } = {},
+    opts: {
+      skipJob?: boolean;
+      env?: Record<string, string>;
+      args?: string[];
+      home?: string;
+      proposals?: { kind: ProposalKind; bullet: string }[];
+    } = {},
   ): Journey {
     seedMemory(root, [], {
-      proposals: [{ kind: "memory", bullet: P }],
+      proposals: opts.proposals ?? [{ kind: "memory", bullet: P }],
       stale: [{ id: a, reason: "a moved" }],
     });
     const transcript =
@@ -973,5 +982,288 @@ describe("consolidation edge outcomes", () => {
     );
     const today = new Date().toISOString().slice(0, 10);
     expect(fs.readFileSync(archive, "utf8")).toBe(`${planted}${B1}\n  - archived ${today}: gone\n`);
+  }, 30_000);
+});
+
+describe("consolidation maintains preferences.md", () => {
+  const PLANTED =
+    "# Preferences\n\n## User Preferences\n\n- **Verbosity**: answers run long (2026-11-01)\n";
+  const TERSE = "**Terse**: reply in two sentences";
+  const TABS = "**Tabs**: this user indents with tabs";
+  const BRANCHES = "**Branches**: feature branches are named feat/<topic>";
+  const THREE = [
+    { kind: "user_preference", bullet: TERSE },
+    { kind: "project_convention", bullet: TABS },
+    { kind: "user_preference", bullet: BRANCHES },
+  ] as const;
+  const today = () => new Date().toISOString().slice(0, 10);
+  const prefsBackups = (home: string) => {
+    const dir = path.join(home, "backups/preferences");
+    return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+  };
+  const stats = (j: Journey) => runCli(j.root, ["stats"], { CRANK_HOME: j.home }).stdout;
+
+  /** A project whose cerebrum is `START`, with row A reading `src/p.ts`. */
+  function project(): { root: string; a: number } {
+    const root = digestProject({}, temps);
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/p.ts"), "export const p = 1;\n");
+    fs.writeFileSync(
+      path.join(root, ".crank/cerebrum.md"),
+      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n- **Plain**: the bullet cites no file (2026-10-01)\n",
+    );
+    const [a] = seedMemory(root, [
+      { title: "Probe row alpha", narrative: "Alpha reads p.", filesRead: ["src/p.ts"] },
+    ]);
+    return { root, a: a! };
+  }
+
+  /** Seeds `proposals`, runs the first job and then each of `rest`'s consolidations in order. */
+  function run(
+    root: string,
+    a: number,
+    proposals: { kind: ProposalKind; bullet: string }[],
+    rest: FakeScenario[],
+    opts: { home?: string; skipJob?: boolean } = {},
+  ): Journey {
+    seedMemory(root, [], { proposals, stale: [{ id: a, reason: "a moved" }] });
+    const transcript =
+      fs.readFileSync(FIXTURE, "utf8") +
+      "\n" +
+      readRecord("p-read", "2026-01-02T03:04:31.000Z", path.join(root, "src/p.ts")) +
+      "\n";
+    const j = journey(root, [{ lines: okStreamOf(digestOf([])) }, ...rest], {
+      transcript,
+      env: { TZ: "UTC" },
+      ...opts,
+    });
+    if (!opts.skipJob) expect(j.job.status).toBe(0);
+    return j;
+  }
+
+  const accept = (edits: object[], ids: number[]) => ({
+    lines: okStreamOf({
+      edits,
+      proposals: ids.map((id) => ({ id, verdict: "accepted", reason: "r" })),
+      stale: [],
+    }),
+  });
+
+  test("an accepted preference lands in preferences.md under the heading its edit uses, a replace archives the old text, and the next session shows it", () => {
+    const { root, a } = project();
+    const home = makeCrankHome();
+    const prefs = path.join(home, "preferences.md");
+    fs.writeFileSync(prefs, PLANTED);
+    const j = run(
+      root,
+      a,
+      [...THREE],
+      [
+        accept(
+          [
+            { op: "add", heading: "user preferences", bullet: TERSE, proposal: 1 },
+            { op: "add", heading: "User Preferences", bullet: TABS, proposal: 2 },
+            { op: "add", heading: "Project Conventions", bullet: BRANCHES, proposal: 3 },
+          ],
+          [1, 2, 3],
+        ),
+        { lines: okStreamOf(digestOf([])) },
+        accept(
+          [
+            {
+              op: "replace",
+              user_bullet_id: 1,
+              bullet: "**Verbosity**: answers stay short",
+              reason: "the user said so",
+              proposal: 4,
+            },
+          ],
+          [4],
+        ),
+      ],
+      { home },
+    );
+
+    // The request lists the file's bullets as [U<n>] under their own block, with no RECHECK.
+    expect(j.fake.calls()[1]!.stdin).toContain(
+      "\n\n[USER PREFERENCES]\n## User Preferences\n[U1] **Verbosity**: answers run long (2026-11-01)\n\n[PROPOSALS]\n" +
+        `[P1] (user_preference) ${TERSE}\n[P2] (project_convention) ${TABS}\n[P3] (user_preference) ${BRANCHES}\n`,
+    );
+    // Proposals 1 and 2 follow their edits' heading into preferences.md, 3 into the cerebrum, whatever their kind.
+    const day = today();
+    expect(fs.readFileSync(prefs, "utf8")).toBe(
+      `${PLANTED}- ${TERSE} (${day})\n- ${TABS} (${day})\n`,
+    );
+    const cerebrum = fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8");
+    expect(cerebrum).toContain(`- ${BRANCHES} (${day})`);
+    expect(cerebrum).not.toContain("Terse");
+    expect(cerebrum).not.toContain("Tabs");
+    const [backup] = prefsBackups(home);
+    expect(prefsBackups(home).length).toBe(1);
+    expect(fs.readFileSync(path.join(home, "backups/preferences", backup!), "utf8")).toBe(PLANTED);
+    expect(stats(j)).toContain("\n  proposals:        0\n");
+    expect(fs.existsSync(path.join(root, ".crank/preferences.md"))).toBe(false);
+
+    // What consolidation wrote is what the next session start injects.
+    const start = runHook(
+      "src/hooks/session-start.ts",
+      JSON.stringify(claudeSessionStart(root)),
+      root,
+      {
+        ...j.fake.env,
+        CRANK_HOME: home,
+        TZ: "UTC",
+      },
+    );
+    const ctx = hookContext(start);
+    const prefsAt = ctx.indexOf("### User Preferences");
+    expect(prefsAt).toBeGreaterThan(-1);
+    expect(ctx.indexOf(TERSE, prefsAt)).toBeGreaterThan(prefsAt);
+    expect(ctx.indexOf(TABS, prefsAt)).toBeGreaterThan(prefsAt);
+    expect(ctx.indexOf("### Project Conventions")).toBeGreaterThan(ctx.indexOf(TABS));
+    expect(ctx).toContain(BRANCHES);
+
+    // A replace of [U1] moves the old text into the archive and keeps the rest.
+    seedMemory(root, [], {
+      proposals: [{ kind: "user_preference", bullet: "**Verbosity**: answers stay short" }],
+    });
+    appendRecords(j.transcript, laterRecords("u2").records);
+    stop(j);
+    expect(rerun(j, 10_000, { TZ: "UTC" }, ["--consolidate-every-ms", "1"]).status).toBe(0);
+    expect(fs.readFileSync(prefs, "utf8")).toBe(
+      "# Preferences\n\n## User Preferences\n\n" +
+        `- **Verbosity**: answers stay short (${day})\n- ${TERSE} (${day})\n- ${TABS} (${day})\n`,
+    );
+    expect(fs.readFileSync(path.join(home, "preferences-archive.md"), "utf8")).toBe(
+      "# Preferences archive\n\n" +
+        "- **Verbosity**: answers run long (2026-11-01)\n" +
+        `  - archived ${day}: the user said so\n`,
+    );
+    expect(prefsBackups(home).length).toBe(2);
+  }, 60_000);
+
+  test("with no preferences.md the request has no block, and an accepted add creates the file with its heading", () => {
+    const { root, a } = project();
+    const home = makeCrankHome();
+    const j = run(
+      root,
+      a,
+      [{ kind: "user_preference", bullet: TERSE }],
+      [accept([{ op: "add", heading: "user preferences", bullet: TERSE, proposal: 1 }], [1])],
+      { home },
+    );
+    expect(j.fake.calls()[1]!.stdin).not.toContain("[USER PREFERENCES]");
+    expect(fs.readFileSync(path.join(home, "preferences.md"), "utf8")).toBe(
+      `# Preferences\n\n## User Preferences\n- ${TERSE} (${today()})\n`,
+    );
+    expect(prefsBackups(home)).toEqual([]);
+    expect(stats(j)).toContain("\n  proposals:        0\n");
+  }, 30_000);
+
+  test.each([
+    [
+      "its backup cannot be written",
+      (home: string) => {
+        const dir = path.join(home, "backups/preferences");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(home, "preferences.md"), PLANTED);
+        fs.chmodSync(dir, 0o555);
+        return () => fs.chmodSync(dir, 0o755);
+      },
+    ],
+    [
+      "the file cannot be read",
+      (home: string) => {
+        fs.mkdirSync(path.join(home, "preferences.md"));
+        return () => {};
+      },
+    ],
+  ])(
+    "a preferences edit fails when %s: its proposal stays pending, and the cerebrum edit of the same run lands",
+    (_cause, breakPrefs) => {
+      const { root, a } = project();
+      const home = makeCrankHome();
+      const restore = breakPrefs(home);
+      try {
+        const j = run(
+          root,
+          a,
+          [
+            { kind: "user_preference", bullet: TERSE },
+            { kind: "memory", bullet: BRANCHES },
+          ],
+          [
+            accept(
+              [
+                { op: "add", heading: "user preferences", bullet: TERSE, proposal: 1 },
+                { op: "add", heading: "Memory", bullet: BRANCHES, proposal: 2 },
+              ],
+              [1, 2],
+            ),
+            { lines: okStreamOf(digestOf([])) },
+            { lines: okStreamOf({ edits: [], proposals: [], stale: [] }) },
+          ],
+          { home },
+        );
+        expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8")).toContain(
+          `- ${BRANCHES} (${today()})`,
+        );
+        const after = stats(j);
+        expect(after).toMatch(/^  consolidation:    .*\(ok\)$/m);
+        expect(after).toContain("\n  proposals:        1\n");
+        expect(prefsBackups(home)).toEqual([]);
+
+        appendRecords(j.transcript, laterRecords("f2").records);
+        stop(j);
+        expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
+        const request = j.fake.calls()[3]!.stdin;
+        expect(request).toContain(`\n[P1] (user_preference) ${TERSE}\n`);
+        expect(request.split("[PROPOSALS]\n")[1]!.split("\n\n")[0]).toBe(
+          `[P1] (user_preference) ${TERSE}`,
+        );
+      } finally {
+        restore();
+      }
+    },
+    30_000,
+  );
+
+  test("a preferences.md edited between the request and the write keeps the edit, and its proposal stays pending", async () => {
+    const { root, a } = project();
+    const home = makeCrankHome();
+    const prefs = path.join(home, "preferences.md");
+    fs.writeFileSync(prefs, PLANTED);
+    const j = run(
+      root,
+      a,
+      [
+        { kind: "user_preference", bullet: TERSE },
+        { kind: "memory", bullet: BRANCHES },
+      ],
+      [
+        {
+          ...accept(
+            [
+              { op: "add", heading: "user preferences", bullet: TERSE, proposal: 1 },
+              { op: "add", heading: "Memory", bullet: BRANCHES, proposal: 2 },
+            ],
+            [1, 2],
+          ),
+          hold: true,
+        },
+      ],
+      { home, skipJob: true },
+    );
+    const exited = spawnJob(j);
+    await waitFor(() => j.fake.calls().length === 2);
+    const hand = `${PLANTED}- **Hand**: typed by hand (2026-11-04)\n`;
+    fs.writeFileSync(prefs, hand);
+    j.fake.release();
+    expect(await exited).toBe(0);
+
+    expect(fs.readFileSync(prefs, "utf8")).toBe(hand);
+    expect(fs.existsSync(path.join(home, "preferences-archive.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8")).toContain(BRANCHES);
+    expect(stats(j)).toContain("\n  proposals:        1\n");
   }, 30_000);
 });
