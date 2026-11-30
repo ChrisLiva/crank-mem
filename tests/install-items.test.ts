@@ -9,6 +9,7 @@ import {
   runCli,
   runHook,
   snapshot,
+  stopDigests,
   tempDir,
   withEnv,
   type CliRun,
@@ -22,7 +23,9 @@ import { CRANK_ALLOW_RULES, crankHooks } from "../src/cli/settings.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { V1_DDL } from "./fixtures/schema-v1.ts";
 
+// A home without a stop state lets init and upgrade start a daemon that rewrites .crank/ under the test.
 function cli(cwd: string, codexHome: string, crankHome: string, ...args: string[]): CliRun {
+  stopDigests(crankHome);
   return runCli(cwd, args, { CODEX_HOME: codexHome, CRANK_HOME: crankHome });
 }
 
