@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import type * as sqlite from "node:sqlite";
-import { defaultConfig, saveConfig } from "../src/hooks/lib/config.ts";
+import { CRANK_DIR, defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { openCodeDb } from "../src/hooks/lib/code-db.ts";
 import {
   memoryPath,
@@ -648,4 +648,59 @@ export function tempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   temps.push(dir);
   return dir;
+}
+
+/**
+ * A `git clone` of `root` under a fresh `CRANK_HOME` (or `opts.home`), as a second machine holds it:
+ * nested `opts.depth` (2) directories deeper, with `root`'s `.crank/config.json`, digest setting,
+ * `cerebrum.md` and a closed copy of `memory.db`, registered in that home through `upgrade`. Every file
+ * in it is newer than any note `root` holds. A test that renames the clone runs `upgrade` in the new
+ * folder with the same home, so the registry lists the new path.
+ */
+export function secondClone(
+  root: string,
+  opts: { depth?: number; home?: string } = {},
+): { root: string; home: string } {
+  const levels = Array.from({ length: opts.depth ?? 2 }, (_, i) => `d${i}`);
+  const parent = fs.realpathSync(tempDir("crank-clone-"));
+  const clone = path.join(parent, ...levels, path.basename(root));
+  fs.mkdirSync(path.dirname(clone), { recursive: true });
+  git(parent, "clone", "-q", root, clone);
+
+  const from = path.join(root, CRANK_DIR);
+  const crankDir = path.join(clone, CRANK_DIR);
+  fs.mkdirSync(crankDir, { recursive: true });
+  for (const name of ["config.json", "cerebrum.md"]) {
+    if (fs.existsSync(path.join(from, name)))
+      fs.copyFileSync(path.join(from, name), path.join(crankDir, name));
+  }
+  saveConfig(crankDir, { ...loadConfig(crankDir), digest: loadConfig(from).digest });
+  copyClosedStore(path.join(from, "memory.db"), path.join(crankDir, "memory.db"));
+
+  const home = opts.home ?? makeCrankHome();
+  registerClone(clone, home);
+  return { root: clone, home };
+}
+
+/** Runs `upgrade` in `clone` under `home` so the registry lists it, then clears the stop state that kept its daemon from starting. */
+export function registerClone(clone: string, home: string): void {
+  stopDigests(home);
+  const run = runCli(clone, ["upgrade"], { CRANK_HOME: home });
+  if (run.status !== 0) throw new Error(`upgrade in ${clone}: ${run.stderr}${run.stdout}`);
+  fs.rmSync(path.join(home, STOP_FILE), { force: true });
+}
+
+/** Copies a store file after a TRUNCATE checkpoint folds its WAL in, so the copy needs no `-wal`. */
+function copyClosedStore(from: string, to: string): void {
+  if (!fs.existsSync(from)) return;
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(from);
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  } finally {
+    db.close();
+  }
+  if (fs.existsSync(`${from}-wal`) && fs.statSync(`${from}-wal`).size > 0)
+    throw new Error(`${from}-wal still holds frames after a checkpoint`);
+  fs.copyFileSync(from, to);
 }
