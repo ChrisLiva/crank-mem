@@ -27,7 +27,7 @@ import { byCodeUnit, TEST_PATH } from "./lib/indexable.ts";
 import { ownerOf } from "./lib/owner.ts";
 import { transcriptStem } from "./lib/spool.ts";
 import { agentOf, markSeen, readSeen, seenFile } from "./lib/user-state.ts";
-import { hookActor, recordUsage, type EditPushSymbol } from "./lib/usage.ts";
+import { hookActor, recordUsage, type EditPushSymbol, type UsageEvent } from "./lib/usage.ts";
 
 // PreToolUse hook on Claude's Edit and Write and Codex's apply_patch (ADR 0019). A change inside
 // a function, method or class shows its callers and covering tests once per symbol per agent
@@ -73,8 +73,17 @@ const skipped = (skip: string): Plan => ({ skip, symbols: [] });
 function touchedLines(text: string, old: string, all: boolean): number[] {
   const lines: number[] = [];
   const height = old.replace(/\n$/, "").split("\n").length - 1;
+  let first = 1;
+  let counted = 0;
   for (let at = text.indexOf(old); at !== -1; at = all ? text.indexOf(old, at + old.length) : -1) {
-    const first = text.slice(0, at).split("\n").length;
+    for (
+      let nl = text.indexOf("\n", counted);
+      nl !== -1 && nl < at;
+      nl = text.indexOf("\n", nl + 1)
+    ) {
+      first++;
+    }
+    counted = at;
     for (let line = first; line <= first + height; line++) lines.push(line);
   }
   return lines;
@@ -310,22 +319,28 @@ function editsOf(payload: HookPayload, cwd: string): Edit[] {
   return edit ? [edit] : [];
 }
 
-/** Records one file's push and marks its symbols; returns the texts the arm shows. */
-function pushFor(edit: Edit, payload: HookPayload): string[] {
+/** One file's push: the texts the arm shows and the usage line to record once they are emitted. */
+type Push = { root: string; texts: string[]; usage: UsageEvent };
+
+/** Marks one file's symbols seen and returns its push; null when the file has no plan. */
+function pushFor(edit: Edit, payload: HookPayload): Push | null {
   const marks = seenFile(edit.stem, agentOf(payload));
   const seen = readSeen(marks);
   const plan = readCodeDb(edit.root, (db) => (db ? planEdit(db, edit, seen) : null), GRAPH_WAIT_MS);
-  if (plan === null) return [];
+  if (plan === null) return null;
 
   const marked = plan.symbols.filter((s) => s.arm !== null).map((s) => s.key);
   if (marked.length > 0) markSeen(marks, marked);
-  recordUsage(edit.root, hookActor(payload), {
-    channel: "edit-push",
-    path: edit.rel,
-    skip: plan.skip,
-    symbols: plan.symbols.map(({ name, arm, files, skip }) => ({ name, arm, files, skip })),
-  });
-  return plan.symbols.flatMap((s) => (s.text === null ? [] : [s.text]));
+  return {
+    root: edit.root,
+    texts: plan.symbols.flatMap((s) => (s.text === null ? [] : [s.text])),
+    usage: {
+      channel: "edit-push",
+      path: edit.rel,
+      skip: plan.skip,
+      symbols: plan.symbols.map(({ name, arm, files, skip }) => ({ name, arm, files, skip })),
+    },
+  };
 }
 
 async function main(): Promise<void> {
@@ -333,8 +348,10 @@ async function main(): Promise<void> {
   if (!payload) return;
   const ctx = projectContext(payload);
   if (!ctx) return;
-  const shown = editsOf(payload, ctx.cwd).flatMap((edit) => pushFor(edit, payload));
+  const pushes = editsOf(payload, ctx.cwd).flatMap((edit) => pushFor(edit, payload) ?? []);
+  const shown = pushes.flatMap((push) => push.texts);
   if (shown.length > 0) emitAdditionalContext("PreToolUse", shown.join(SEP));
+  for (const push of pushes) recordUsage(push.root, hookActor(payload), push.usage);
 }
 
 await runAdvisoryHook("pre-edit", main);
