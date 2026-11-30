@@ -13,8 +13,8 @@ import { projectName } from "../src/hooks/lib/owner.ts";
 import {
   installedStores,
   registerProject,
+  rootsOfName,
   resolveProject,
-  rootOfName,
 } from "../src/hooks/lib/registry.ts";
 import {
   holdCodeDb,
@@ -145,11 +145,11 @@ describe("ownership", () => {
       registerProject(a);
       Bun.sleepSync(2);
       registerProject(b);
-      expect(rootOfName("dup")).toBe(b);
+      expect(rootsOfName("dup")[0]).toBe(b);
       named(b, "other");
-      expect(rootOfName("dup")).toBe(a);
-      expect(rootOfName("other")).toBe(b);
-      expect(rootOfName("missing")).toBeNull();
+      expect(rootsOfName("dup")[0]).toBe(a);
+      expect(rootsOfName("other")[0]).toBe(b);
+      expect(rootsOfName("missing")).toEqual([]);
 
       const id = "a".repeat(40);
       saveConfig(path.join(a, CRANK_DIR), { ...defaultConfig(), name: "dup", id });
@@ -164,7 +164,7 @@ describe("ownership", () => {
     named(ws.worktree, "payments-api");
     withEnv({ CRANK_HOME: ws.home }, () => {
       registerProject(ws.worktree);
-      expect(rootOfName("payments-api")).toBe(ws.payments);
+      expect(rootsOfName("payments-api")[0]).toBe(ws.payments);
       const main = installedStores().filter(
         (s) => s.storeDir === path.join(ws.payments, CRANK_DIR),
       );

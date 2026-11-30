@@ -93,10 +93,6 @@ export function rootsOfName(name: string): string[] {
   return rootsByName().get(name) ?? [];
 }
 
-export function rootOfName(name: string): string | null {
-  return rootsOfName(name)[0] ?? null;
-}
-
 /** `resolveProject` over one read of the registry and the configs, for many refs. */
 export function projectResolver(): (ref: ProjectRef) => string | null {
   const roots = newestFirst();
