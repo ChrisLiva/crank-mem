@@ -11,9 +11,15 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { readCodeDb, parseable } from "../src/hooks/lib/code-db.ts";
 import { calleesOf, type SymbolRow } from "../src/hooks/lib/code-graph.ts";
-import { storeLinks } from "../src/hooks/lib/citations.ts";
 import { CRANK_DIR, loadConfig } from "../src/hooks/lib/config.ts";
-import { LINKED_WAIT_MS, providersOf, rpcPairs, type RpcPair } from "../src/hooks/lib/contracts.ts";
+import {
+  LINKED_WAIT_MS,
+  linkedRoots,
+  providerTables,
+  rpcPairs,
+  type ProviderTable,
+  type RpcPair,
+} from "../src/hooks/lib/contracts.ts";
 import { specifierShare } from "../src/hooks/lib/imports.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { installedStores } from "../src/hooks/lib/registry.ts";
@@ -116,10 +122,10 @@ interface TablePair {
   provider: string | null;
 }
 
-/** Each table a linked project's models provide, with the `project: path` of each file providing it. */
-function linkedProviders(root: string): Map<string, Set<string>> {
-  const provided = new Map<string, Set<string>>();
-  for (const linked of storeLinks(root)) {
+/** Each table a project `root` pairs with provides, by name. */
+function linkedTables(root: string): Set<string> {
+  const provided = new Set<string>();
+  for (const linked of linkedRoots(root)) {
     const rows = readCodeDb(
       linked.root,
       (other) =>
@@ -127,44 +133,40 @@ function linkedProviders(root: string): Map<string, Set<string>> {
           ? []
           : (other
               .prepare(
-                "SELECT DISTINCT name, path FROM contracts WHERE kind = 'table' AND role = 'provides'",
+                "SELECT DISTINCT name FROM contracts WHERE kind = 'table' AND role = 'provides'",
               )
-              .all() as { name: string; path: string }[]),
+              .all() as { name: string }[]),
       LINKED_WAIT_MS,
     );
-    for (const { name, path: file } of rows) {
-      provided.set(name, (provided.get(name) ?? new Set()).add(`${linked.name}: ${file}`));
-    }
+    for (const { name } of rows) provided.add(name);
   }
   return provided;
 }
 
-/** Every query read of a table a linked project provides by name, with the provider file it pairs with, or null. */
+/** Every query read of a table a linked project provides by name, with the provider file it pairs with for that table, or null. */
 function tablePairs(db: sqlite.DatabaseSync, root: string): TablePair[] {
-  const provided = linkedProviders(root);
+  const provided = linkedTables(root);
   const rows = db
     .prepare(
       `SELECT path, line, name, symbol FROM contracts
        WHERE kind = 'table' AND role = 'consumes' ORDER BY path, line, name`,
     )
     .all() as { path: string; line: number; name: string; symbol: string }[];
-  const byFile = new Map<string, string[]>();
-  const providersFor = (file: string): string[] => {
-    if (!byFile.has(file)) {
-      byFile.set(
-        file,
-        providersOf(root, file, LINKED_WAIT_MS).map((f) => `${f.project}: ${f.path}`),
-      );
-    }
+  const byFile = new Map<string, ProviderTable[]>();
+  const providersFor = (file: string): ProviderTable[] => {
+    if (!byFile.has(file)) byFile.set(file, providerTables(root, file, LINKED_WAIT_MS));
     return byFile.get(file)!;
   };
   return rows
     .filter((r) => provided.has(r.name))
-    .map((r) => ({
-      consumer: `${r.path}:${r.line} ${r.symbol}`,
-      table: r.name,
-      provider: providersFor(r.path).find((label) => provided.get(r.name)!.has(label)) ?? null,
-    }));
+    .map((r) => {
+      const found = providersFor(r.path).find((f) => f.table === r.name);
+      return {
+        consumer: `${r.path}:${r.line} ${r.symbol}`,
+        table: r.name,
+        provider: found ? `${found.project}: ${found.path}` : null,
+      };
+    });
 }
 
 /** Whether a list line names a computed pair with its consumer, table and provider; a malformed line is not correct. */

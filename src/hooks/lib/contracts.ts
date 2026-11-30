@@ -325,7 +325,7 @@ const linkedMemo = new Map<string, LinkedRoot[]>();
  * The projects `root` links, plus the installed projects whose store links `root`'s name; each
  * once, by name, the first MAX_LINKED.
  */
-function linkedRoots(root: string): LinkedRoot[] {
+export function linkedRoots(root: string): LinkedRoot[] {
   const known = linkedMemo.get(root);
   if (known) return known;
   const found = new Map<string, LinkedRoot>();
@@ -478,12 +478,17 @@ export interface ProviderFile {
   path: string;
 }
 
+/** A provider file and the table it provides that pairs with the consumer file. */
+export interface ProviderTable extends ProviderFile {
+  table: string;
+}
+
 /**
- * The provider files, in `root`'s linked projects, of every table the queries of `rel` read: the
- * files `consumersOf` pairs `rel` with, found from the other side. Empty for a file that reads no
- * table. `busyMs` is how long each `code.db` read waits on a writer.
+ * One entry per table the queries of `rel` read and a linked project's file provides and pairs
+ * with `rel`, by project, path, then table. `busyMs` is how long each `code.db` read waits on a
+ * writer.
  */
-export function providersOf(root: string, rel: string, busyMs: number): ProviderFile[] {
+export function providerTables(root: string, rel: string, busyMs: number): ProviderTable[] {
   const names = readCodeDb(
     root,
     (db) =>
@@ -500,7 +505,7 @@ export function providersOf(root: string, rel: string, busyMs: number): Provider
     busyMs,
   );
   if (names.length === 0) return [];
-  const found: ProviderFile[] = [];
+  const found: ProviderTable[] = [];
   for (const linked of linkedRoots(root)) {
     readCodeDb(
       linked.root,
@@ -509,16 +514,38 @@ export function providersOf(root: string, rel: string, busyMs: number): Provider
         const provided = tableRows(other, "provides", names);
         for (const p of provided) {
           const candidates = provided.filter((o) => o.name === p.name);
-          const known = found.some((f) => f.root === linked.root && f.path === p.path);
+          const known = found.some(
+            (f) => f.root === linked.root && f.path === p.path && f.table === p.name,
+          );
           if (!known && pairs(rel, p, candidates)) {
-            found.push({ project: linked.name, root: linked.root, path: p.path });
+            found.push({ project: linked.name, root: linked.root, path: p.path, table: p.name });
           }
         }
       },
       busyMs,
     );
   }
-  return found.sort((a, b) => byCodeUnit(a.project, b.project) || byCodeUnit(a.path, b.path));
+  return found.sort(
+    (a, b) =>
+      byCodeUnit(a.project, b.project) ||
+      byCodeUnit(a.path, b.path) ||
+      byCodeUnit(a.table, b.table),
+  );
+}
+
+/**
+ * The provider files, in `root`'s linked projects, of every table the queries of `rel` read: the
+ * files `consumersOf` pairs `rel` with, found from the other side. Empty for a file that reads no
+ * table.
+ */
+export function providersOf(root: string, rel: string, busyMs: number): ProviderFile[] {
+  const files: ProviderFile[] = [];
+  for (const { project, root: linkedRoot, path: file } of providerTables(root, rel, busyMs)) {
+    if (!files.some((f) => f.root === linkedRoot && f.path === file)) {
+      files.push({ project, root: linkedRoot, path: file });
+    }
+  }
+  return files;
 }
 
 /** One declared rpc, its provider when one method serves it, and the lines that consume it (none without a provider). */
