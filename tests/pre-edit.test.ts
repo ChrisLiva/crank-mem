@@ -257,10 +257,12 @@ describe("pre-edit push", () => {
       ["f4", "over-cap"],
     ]);
     expect(symbols[3].arm).toBeNull();
-    const marks = fs.readFileSync(path.join(home, "seen/a46b6073-main.seen"), "utf-8");
-    expect(marks.split("\n").filter(Boolean)).toEqual(
-      ["f1", "f2", "f3"].map((n) => `edit:${path.join(four, "src/four.ts")}#${n}`),
-    );
+    // The cut symbol was never marked, so an edit inside it still pushes; one inside `f1` is seen.
+    edit(four, home, "src/four.ts", "return 4;");
+    expect(pushes(four).at(-1)!.symbols).toMatchObject([{ name: "f4", skip: null }]);
+    expect(pushes(four).at(-1)!.symbols[0].arm).not.toBeNull();
+    edit(four, home, "src/four.ts", "return 1;");
+    expect(pushes(four).at(-1)!.symbols).toMatchObject([{ name: "f1", arm: null, skip: "seen" }]);
   }, 60_000);
 
   test("a provider method with no callers is pushed with the lines that consume its rpc", () => {
@@ -445,7 +447,6 @@ describe("pre-edit push", () => {
     expect(pushes(root).at(-1)).toMatchObject({
       symbols: [{ name: "alpha", arm: null, skip: "seen" }],
     });
-    expect(fs.existsSync(path.join(home, `seen/${PATCHED}-main.seen`))).toBe(true);
   }, 60_000);
 
   test("a subagent gets its own push, and a compaction lets the main agent see it again", () => {

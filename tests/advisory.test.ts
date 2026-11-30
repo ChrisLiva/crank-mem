@@ -18,6 +18,7 @@ import {
   claudeStop,
   claudeSubagentStart,
 } from "./fixtures/payloads.ts";
+import { usageLines } from "./fixtures/usage-lines.ts";
 
 const HOOKS: Array<[string, (bare: string) => Record<string, unknown>]> = [
   ["session-start", (bare) => claudeSessionStart(bare)],
@@ -80,9 +81,17 @@ describe("pre-edit stays silent", () => {
   test.each([
     ["a new file", "src/new.ts", "x"],
     ["a sensitive file", ".env", "TOKEN"],
-    ["a file over 256 KiB", "src/big.ts", "return 1;"],
   ])("%s", (_name, file, old) => {
     silent(push(project(), file, old).run);
+  });
+
+  test("a file over 256 KiB", () => {
+    const root = project();
+    silent(push(root, "src/big.ts", "return 1;").run);
+    expect(usageLines(root).findLast((l) => l.channel === "edit-push")).toMatchObject({
+      path: "src/big.ts",
+      skip: "unparseable",
+    });
   });
 
   test("a missing code.db, or one at a newer version", () => {
