@@ -136,6 +136,23 @@ test("the linked projects tile counts the store's forward refs that resolve to a
   await unmount();
 });
 
+test("the linked projects tile shows a dash, with no warning tone, while the store is not open", async () => {
+  serve({
+    "/api/projects": { projects: [PROJECT] },
+    "/api/projects/p/health": {
+      ...HEALTHY,
+      store: "older",
+      memory: null,
+      linkedProjects: { resolved: 0, total: 2 },
+    },
+  });
+  const { page, unmount } = await openPage();
+  expect(tile(page, "Linked projects")).toStartWith("—");
+  expect(tile(page, "Linked projects")).not.toContain("resolve");
+  expect(tileOf(page, "Linked projects").outerHTML).not.toMatch(/warn/);
+  await unmount();
+});
+
 test("the usage view shows the recall tiles, and a null figure as a dash", async () => {
   const zero = Object.fromEntries(USAGE_CHANNELS.map((c) => [c, 0]));
   const perDay = Array.from({ length: 7 }, (_, i) => ({

@@ -397,8 +397,10 @@ function Stats({ health: h }: { health: HealthSummary }) {
       />
       <Stat
         label="Linked projects"
-        value={`${h.linkedProjects.resolved} of ${h.linkedProjects.total} resolve`}
-        tone={h.linkedProjects.resolved < h.linkedProjects.total ? "warn" : undefined}
+        value={
+          m === null ? "—" : `${h.linkedProjects.resolved} of ${h.linkedProjects.total} resolve`
+        }
+        tone={m !== null && h.linkedProjects.resolved < h.linkedProjects.total ? "warn" : undefined}
         detail="projects this store's refs name"
       />
       <Stat
