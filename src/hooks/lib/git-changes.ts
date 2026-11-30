@@ -128,7 +128,10 @@ export function commitAtOrBefore(root: string, ms: number, budget: GitBudget): s
     ["rev-list", "-1", "--first-parent", `--before=${before}`, "HEAD"],
     limit,
   );
-  if ("error" in run) return null;
+  if ("error" in run) {
+    if (run.error.startsWith("exit ")) memo.set(key, null);
+    return null;
+  }
   const sha = run.stdout.trim();
   const found = isCommit(sha) ? sha : null;
   memo.set(key, found);
