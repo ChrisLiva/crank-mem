@@ -3,10 +3,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { CRANK_DIR, CONFIG_FILE, defaultConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import {
+  REPO_ROOT,
+  childEnv,
   committedProject,
   git,
   gitCommit,
   gitCommitAt,
+  makeCrankHome,
   makeCrankProject,
   makeProject,
   runCli,
@@ -121,5 +124,30 @@ describe("project id", () => {
     });
     expect(init.status).toBe(0);
     expect(configOf(fresh.root).id).toBe(rootCommit(fresh.root));
+  });
+});
+
+describe("user id", () => {
+  test("racing first reads of a missing user.json all print the one id that was linked", async () => {
+    const base = makeCrankHome();
+    const rounds = 40;
+    const at = String(Date.now() + 1000);
+    const children = Array.from({ length: 8 }, () =>
+      Bun.spawn(
+        ["bun", path.join(REPO_ROOT, "tests/fixtures/user-id-racer.ts"), base, at, `${rounds}`],
+        { env: childEnv(), stdout: "pipe", stderr: "ignore" },
+      ),
+    );
+    const printed = await Promise.all(
+      children.map(async (c) => (await new Response(c.stdout).text()).trim().split(",")),
+    );
+    expect(await Promise.all(children.map((c) => c.exited))).toEqual(Array(8).fill(0));
+    for (let k = 0; k < rounds; k++) {
+      const home = path.join(base, `${k}`);
+      const stored = JSON.parse(fs.readFileSync(path.join(home, "user.json"), "utf8")).id;
+      expect(stored).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+      expect(printed.map((ids) => ids[k])).toEqual(Array(8).fill(stored));
+      expect(fs.readdirSync(home)).toEqual(["user.json"]);
+    }
   });
 });

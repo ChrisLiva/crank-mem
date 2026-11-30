@@ -46,6 +46,8 @@ export type ObservationLine = {
 };
 export type Observation = ObservationLine & {
   sessionId: string;
+  /** The id of the user whose session wrote the observation, null when the store never recorded one. */
+  userId: string | null;
   narrative: string;
   facts: string[];
   filesRead: string[];

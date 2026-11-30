@@ -159,8 +159,8 @@ export function get(db: sqlite.DatabaseSync, ids: number[]): Observation[] {
   for (const id of ids) {
     const row = one(
       db,
-      `SELECT ${LINE_COLUMNS}, o.stale_reason, o.narrative, o.facts, d.session_id FROM observations o
-         JOIN digests d ON d.id = o.digest_id WHERE o.id = ?`,
+      `SELECT ${LINE_COLUMNS}, o.stale_reason, o.narrative, o.facts, d.session_id, s.user_id FROM observations o
+         JOIN digests d ON d.id = o.digest_id LEFT JOIN sessions s ON s.id = d.session_id WHERE o.id = ?`,
       id,
     );
     if (!row) continue;
@@ -172,6 +172,7 @@ export function get(db: sqlite.DatabaseSync, ids: number[]): Observation[] {
     found.push({
       ...toLine(row),
       sessionId: String(row.session_id),
+      userId: row.user_id === null ? null : String(row.user_id),
       narrative: String(row.narrative),
       facts: JSON.parse(String(row.facts)) as string[],
       filesRead: files.filter((f) => f.kind === "read").map((f) => String(f.path)),

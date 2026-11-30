@@ -381,6 +381,67 @@ describe("digest job (black-box)", () => {
   });
 });
 
+describe("digest job user attribution (black-box)", () => {
+  /** `crank-mem get` on the one observation a search finds, both run in `home`. */
+  function getAs(root: string, home: string, query: string): string {
+    const id = /^#(\d+) /.exec(search(root, query, home))?.[1];
+    expect(id).toBeDefined();
+    const run = runCli(root, ["get", id!], { CRANK_HOME: home });
+    expect(run.status).toBe(0);
+    return run.stdout;
+  }
+  const userFile = (home: string) => path.join(home, "user.json");
+
+  test("a digest stamps its session's user once, and a later digest never replaces it", () => {
+    const root = digestProject({}, temps);
+    const home = makeCrankHome();
+    const later: Digest = {
+      ...SAMPLE_DIGEST,
+      observations: [
+        {
+          ...SAMPLE_DIGEST.observations[0]!,
+          title: "The retry window is two seconds",
+          narrative: "The lock writer waits two seconds before it gives up on a held lock.",
+        },
+      ],
+    };
+    const j = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }, { lines: okStream(later) }], {
+      home,
+    });
+    expect(j.job.status).toBe(0);
+    const first = JSON.parse(fs.readFileSync(userFile(home), "utf8")).id;
+    expect(getAs(root, home, "EEXIST")).toMatch(/\nsession: s1\nby you\nnarrative: /);
+
+    fs.writeFileSync(
+      userFile(home),
+      JSON.stringify({ id: "11111111-2222-4333-8444-555555555555" }),
+    );
+    appendRecords(j.transcript, laterRecords().records);
+    stop(j);
+    expect(rerun(j).status).toBe(0);
+    const byFirst = `\nsession: s1\nby user ${first.slice(0, 8)}\nnarrative: `;
+    expect(getAs(root, home, "EEXIST")).toContain(byFirst);
+    expect(getAs(root, home, "retry window")).toContain(byFirst);
+  }, 30_000);
+
+  test("an unwritable crank home still stores the digest, and get names no user", () => {
+    const root = digestProject({}, temps);
+    const home = makeCrankHome();
+    const j = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }], { home, skipJob: true });
+    fs.mkdirSync(path.join(home, "run"));
+    fs.chmodSync(home, 0o500);
+    try {
+      expect(rerun(j).status).toBe(0);
+    } finally {
+      fs.chmodSync(home, 0o700);
+    }
+    expect(fs.existsSync(userFile(home))).toBe(false);
+    const got = getAs(root, home, "EEXIST");
+    expect(got).toContain("session: s1\nnarrative: ");
+    expect(got).not.toMatch(/^by /m);
+  });
+});
+
 describe("digest job failure classes (black-box)", () => {
   const ok = () => ({ lines: okStream(SAMPLE_DIGEST) });
 

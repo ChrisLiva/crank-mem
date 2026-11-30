@@ -98,6 +98,8 @@ export type DigestInput = {
   originId: string | null;
   /** The projects this digest's session also worked in. */
   links: ProjectRef[];
+  /** The local user's id, stamped on the session row when it has none; null when none could be made. */
+  userId: string | null;
 };
 /** A search result with its fused reciprocal-rank score, above 0. */
 type SearchHit = { line: ObservationLine; score: number };

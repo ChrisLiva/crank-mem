@@ -59,6 +59,7 @@ function digest(
     origin: null,
     originId: null,
     links: [],
+    userId: null,
     ...over,
   };
 }
@@ -331,6 +332,7 @@ describe("appendDigest", () => {
       {
         ...line!,
         sessionId: "stem-1",
+        userId: null,
         narrative: input.narrative,
         facts: input.facts,
         filesRead: input.filesRead,

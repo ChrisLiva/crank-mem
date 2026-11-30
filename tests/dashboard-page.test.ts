@@ -314,6 +314,7 @@ const line = (id: number, title: string) => ({
 const observation = (id: number, title: string) => ({
   ...line(id, title),
   sessionId: "s1",
+  userId: null,
   narrative: `narrative of ${title}`,
   facts: [],
   filesRead: [],

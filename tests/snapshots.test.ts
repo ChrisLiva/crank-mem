@@ -39,10 +39,11 @@ afterEach(cleanup);
 
 const UTC = { TZ: "UTC" };
 const MIGRATED_LINE = "  migrated memory.db v1 → v4";
-/** `get 1 2` on the two rows writeV1Store seeds. */
+/** `get 1 2` on the two rows writeV1Store seeds, run in the crank home that migrated the store. */
 const V1_GET =
   "#1 2026-01-02 discovery Lock retry is two seconds\n" +
   "session: v1-session\n" +
+  "by you\n" +
   "narrative: withLock retries EEXIST for two seconds.\n" +
   "facts:\n" +
   "- LOCK_RETRY_MS is 2000\n" +
@@ -51,6 +52,7 @@ const V1_GET =
   "\n" +
   "#2 2026-01-03 bugfix Scanner skips symlinks\n" +
   "session: v1-session\n" +
+  "by you\n" +
   "narrative: walkProject no longer follows symlinked directories.\n" +
   "facts: (none)\n" +
   "files read: (none)\n" +
@@ -146,6 +148,13 @@ function writeOldStore(root: string, ddl: readonly string[], version: number): v
   db.close();
 }
 
+/** A crank home with digests stopped, as `{ CRANK_HOME }`, so the daemon `upgrade` starts stays idle and every call sees one `user.json`. */
+function sharedHome(): { CRANK_HOME: string } {
+  const home = makeCrankHome();
+  stopDigests(home);
+  return { CRANK_HOME: home };
+}
+
 function snapshots(root: string): string[] {
   return fs.readdirSync(path.join(root, ".crank/backups/memory"));
 }
@@ -154,12 +163,13 @@ describe("migration", () => {
   test("upgrade migrates a version-1 store and keeps every row, field and vector", () => {
     const root = project();
     writeV1Store(root);
+    const env = sharedHome();
 
-    const up = runCli(root, ["upgrade"]);
+    const up = runCli(root, ["upgrade"], env);
     expect(up.status).toBe(0);
     expect(up.stdout.split("\n")).toContain(MIGRATED_LINE);
 
-    expect(runCli(root, ["get", "1", "2"], UTC).stdout).toBe(V1_GET);
+    expect(runCli(root, ["get", "1", "2"], { ...env, ...UTC }).stdout).toBe(V1_GET);
     expect(runCli(root, ["timeline", "1"], UTC).stdout).toBe(
       "#1 2026-01-02 discovery Lock retry is two seconds\n#2 2026-01-03 bugfix Scanner skips symlinks\n",
     );
@@ -490,15 +500,16 @@ db.close();
   test("a version-1 snapshot is migrated after the restore, and a failed migration still counts as restored", () => {
     const root = project();
     writeV1Store(root);
-    expect(runCli(root, ["upgrade"]).status).toBe(0);
+    const env = sharedHome();
+    expect(runCli(root, ["upgrade"], env).status).toBe(0);
     const v1 = snapshots(root);
     expect(v1).toHaveLength(1);
     expect(v1[0]).toMatch(/-v1\.db$/);
 
-    const run = runCli(root, ["restore-memory", `.crank/backups/memory/${v1[0]}`]);
+    const run = runCli(root, ["restore-memory", `.crank/backups/memory/${v1[0]}`], env);
     expect(run.status).toBe(0);
     expect(run.stdout.endsWith(`${MIGRATED_LINE}\n`)).toBe(true);
-    expect(runCli(root, ["get", "1", "2"], UTC).stdout).toBe(V1_GET);
+    expect(runCli(root, ["get", "1", "2"], { ...env, ...UTC }).stdout).toBe(V1_GET);
 
     const other = project();
     const dir = path.join(other, ".crank/backups/memory");
@@ -521,15 +532,16 @@ db.close();
   test("a version-2 store migrates on upgrade with every row, and its snapshot migrates after a restore", () => {
     const root = project();
     writeV2Store(root);
-    const up = runCli(root, ["upgrade"]);
+    const env = sharedHome();
+    const up = runCli(root, ["upgrade"], env);
     expect(up.status).toBe(0);
     expect(up.stdout.split("\n")).toContain("  migrated memory.db v2 → v4");
-    expect(runCli(root, ["get", "1", "2"], UTC).stdout).toBe(V1_GET);
+    expect(runCli(root, ["get", "1", "2"], { ...env, ...UTC }).stdout).toBe(V1_GET);
     const v2 = snapshots(root);
     expect(v2).toHaveLength(1);
     expect(v2[0]).toMatch(/-v2\.db$/);
 
-    const run = runCli(root, ["restore-memory", `.crank/backups/memory/${v2[0]}`]);
+    const run = runCli(root, ["restore-memory", `.crank/backups/memory/${v2[0]}`], env);
     expect(run.status).toBe(0);
     expect(run.stdout.endsWith("  migrated memory.db v2 → v4\n")).toBe(true);
     expect(runCli(root, ["search", "symlinks"], UTC).stdout).toBe(

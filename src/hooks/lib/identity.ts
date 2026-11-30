@@ -88,7 +88,7 @@ export function recordIdentityHead(db: sqlite.DatabaseSync): void {
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(IDENTITY_HEAD, head);
 }
 
-const USER_FILE = "user.json";
+export const USER_FILE = "user.json";
 
 function readUserId(file: string): string | null {
   const id = readJsonObject(file)?.id;
@@ -98,7 +98,9 @@ function readUserId(file: string): string | null {
 /**
  * This user's id, kept in `<crank home>/user.json`. A missing file is created by writing a temp
  * file and hard-linking it into place, so racing callers all read back the one id that won. Null
- * when the file cannot be read or created: an id is never worth failing the caller for.
+ * when a filesystem error (a read-only or unwritable home: EACCES, EPERM, EROFS, a full disk)
+ * stops the read or create: an id is never worth failing the caller for. Any other error is a bug
+ * and propagates.
  */
 export function localUserId(): string | null {
   try {
@@ -110,12 +112,13 @@ export function localUserId(): string | null {
       fs.writeFileSync(temp, JSON.stringify({ id: crypto.randomUUID() }), { flag: "wx" });
       fs.linkSync(temp, file);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") return null;
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
     } finally {
       fs.rmSync(temp, { force: true });
     }
     return readUserId(file);
-  } catch {
-    return null;
+  } catch (err) {
+    if (typeof (err as NodeJS.ErrnoException).code === "string") return null;
+    throw err;
   }
 }

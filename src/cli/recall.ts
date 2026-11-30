@@ -11,6 +11,7 @@ import {
   type MemoryReader,
   type SearchQuery,
 } from "../hooks/lib/memory.ts";
+import { localUserId } from "../hooks/lib/identity.ts";
 import { toPosix } from "../hooks/lib/indexable.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
 import { linkedProjects, projectResolver, rootsOfName } from "../hooks/lib/registry.ts";
@@ -423,11 +424,18 @@ export async function timeline(args: string[]): Promise<number> {
 
 const MAX_GET = 20;
 
+const USER_PREFIX_CHARS = 8;
+
+function authorLine(userId: string): string {
+  return userId === localUserId() ? "by you" : `by user ${userId.slice(0, USER_PREFIX_CHARS)}`;
+}
+
 function formatObservation(o: Observation): string {
   const list = (paths: string[]) => (paths.length > 0 ? paths.join(", ") : "(none)");
   return [
     formatLine(o),
     `session: ${o.sessionId}`,
+    ...(o.userId === null ? [] : [authorLine(o.userId)]),
     ...(o.staleFlag ? [`stale: ${localDate(o.staleFlag.atMs)} ${o.staleFlag.reason}`] : []),
     `narrative: ${o.narrative}`,
     o.facts.length > 0

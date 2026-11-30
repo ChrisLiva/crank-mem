@@ -390,6 +390,7 @@ export function seedMemory(
       origin: null,
       originId: null,
       links: (opts.links ?? []).map((l) => (typeof l === "string" ? { name: l, id: null } : l)),
+      userId: null,
     });
     const after = memory.stats("seed", 0).observations;
     if (after - before !== observations.length) {

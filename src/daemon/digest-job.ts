@@ -5,6 +5,7 @@ import { COMMANDS } from "../cli/commands.ts";
 import { splitPreamble } from "../hooks/lib/cerebrum-files.ts";
 import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
 import { ownedPaths } from "../hooks/lib/hook-io.ts";
+import { localUserId } from "../hooks/lib/identity.ts";
 import { readCerebrum } from "../hooks/lib/injection.ts";
 import {
   openStoreForWrite,
@@ -109,7 +110,7 @@ async function digest(
   const session: SessionKey = { id: stem, agent: "claude", transcriptPath: entry.transcriptPath };
   if (r.kind === "rejected") return rejected(memory, session, entry);
   const routed = route(stored(r.output), at, shown, ownerOf);
-  const base = { session, next: d.next, model: r.model };
+  const base = { session, next: d.next, model: r.model, userId: localUserId() };
   const origin = projectRefOf(entry.projectRoot);
   const { written, held } = writeShares(routed.others, {
     ...base,
@@ -181,7 +182,7 @@ function rejected(memory: Memory, session: SessionKey, entry: SpoolEntry): numbe
 function appendEntry(
   memory: Memory,
   share: EntryShare,
-  base: Pick<DigestInput, "session" | "expected" | "next" | "model" | "costUsd">,
+  base: Pick<DigestInput, "session" | "expected" | "next" | "model" | "costUsd" | "userId">,
 ): boolean {
   const { summary, observations, proposals, stale, links } = share;
   return (
@@ -313,7 +314,7 @@ async function embedPending(memory: Memory): Promise<void> {
 }
 
 /** The share fields every share of one session carries; each store adds its own position. */
-type ShareBase = Pick<DigestInput, "session" | "next" | "model" | "origin" | "originId">;
+type ShareBase = Pick<DigestInput, "session" | "next" | "model" | "origin" | "originId" | "userId">;
 
 const EMPTY_SUMMARY: DigestInput["summary"] = {
   request: "",

@@ -39,11 +39,19 @@ export function appendDigest(db: sqlite.DatabaseSync, input: DigestInput): "appe
   const result = transaction(db, () => {
     if (!samePosition(position(db, session.id), input.expected)) return stale;
     db.prepare(
-      `INSERT INTO sessions (id, agent, transcript_path, position_uuid, position_ts, rejections)
-         VALUES (?, ?, ?, ?, ?, 0)
+      `INSERT INTO sessions (id, agent, transcript_path, position_uuid, position_ts, rejections, user_id)
+         VALUES (?, ?, ?, ?, ?, 0, ?)
          ON CONFLICT(id) DO UPDATE SET agent = excluded.agent, transcript_path = excluded.transcript_path,
-           position_uuid = excluded.position_uuid, position_ts = excluded.position_ts, rejections = 0`,
-    ).run(session.id, session.agent, session.transcriptPath, next.uuid, next.timestamp);
+           position_uuid = excluded.position_uuid, position_ts = excluded.position_ts, rejections = 0,
+           user_id = COALESCE(sessions.user_id, excluded.user_id)`,
+    ).run(
+      session.id,
+      session.agent,
+      session.transcriptPath,
+      next.uuid,
+      next.timestamp,
+      input.userId,
+    );
     const now = Date.now();
     const digestId = db
       .prepare(
