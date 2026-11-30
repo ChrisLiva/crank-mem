@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import { GRAMMARS } from "./code-db.ts";
+import { GRAMMARS, readCodeDb } from "./code-db.ts";
 import { byCodeUnit, TEST_PATH } from "./indexable.ts";
 
 // Reads over code.db's symbols, calls and imports: finding a symbol and resolving each call site
@@ -387,6 +387,33 @@ export function changesWith(
        JOIN files f ON f.path = c.partner WHERE c.path = ? ORDER BY c.rank`,
     )
     .all(file) as { path: string; shared: number }[];
+}
+
+/**
+ * `paths` and every name the files behind them held or hold, following the recorded renames both ways
+ * through chains; the input comes first, its aliases after it in code-unit order. `UNION` ends a cycle
+ * such as a rename back.
+ */
+function pathAliases(db: sqlite.DatabaseSync, paths: string[]): string[] {
+  const given = [...new Set(paths)];
+  if (given.length === 0) return [];
+  const found = db
+    .prepare(
+      `WITH RECURSIVE a(path) AS (
+         VALUES ${given.map(() => "(?)").join(", ")}
+         UNION
+         SELECT CASE WHEN r.new_path = a.path THEN r.old_path ELSE r.new_path END
+           FROM renames r JOIN a ON r.new_path = a.path OR r.old_path = a.path
+       ) SELECT path FROM a`,
+    )
+    .all(...given) as { path: string }[];
+  const aliases = found.map((row) => row.path).filter((p) => !given.includes(p));
+  return [...given, ...aliases.sort(byCodeUnit)];
+}
+
+/** `pathAliases` over `root`'s code.db, or `paths` as given when it is missing, busy past `busyMs` or unreadable. */
+export function expandPaths(root: string, paths: string[], busyMs?: number): string[] {
+  return readCodeDb(root, (db) => (db === null ? paths : pathAliases(db, paths)), busyMs);
 }
 
 /** True when `files` holds the path parsed at exactly this size and mtime, so its rows describe the file on disk. */

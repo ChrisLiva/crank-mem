@@ -4,15 +4,20 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   buildGraph,
+  committedProject,
   git,
   gitCommit,
+  makeCrankHome,
   plantMemory,
   runCli,
+  runHook,
   seedMemory,
+  stopDigests,
   tempDir,
   ZONES,
 } from "./helpers.ts";
 import { initedCopy } from "./release-fixtures.ts";
+import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { deleteCodeDb } from "../src/hooks/lib/code-db.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
 
@@ -142,6 +147,34 @@ describe("search flags", () => {
       /^#\d+ \S+ decision Sprocket decision\n$/,
     );
   });
+
+  test("--file and a file named in the query follow the file's renames", () => {
+    const body = Array.from({ length: 12 }, (_, i) => `export const line${i} = ${i};`).join("\n");
+    const root = committedProject({ ".gitignore": ".crank/\n", "a.ts": body });
+    const env = { CRANK_HOME: makeCrankHome() };
+    stopDigests(env.CRANK_HOME);
+    seedMemory(root, [{ title: "Gadget lives under a", filesModified: ["a.ts"] }], {
+      head: git(root, "rev-parse", "HEAD").trim(),
+    });
+    for (const [from, to] of [
+      ["a.ts", "b.ts"],
+      ["b.ts", "c.ts"],
+    ]) {
+      git(root, "mv", from!, to!);
+      gitCommit(root, `${from} to ${to}`);
+    }
+    const start = runHook(
+      "src/hooks/session-start.ts",
+      JSON.stringify(claudeSessionStart(root)),
+      root,
+      env,
+    );
+    expect(start.status).toBe(0);
+    expect(runCli(root, ["graph-job", root], env).status).toBe(0);
+    const titles = (...args: string[]) => runCli(root, ["search", ...args], env).stdout;
+    expect(titles("gadget", "--file", "c.ts")).toMatch(/Gadget lives under a\n$/);
+    expect(titles("c.ts")).toMatch(/Gadget lives under a\n$/);
+  }, 30_000);
 
   test("--since is local midnight", () => {
     const root = initedCopy();

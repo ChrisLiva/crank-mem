@@ -341,7 +341,7 @@ describe("appendDigest", () => {
         staleFlag: null,
       },
     ]);
-    expect(memory.fileHistory("src/ä b.ts", 5)).toEqual([line!]);
+    expect(memory.fileHistory(["src/ä b.ts"], 5)).toEqual([line!]);
     memory.appendDigest(
       digest("stem-1", P1, P2, {
         observations: [
@@ -429,7 +429,7 @@ describe("appendDigest", () => {
       }),
     );
     expect(memory.recent(50).length).toBe(2);
-    expect(memory.fileHistory("src/dup.ts", 5)).toEqual([]);
+    expect(memory.fileHistory(["src/dup.ts"], 5)).toEqual([]);
     expect(
       memory.appendDigest(
         digest("s", P1, P2, { observations: [obs({ title: " LOCK retry ", narrative: "a " })] }),
@@ -481,9 +481,9 @@ describe("refs and links", () => {
       { project: "storefront", projectId: null, path: "src/b.ts" },
       { project: "payments-api", projectId: "pay-1", path: "src/pay.ts" },
     ];
-    expect(memory.pairedPaths("src/a.ts", 3)).toEqual(paired);
-    expect(memory.pairedPaths("src/a.ts", 1)).toEqual([paired[0]!]);
-    expect(memory.pairedPaths("src/none.ts", 3)).toEqual([]);
+    expect(memory.pairedPaths(["src/a.ts"], 3)).toEqual(paired);
+    expect(memory.pairedPaths(["src/a.ts"], 1)).toEqual([paired[0]!]);
+    expect(memory.pairedPaths(["src/none.ts"], 3)).toEqual([]);
     expect(memory.links()).toEqual([
       { name: "analytics", id: "an-1" },
       { name: "payments-api", id: "pay-1" },
@@ -530,7 +530,7 @@ describe("refs and links", () => {
     memory.appendDigest(digest("s", P1, P2, { stale: [{ id, reason: "gone" }] }));
     const t = memory.get([id])[0]!.staleFlag!.atMs;
     expect(memory.maintain(t + 91 * DAY_MS)?.deleted).toBe(1);
-    expect(memory.pairedPaths("src/a.ts", 3)).toEqual([]);
+    expect(memory.pairedPaths(["src/a.ts"], 3)).toEqual([]);
   });
 });
 
@@ -886,8 +886,8 @@ describe("read methods", () => {
       filesRead: ["src/a.ts"],
       filesModified: [],
     });
-    expect(ids(memory.fileHistory("src/a.ts", 5))).toEqual([2, 1]);
-    expect(ids(memory.fileHistory("src/a.ts", 1))).toEqual([2]);
+    expect(ids(memory.fileHistory(["src/a.ts"], 5))).toEqual([2, 1]);
+    expect(ids(memory.fileHistory(["src/a.ts"], 1))).toEqual([2]);
     expect(memory.latestSummary("s1")).toEqual(d2);
     expect(memory.latestSummary("zz")).toBeNull();
 

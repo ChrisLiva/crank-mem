@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
+import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { cliVersion } from "../src/cli/version.ts";
 import { loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { UNTOUCHED_FILE } from "../src/hooks/lib/untouched.ts";
@@ -20,6 +21,7 @@ import {
   plantVector,
   REPO_ROOT,
   runCli,
+  runHook,
   seedMemory,
   sharedDashboardDir,
   spoolEntry,
@@ -593,6 +595,34 @@ describe("memory view", () => {
       [bugfix!, false],
     ]);
   }, 20_000);
+
+  test("the file filter and a file named in q follow the file's renamed paths", async () => {
+    const body = Array.from({ length: 12 }, (_, i) => `export const line${i} = ${i};`).join("\n");
+    const home = makeCrankHome();
+    stopDigests(home);
+    const root = registeredCopy(home, { ".gitignore": ".crank/\n", "a.ts": body });
+    git(root, "init", "-q", "-b", "main");
+    gitCommit(root, "initial");
+    const [stored] = seedMemory(root, [{ title: "Gadget under a", filesModified: ["a.ts"] }], {
+      head: git(root, "rev-parse", "HEAD").trim(),
+    });
+    for (const [from, to] of [
+      ["a.ts", "b.ts"],
+      ["b.ts", "c.ts"],
+    ]) {
+      git(root, "mv", from!, to!);
+      gitCommit(root, `${from} to ${to}`);
+    }
+    const env = { CRANK_HOME: home };
+    const payload = JSON.stringify(claudeSessionStart(root));
+    expect(runHook("src/hooks/session-start.ts", payload, root, env).status).toBe(0);
+    expect(runCli(root, ["graph-job", root], env).status).toBe(0);
+    const dash = await startDashboard(home, ["--port", "0"]);
+    const ids = async (query: string) =>
+      ((await memoryJson(dash, root, `observations${query}`)).rows as Line[]).map((l) => l.id);
+    expect(await ids("?file=c.ts")).toEqual([stored!]);
+    expect(await ids("?q=c.ts")).toEqual([stored!]);
+  }, 30_000);
 
   test("q searches with the filters, ignores a well-formed before, and names the mode", async () => {
     const home = makeModelHome();

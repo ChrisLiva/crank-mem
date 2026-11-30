@@ -179,14 +179,15 @@ export interface Memory {
   get(ids: number[]): Observation[];
   recent(limit: number): ObservationLine[];
   latestNextSteps(): string | null;
-  fileHistory(relPath: string, limit: number): ObservationLine[];
+  /** Lines on any of `relPaths`, newest first; the caller passes a file's every known name. */
+  fileHistory(relPaths: string[], limit: number): ObservationLine[];
   /** Each existing id's dedupe key (normalized title and narrative), equal across stores for equal text. */
   contentHashes(ids: number[]): Map<number, string>;
   /** Distinct projects in the stored links and the observations' refs, sorted by name then id. */
   links(): ProjectRef[];
-  /** Other projects' files cited by observations on `relPath`, by the newest citing observation first. */
+  /** Other projects' files cited by observations on any of `relPaths`, by the newest citing observation first. */
   pairedPaths(
-    relPath: string,
+    relPaths: string[],
     limit: number,
   ): { project: string; projectId: string | null; path: string }[];
   /** Each distinct commit the digests were anchored to, in no order; a stored value is unchecked text. */
@@ -537,10 +538,10 @@ function createMemory(db: sqlite.DatabaseSync, file: string): Memory {
     get: (ids) => queries.get(db, ids),
     recent: (limit) => queries.recent(db, limit),
     latestNextSteps: () => queries.latestNextSteps(db),
-    fileHistory: (relPath, limit) => queries.fileHistory(db, relPath, limit),
+    fileHistory: (relPaths, limit) => queries.fileHistory(db, relPaths, limit),
     contentHashes: (ids) => queries.contentHashes(db, ids),
     links: () => queries.links(db),
-    pairedPaths: (relPath, limit) => queries.pairedPaths(db, relPath, limit),
+    pairedPaths: (relPaths, limit) => queries.pairedPaths(db, relPaths, limit),
     digestHeads: () => queries.digestHeads(db),
     stats: (model, sinceMs) => queries.stats(db, model, sinceMs),
     pending: (limit) => queries.pending(db, limit),

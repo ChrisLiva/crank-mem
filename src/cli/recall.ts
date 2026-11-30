@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
 import { redact } from "../daemon/redact.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
+import { expandPaths } from "../hooks/lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "../hooks/lib/contracts.ts";
 import {
   formatLine,
@@ -189,12 +190,13 @@ const pairsRoot = (pair: Pair, resolve: Resolve): string | null =>
 function pairedSeeds(
   memory: MemoryReader,
   seeds: string[],
+  current: string,
   root: string,
   resolve: Resolve,
 ): string[] {
   const paths = new Set<string>();
   for (const seed of seeds) {
-    for (const pair of memory.pairedPaths(seed, PAIRED_PATHS)) {
+    for (const pair of memory.pairedPaths(expandPaths(current, [seed]), PAIRED_PATHS)) {
       if (pairsRoot(pair, resolve) === root) paths.add(pair.path);
     }
   }
@@ -205,7 +207,10 @@ function pairedSeeds(
 type Target = { name: string; root: string };
 
 /** Which stores a search reads (`only`, or the current and its linked ones) and the `--file` path's owner. */
-type Scope = { only: Target | null; file: { root: string; rel: string } | null };
+type Scope = {
+  only: Target | null;
+  file: { root: string; rel: string; names: string[] } | null;
+};
 
 /**
  * The scope `--project` and `--file` give; 1 once an unknown project name is printed, 0 when the file has
@@ -222,7 +227,8 @@ function searchScope(
   // A sensitive path still searches: the store holds none, and its usage line records it as null.
   const owner = ownerOf(path.resolve(process.cwd(), file));
   if (owner.kind === "unowned" || !owner.rel) return 0;
-  return { only, file: { root: owner.root, rel: toPosix(owner.rel) } };
+  const rel = toPosix(owner.rel);
+  return { only, file: { root: owner.root, rel, names: expandPaths(owner.root, [rel]) } };
 }
 
 /**
@@ -267,7 +273,10 @@ function searchTargets(
     .filter((l) => l.root !== current)
     .map((l) => {
       const contract = providers.filter((p) => p.root === l.root).map((p) => p.path);
-      const seeds = [...pairedSeeds(memory, home.related.seeds, l.root, resolve), ...contract];
+      const seeds = [
+        ...pairedSeeds(memory, home.related.seeds, current, l.root, resolve),
+        ...contract,
+      ];
       return { ...l, related: { seeds: [...new Set(seeds)], neighbours: [] } };
     });
   return [home, ...linked];
@@ -277,10 +286,10 @@ function searchTargets(
 async function ownerPairs(
   memory: MemoryReader,
   current: string,
-  file: { root: string; rel: string },
+  file: NonNullable<Scope["file"]>,
 ): Promise<Pair[]> {
-  if (file.root === current) return memory.pairedPaths(file.rel, PAIRED_PATHS);
-  const r = await readStore(file.root, (m) => m.pairedPaths(file.rel, PAIRED_PATHS));
+  if (file.root === current) return memory.pairedPaths(file.names, PAIRED_PATHS);
+  const r = await readStore(file.root, (m) => m.pairedPaths(file.names, PAIRED_PATHS));
   return r.status === "open" ? r.value : [];
 }
 
@@ -292,7 +301,7 @@ function targetFiles(
   resolve: Resolve,
 ): string[] | null {
   if (file === null) return null;
-  if (target.root === file.root) return [file.rel];
+  if (target.root === file.root) return file.names;
   return pairs.filter((p) => pairsRoot(p, resolve) === target.root).map((p) => p.path);
 }
 
@@ -314,7 +323,9 @@ async function federatedSearch(
   for (const target of searchTargets(memory, current, scope.only, base.text, resolve)) {
     const files = targetFiles(target, scope.file, pairs, resolve);
     if (files?.length === 0) continue;
-    const query = { ...base, files, related: target.related };
+    const { seeds, neighbours } = target.related;
+    const related = { seeds: expandPaths(target.root, seeds), neighbours };
+    const query = { ...base, files, related };
     if (target.root === current) {
       hits.push(...storeHits(memory, target.name, target.root, query));
       continue;

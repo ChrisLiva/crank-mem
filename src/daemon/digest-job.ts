@@ -4,6 +4,7 @@ import { parseArgs, positive } from "../cli/args.ts";
 import { COMMANDS } from "../cli/commands.ts";
 import { splitPreamble } from "../hooks/lib/cerebrum-files.ts";
 import { runGit } from "../hooks/lib/activity.ts";
+import { expandPaths } from "../hooks/lib/code-graph.ts";
 import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
 import { ownedPaths } from "../hooks/lib/hook-io.ts";
 import { isCommit, localUserId } from "../hooks/lib/identity.ts";
@@ -302,10 +303,14 @@ async function digestContext(
       existing.push({ handle: `${key}#${id}`, type, title, narrative });
   };
   const files = (root: string) => owned.get(root) ?? [];
-  show("", entry.projectRoot, storeHistory(memory, files(entry.projectRoot), HISTORY_TOTAL));
+  show(
+    "",
+    entry.projectRoot,
+    storeHistory(memory, entry.projectRoot, files(entry.projectRoot), HISTORY_TOTAL),
+  );
   for (const { name, root } of others) {
     const left = HISTORY_TOTAL - existing.length;
-    const rows = await readStore(root, (reader) => storeHistory(reader, files(root), left));
+    const rows = await readStore(root, (reader) => storeHistory(reader, root, files(root), left));
     show(name, root, rows.status === "open" ? rows.value : []);
   }
   return { context: { cerebrum, projects, existing }, shown };
@@ -314,10 +319,15 @@ async function digestContext(
 type HistoryRow = Pick<Observation, "id" | "type" | "title" | "narrative">;
 
 /** One store's newest non-stale rows about `files`: HISTORY_PER_FILE per file in order, each row once, `limit` in all. */
-function storeHistory(reader: MemoryReader, files: string[], limit: number): HistoryRow[] {
+function storeHistory(
+  reader: MemoryReader,
+  root: string,
+  files: string[],
+  limit: number,
+): HistoryRow[] {
   const ids = new Set<number>();
   for (const file of files) {
-    for (const line of reader.fileHistory(file, HISTORY_PER_FILE)) {
+    for (const line of reader.fileHistory(expandPaths(root, [file]), HISTORY_PER_FILE)) {
       if (ids.size >= limit) break;
       ids.add(line.id);
     }

@@ -202,10 +202,10 @@ export function latestNextSteps(db: sqlite.DatabaseSync): string | null {
 
 export function fileHistory(
   db: sqlite.DatabaseSync,
-  relPath: string,
+  relPaths: string[],
   limit: number,
 ): ObservationLine[] {
-  return list(db, { limit, type: null, files: [relPath], stale: false, before: null });
+  return list(db, { limit, type: null, files: relPaths, stale: false, before: null });
 }
 
 export function contentHashes(db: sqlite.DatabaseSync, ids: number[]): Map<number, string> {
@@ -237,15 +237,15 @@ export function digestHeads(db: sqlite.DatabaseSync): string[] {
 
 export function pairedPaths(
   db: sqlite.DatabaseSync,
-  relPath: string,
+  relPaths: string[],
   limit: number,
 ): ReturnType<Memory["pairedPaths"]> {
   return all(
     db,
     `SELECT r.project, r.project_id, r.path FROM observation_refs r JOIN observations o ON o.id = r.observation_id
-       WHERE o.id IN (SELECT observation_id FROM observation_files WHERE path = ?)
+       WHERE o.id IN (SELECT observation_id FROM observation_files WHERE path IN (${relPaths.map(() => "?").join(", ")}))
        GROUP BY r.project, r.project_id, r.path ORDER BY MAX(o.created_at) DESC, r.project, r.path LIMIT ?`,
-    relPath,
+    ...relPaths,
     limit,
   ).map((row) => ({
     project: String(row.project),

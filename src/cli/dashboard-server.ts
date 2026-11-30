@@ -7,6 +7,7 @@ import { CRANK_DIR, loadConfig } from "../hooks/lib/config.ts";
 import { isProjectFile } from "../hooks/lib/hook-io.ts";
 import { memoryPath, type MemoryReader, readStore, storeStatus } from "../hooks/lib/memory.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
+import { expandPaths } from "../hooks/lib/code-graph.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { relatedFiles } from "../hooks/lib/related-files.ts";
 import { readUsage } from "../hooks/lib/usage.ts";
@@ -164,19 +165,20 @@ async function observations(root: string, params: URLSearchParams): Promise<Answ
   const file = params.get("file");
   const filters = {
     type,
-    files: file === null ? null : [file],
+    files: file === null ? null : expandPaths(root, [file]),
     stale: params.get("stale") === "1",
   };
   const body = await storeBody(root, async (memory) => {
     if (q !== null) {
       const vector = await queryVector(memory, q);
+      const related = readCodeDb(root, (db) => relatedFiles(db, q));
       const hits = memory.search({
         ...filters,
         text: q,
         vector,
         sinceMs: null,
         limit: PAGE,
-        related: readCodeDb(root, (db) => relatedFiles(db, q)),
+        related: { ...related, seeds: expandPaths(root, related.seeds) },
       });
       return {
         rows: hits.map((hit) => hit.line),

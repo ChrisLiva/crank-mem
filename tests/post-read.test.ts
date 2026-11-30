@@ -7,6 +7,9 @@ import {
   REPO_ROOT,
   buildGraph,
   childEnv,
+  committedProject,
+  git,
+  gitCommit,
   hookContext,
   killDaemon,
   makeCrankHome,
@@ -612,4 +615,51 @@ describe("post-read symbol greps", () => {
     expect([r.status, r.stdout, r.stderr]).toEqual([0, "", ""]);
     expect(lineCount(root)).toBe(before);
   }, 30_000);
+});
+
+describe("post-read renamed files", () => {
+  const BODY = Array.from({ length: 12 }, (_, i) => `export const line${i} = ${i};`).join("\n");
+
+  test("a read follows a file through its renames, chains and a rename back included", () => {
+    const root = committedProject({ ".gitignore": ".crank/\n", "a.ts": BODY });
+    const env = { CRANK_HOME: makeCrankHome() };
+    stopDigests(env.CRANK_HOME);
+    seedMemory(
+      root,
+      [
+        { title: "Stored under a", filesRead: ["a.ts"] },
+        { title: "Stored under b", filesModified: ["b.ts"] },
+      ],
+      { head: git(root, "rev-parse", "HEAD").trim() },
+    );
+    const move = (from: string, to: string) => {
+      git(root, "mv", from, to);
+      gitCommit(root, `${from} to ${to}`);
+      expect(
+        runHook(SESSION_START, JSON.stringify(claudeSessionStart(root)), root, env).status,
+      ).toBe(0);
+      expect(runCli(root, ["graph-job", root], env).status).toBe(0);
+    };
+    const titles = (rel: string) => {
+      const payload = claudePostRead(root, path.join(root, rel), TRANSCRIPT);
+      const r = runHook(HOOK, JSON.stringify(payload), root, env);
+      expect(r.status).toBe(0);
+      return hookContext(r, "PostToolUse")
+        .split("\n")
+        .filter((l) => l.startsWith("#"))
+        .map((l) => l.replace(/^#\d+ \S+ \S+ /, ""))
+        .sort();
+    };
+    const both = ["Stored under a", "Stored under b"];
+
+    move("a.ts", "b.ts");
+    move("b.ts", "c.ts");
+    expect(titles("c.ts")).toEqual(both);
+
+    move("c.ts", "d.ts");
+    expect(titles("d.ts")).toEqual(both);
+
+    move("d.ts", "a.ts");
+    expect(titles("a.ts")).toEqual(both);
+  }, 60_000);
 });
