@@ -5,8 +5,7 @@
 
 export interface PatchOp {
   path: string;
-  deleted: boolean;
-  kind: "add" | "update" | "delete";
+  kind: "add" | "update" | "delete" | "move";
   /** An update's old-text blocks: each `@@` hunk's context and `-` lines, prefix removed. */
   hunks: string[][];
 }
@@ -47,7 +46,7 @@ export function parseApplyPatch(patchText: string): PatchOp[] {
     const header = HEADER.exec(line);
     if (header) {
       const kind = header[1]!.toLowerCase() as PatchOp["kind"];
-      const op = { path: header[2]!.trim(), deleted: kind === "delete", kind, hunks: [] };
+      const op = { path: header[2]!.trim(), kind, hunks: [] };
       ops.push(op);
       update = kind === "update" ? op : null;
       hunk = null;
@@ -57,8 +56,8 @@ export function parseApplyPatch(patchText: string): PatchOp[] {
     // path is gone, the content now lives at the new path.
     const move = MOVE.exec(line);
     if (move && ops.length > 0) {
-      ops[ops.length - 1]!.deleted = true;
-      ops.push({ path: move[1]!.trim(), deleted: false, kind: "add", hunks: [] });
+      ops[ops.length - 1]!.kind = "move";
+      ops.push({ path: move[1]!.trim(), kind: "add", hunks: [] });
       continue;
     }
     if (update) hunk = addBodyLine(update, hunk, line);

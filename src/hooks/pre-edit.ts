@@ -336,7 +336,7 @@ function editsOf(payload: HookPayload, cwd: string): Edit[] {
   if (payload.tool_name === "apply_patch") {
     if (typeof input.command !== "string") return [];
     return parseApplyPatch(input.command)
-      .filter((op) => op.kind === "update")
+      .filter((op) => op.kind === "update" || op.kind === "move")
       .flatMap((op) => place(payload, cwd, op.path, touchHunks(op.hunks)) ?? []);
   }
   const touch = claudeTouch(payload);

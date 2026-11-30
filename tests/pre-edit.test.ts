@@ -509,6 +509,13 @@ describe("pre-edit push", () => {
       "Editing gap (src/gap.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/use-gap.ts:3 useGap",
     );
 
+    const moved = patch(
+      root,
+      makeCrankHome(),
+      wrap(`${update("src/q.ts", gammaHunk)}\n*** Move to: src/q-renamed.ts`),
+    );
+    expect(hookContext(moved, "PreToolUse")).toBe(gamma);
+
     const count = pushes(root).length;
     const added = patch(
       root,
