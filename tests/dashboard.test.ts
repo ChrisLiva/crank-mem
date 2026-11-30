@@ -839,7 +839,7 @@ describe("curation view", () => {
     const bullets = Array.from({ length: 55 }, (_, i) => `- **Rule ${i}**: keep é—日本 ${i}`);
     seedMemory(root, [], {
       proposals: bullets.map((bullet, i) => ({
-        kind: i % 2 === 0 ? ("memory" as const) : ("preference" as const),
+        kind: i % 2 === 0 ? ("memory" as const) : ("project_convention" as const),
         bullet,
       })),
     });
@@ -857,7 +857,7 @@ describe("curation view", () => {
         .reverse()
         .map((bullet, i) => ({
           id: all[i]!,
-          kind: bullets.indexOf(bullet) % 2 === 0 ? "memory" : "preference",
+          kind: bullets.indexOf(bullet) % 2 === 0 ? "memory" : "project_convention",
           bullet,
           state: "pending",
           reason: null,

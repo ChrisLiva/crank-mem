@@ -15,7 +15,7 @@ export const OBSERVATION_TYPES = [
 export type ObservationType = (typeof OBSERVATION_TYPES)[number];
 export const isObservationType = (value: string): value is ObservationType =>
   OBSERVATION_TYPES.some((t) => t === value);
-export const PROPOSAL_KINDS = ["preference", "memory"] as const;
+export const PROPOSAL_KINDS = ["user_preference", "project_convention", "memory"] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 export const PROPOSAL_STATES = ["pending", "accepted", "rejected", "expired"] as const;
 export type ProposalState = (typeof PROPOSAL_STATES)[number];

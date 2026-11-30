@@ -3,7 +3,7 @@ import { transaction } from "./transaction.ts";
 
 // memory.db's schema: one forward step per version, applied by `migrate`.
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 const SCHEMA_V1 = `
 CREATE TABLE sessions (
@@ -78,6 +78,22 @@ CREATE TABLE observation_symbols (
   PRIMARY KEY (observation_id, path, qualified_name)) WITHOUT ROWID;
 `;
 
+// `DROP TABLE` runs an implicit DELETE under foreign keys; no table references `proposals`, so none fails.
+const SCHEMA_V7 = `
+CREATE TABLE proposals_new (
+  id INTEGER PRIMARY KEY, digest_id INTEGER NOT NULL REFERENCES digests(id),
+  kind TEXT NOT NULL CHECK (kind IN ('user_preference','project_convention','memory')),
+  bullet TEXT NOT NULL, bullet_hash TEXT NOT NULL UNIQUE,
+  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','accepted','rejected','expired')),
+  attempts INTEGER NOT NULL DEFAULT 0, reason TEXT,
+  created_at INTEGER NOT NULL, decided_at INTEGER);
+INSERT INTO proposals_new (id, digest_id, kind, bullet, bullet_hash, state, attempts, reason, created_at, decided_at)
+  SELECT id, digest_id, CASE kind WHEN 'preference' THEN 'project_convention' ELSE kind END,
+    bullet, bullet_hash, state, attempts, reason, created_at, decided_at FROM proposals;
+DROP TABLE proposals;
+ALTER TABLE proposals_new RENAME TO proposals;
+`;
+
 /** What a step may ask of the world outside the store; `memory.ts` builds it from the registry and `user.json`. */
 export type StepContext = {
   /** The id of the newest installed project named `name`, null when none has one. */
@@ -128,6 +144,7 @@ const STEPS: readonly Step[] = [
   addIdColumns,
   SCHEMA_V5,
   SCHEMA_V6,
+  SCHEMA_V7,
 ];
 
 export function userVersion(db: sqlite.DatabaseSync): number {

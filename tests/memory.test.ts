@@ -624,7 +624,7 @@ describe("consolidation work", () => {
     });
     await Bun.sleep(2);
     append({
-      proposals: [{ kind: "preference", bullet: B2 }],
+      proposals: [{ kind: "project_convention", bullet: B2 }],
       stale: [{ id: a, reason: "A gone" }],
     });
     await Bun.sleep(2);
@@ -638,7 +638,7 @@ describe("consolidation work", () => {
     expect(memory.pending(2)).toEqual({
       proposals: [
         { id: p1, kind: "memory", bullet: B1 },
-        { id: p2, kind: "preference", bullet: B2 },
+        { id: p2, kind: "project_convention", bullet: B2 },
       ],
       stale: [
         { id: s1, title: "Row B", narrative: "spool narrative", reason: "B moved — 2026-11-02" },
@@ -711,7 +711,7 @@ describe("consolidation work", () => {
         { kind: "memory", bullet: "- **Q1**: one" },
         { kind: "memory", bullet: "- **Q2**: two" },
         { kind: "memory", bullet: "- **Q3**: three" },
-        { kind: "preference", bullet: "- **R**: drop it (2026-11-01)" },
+        { kind: "project_convention", bullet: "- **R**: drop it (2026-11-01)" },
       ],
     });
     const [q1, q2, q3, r] = memory.pending(20).proposals.map((p) => p.id) as [
@@ -752,7 +752,7 @@ describe("consolidation work", () => {
 
     append({
       proposals: [
-        { kind: "preference", bullet: "- **R**: drop it (2026-11-04)" },
+        { kind: "project_convention", bullet: "- **R**: drop it (2026-11-04)" },
         { kind: "memory", bullet: "- **Q1**: one (2026-11-04)" },
       ],
     });

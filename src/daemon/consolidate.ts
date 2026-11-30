@@ -38,7 +38,7 @@ For each proposal, check it against the code. Accept it when the code supports i
 For each bullet marked RECHECK, check it against its cited files. Replace it when it is partly wrong, remove it when it is wrong, and leave it when it holds.
 For each [O<id>], confirm the flag when the code shows the observation no longer holds, and clear it when the code still supports it. Remove or replace any bullet a confirmed flag contradicts.
 Keep the file within 150 lines and 3,000 tokens, about 12,000 characters. When it is over, remove the bullets a future session is least likely to need.
-Each bullet is one telegram-style line of about 200 characters at most, starts with a short bold subject, and cites code by backticked repo path and symbol. Preferences go under the user preferences heading.
+Each bullet is one telegram-style line of about 200 characters at most, starts with a short bold subject, and cites code by backticked repo path and symbol. A project_convention proposal goes under the user preferences heading.
 Return a verdict for every proposal and flag, and only the edits you are sure of.`;
 
 const EDIT_OPS = ["add", "replace", "remove"] as const;
