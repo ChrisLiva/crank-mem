@@ -67,7 +67,7 @@ function excerptRows(cerebrumMd: string | null, e: Excerpt, check: CitationCheck
   const existing = cited.filter((rel) => !missing.has(rel)).length;
   return [
     row("cerebrum bullets", `${e.shown} of ${e.total} injected`),
-    row("prefs dropped", `${e.prefsTotal - e.prefsShown} of ${e.prefsTotal}`),
+    row("conventions cut", `${e.prefsTotal - e.prefsShown} of ${e.prefsTotal}`),
     row("oldest hidden", oldestHidden(e.hidden)),
     row("cited paths", cited.length ? `${existing} of ${cited.length} exist` : "none cited"),
   ];

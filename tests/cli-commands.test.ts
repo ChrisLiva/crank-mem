@@ -228,7 +228,7 @@ describe("stats: memory health", () => {
     expect(run.status).toBe(0);
     // 15 bullets: the 1 preference and the 7 newest memory bullets shown, 7 left to the index.
     expect(run.stdout).toContain("cerebrum bullets: 8 of 15 injected\n");
-    expect(run.stdout).toContain("prefs dropped:    0 of 1\n");
+    expect(run.stdout).toContain("conventions cut:  0 of 1\n");
     expect(run.stdout).toMatch(/oldest hidden: {4}2026-09-10 \(\d+d ago\), 1 undated\n/);
     expect(run.stdout).toContain("cited paths:      1 of 2 exist\n");
     // No upkeep rows: nothing writes the journal, flags overlaps or nudges any more.
