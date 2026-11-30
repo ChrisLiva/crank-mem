@@ -85,7 +85,8 @@ export const COMMANDS = {
     bool: [],
   },
   impact: {
-    summary: "Show what calls a function, method or file, and what calls those",
+    summary:
+      "Show what calls a function, method or file, what calls those, and the files that change with it",
     usage: "Usage: crank-mem impact <file> | [<file>] <symbol> [--depth <1-3>]",
     value: ["depth"],
     bool: [],

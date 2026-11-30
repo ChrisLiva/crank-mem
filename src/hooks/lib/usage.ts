@@ -53,13 +53,10 @@ export type UsageEvent =
       bytes: number;
     }
   | {
-      channel: "symbol-lookup";
-      tool: string;
-      /** Every name the call's greps asked about, in order. */
-      symbols: string[];
-      /** The names whose callers line reached the context. */
-      shown: string[];
-      bytes: number;
+      channel: "edit-push";
+      path: string | null;
+      skip: string | null;
+      symbols: EditPushSymbol[];
     }
   | {
       channel: "search";
@@ -99,6 +96,14 @@ export type UsageEvent =
   | ({ channel: "callees"; symbol: string } & GraphUsage)
   | ({ channel: "impact"; symbol: string | null } & GraphUsage)
   | ({ channel: "anatomy"; from: string | null } & GraphUsage);
+
+/** One symbol an edit touched: `arm` is null when the symbol was skipped, `files` the paths its text names or would name. */
+export type EditPushSymbol = {
+  name: string;
+  arm: "shown" | "silent" | null;
+  files: string[];
+  skip: string | null;
+};
 
 /** The fields the graph commands record beside their channel: `pending` counts the files not yet parsed. */
 export type GraphUsage = {
@@ -213,11 +218,23 @@ function isUsageLine(line: unknown): line is UsageLine {
     case "file-history":
       return (
         isStrings(line.empty) &&
+        isStrings(line.seen) &&
+        isStrings(line.cut) &&
         Array.isArray(line.shown) &&
         line.shown.every((s) => isObj(s) && typeof s.path === "string" && isIds(s.ids))
       );
-    case "symbol-lookup":
-      return isStrings(line.symbols) && isStrings(line.shown);
+    case "edit-push":
+      return (
+        (line.path === null || typeof line.path === "string") &&
+        Array.isArray(line.symbols) &&
+        line.symbols.every(
+          (s) =>
+            isObj(s) &&
+            typeof s.name === "string" &&
+            isStrings(s.files) &&
+            (s.arm === "shown" || s.arm === "silent" || s.arm === null),
+        )
+      );
     case "subagent-start":
     case "outline":
     case "unfold":

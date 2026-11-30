@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { makeCrankProject, queryCodeDb, runCli } from "./helpers.ts";
+import { git, makeCrankProject, queryCodeDb, runCli } from "./helpers.ts";
 
 const ONE_LINE = "export const v = 1;\n";
 
@@ -279,6 +279,16 @@ test("Rust mod declarations and crate paths resolve to the module files", () => 
   expect(graph["crates/k/src/main.rs"]?.imports).toEqual(["crates/k/src/m.rs"]);
 });
 
+test("a Rust use group nested 20,000 deep keeps its file's symbols", () => {
+  const root = makeCrankProject({
+    "src/lib.rs": `use crate::${"{".repeat(20_000)}a${"}".repeat(20_000)};\npub fn kept() -> u32 {\n    1\n}\n`,
+  });
+  expect(runCli(root, ["scan"]).status).toBe(0);
+  const run = runCli(root, ["callers", "kept"]);
+  expect([run.status, run.stderr]).toEqual([0, ""]);
+  expect(run.stdout).toStartWith("kept  src/lib.rs:2-4  fn\n");
+});
+
 test("C/C++ quoted includes resolve beside the file, else from the project root", () => {
   const files: Record<string, string> = {
     "src/main.c": [
@@ -382,6 +392,150 @@ test("TS/JS aliases resolve through the nearest tsconfig or jsconfig paths and b
   ]);
   expect(graph["server/main.ts"]).not.toHaveProperty("imports");
   expect(graph["js/main.js"]?.imports).toEqual(["js/lib/x.js"]);
+});
+
+test("workspace packages and a src/ Python package produce import edges", () => {
+  const root = makeCrankProject({
+    "src/lftpq/config.py": "class Config:\n    pass\n",
+    "src/lftpq/preview.py": "from lftpq.config import Config\n",
+    "src/lftpq/cli.py": "import lftpq.config\n",
+    "src/lftpq/app.py": "from lftpq import config\n",
+    "pkg/a.py": "A = 1\n",
+    "src/pkg/a.py": "A = 2\n",
+    "use_pkg.py": "from pkg import a\n",
+  });
+  expect(runCli(root, ["scan"]).status).toBe(0);
+  const graph = readGraph(root);
+  expect(graph["use_pkg.py"]?.imports).toEqual(["pkg/a.py"]);
+  const run = runCli(root, ["impact", "src/lftpq/config.py"]);
+  expect(run.status).toBe(0);
+  expect(run.stdout).toBe(
+    [
+      "src/lftpq/config.py",
+      "Imported by:",
+      "src/lftpq/app.py",
+      "src/lftpq/cli.py",
+      "src/lftpq/preview.py",
+      "",
+    ].join("\n"),
+  );
+
+  const pkg = (name: string, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ name, ...extra });
+  const importedBy = (project: string, rel: string) => {
+    const impact = runCli(project, ["impact", rel]);
+    expect(impact.status).toBe(0);
+    return impact.stdout;
+  };
+  const pnpm = makeCrankProject({
+    "pnpm-workspace.yaml": [
+      "packages:",
+      '  - "packages/*"',
+      "  - apps/*",
+      "  - 'common'  # one quoted entry with a comment",
+      '  - "!packages/legacy"',
+      "catalog:",
+      "  - not-a-member/*",
+      "",
+    ].join("\n"),
+    "packages/core/package.json": pkg("@fx/core", {
+      exports: { ".": "./src/index.ts", "./testing": "./test/index.ts" },
+    }),
+    "packages/core/src/index.ts": ONE_LINE,
+    "packages/core/test/index.ts": ONE_LINE,
+    "packages/str/package.json": pkg("@fx/str", { exports: "./src/index.ts" }),
+    "packages/str/src/index.ts": ONE_LINE,
+    "common/package.json": pkg("@fx/common", { exports: { "./gen/*": "./src/gen/*.ts" } }),
+    "common/src/gen/a/b_pb.ts": ONE_LINE,
+    "packages/cond/package.json": pkg("@fx/cond", {
+      exports: { ".": { types: "./dist/index.d.ts", import: "./src/index.ts" } },
+    }),
+    "packages/cond/src/index.ts": ONE_LINE,
+    "packages/main/package.json": pkg("@fx/main", { main: "lib/entry.ts" }),
+    "packages/main/lib/entry.ts": ONE_LINE,
+    "packages/bare/package.json": pkg("@fx/bare"),
+    "packages/bare/src/index.ts": ONE_LINE,
+    "packages/built/package.json": pkg("@fx/built", { exports: "./dist/index.js" }),
+    "packages/built/dist/index.js": ONE_LINE,
+    "packages/built/src/index.ts": ONE_LINE,
+    "packages/legacy/package.json": pkg("@fx/legacy"),
+    "packages/legacy/src/index.ts": ONE_LINE,
+    "not-a-member/package.json": pkg("@fx/nope"),
+    "not-a-member/src/index.ts": ONE_LINE,
+    "packages/lib/package.json": pkg("@fx/lib", { exports: "./src/index.ts" }),
+    "packages/lib/src/index.ts": 'export { check } from "./validate";\n',
+    "packages/lib/src/validate.ts": "export function check() {}\n",
+    "apps/web/package.json": pkg("web"),
+    "apps/web/src/main.ts": [
+      'import { a } from "@fx/core";',
+      'import { t } from "@fx/core/testing";',
+      'import { s } from "@fx/str";',
+      'import { b } from "@fx/common/gen/a/b_pb";',
+      'import { c } from "@fx/cond";',
+      'import { m } from "@fx/main";',
+      'import { e } from "@fx/bare";',
+      'import { check } from "@fx/lib";',
+      "",
+    ].join("\n"),
+    "apps/web/src/built.ts": 'import { x } from "@fx/built";\n',
+    "apps/web/src/legacy.ts": 'import { x } from "@fx/legacy";\n',
+    "apps/web/src/nope.ts": 'import { x } from "@fx/nope";\n',
+    "packages/deep/package.json": `{"name":"@fx/deep","exports":${'{"import":'.repeat(60000)}"./src/index.ts"${"}".repeat(60000)}}`,
+    "packages/deep/src/index.ts": ONE_LINE,
+    "apps/web/src/deep.ts": 'import { d } from "@fx/deep";\nexport function deepUser() {}\n',
+  });
+  expect(runCli(pnpm, ["scan"]).status).toBe(0);
+  const web = "apps/web/src/main.ts";
+  for (const target of [
+    "packages/core/src/index.ts",
+    "packages/core/test/index.ts",
+    "packages/str/src/index.ts",
+    "common/src/gen/a/b_pb.ts",
+    "packages/cond/src/index.ts",
+    "packages/main/lib/entry.ts",
+    "packages/bare/src/index.ts",
+    "packages/lib/src/index.ts",
+  ]) {
+    expect(importedBy(pnpm, target)).toBe(`${target}\nImported by:\n${web}\n`);
+  }
+  expect(importedBy(pnpm, "packages/lib/src/validate.ts")).toBe(
+    `packages/lib/src/validate.ts\nImported by:\n${web}\npackages/lib/src/index.ts\n`,
+  );
+  for (const [target, importer] of [
+    ["packages/built/src/index.ts", "built.ts"],
+    ["packages/legacy/src/index.ts", "legacy.ts"],
+    ["not-a-member/src/index.ts", "nope.ts"],
+  ] as const) {
+    expect(importedBy(pnpm, target)).toBe(`${target}\nImported by: none\n`);
+    expect(readGraph(pnpm)[`apps/web/src/${importer}`]).not.toHaveProperty("imports");
+  }
+  const deep = runCli(pnpm, ["callers", "deepUser"]);
+  expect([deep.status, deep.stderr]).toEqual([0, ""]);
+  expect(deep.stdout).toStartWith("deepUser  apps/web/src/deep.ts:2-2  fn\n");
+
+  for (const workspaces of [["libs/*"], { packages: ["libs/*"] }]) {
+    const npm = makeCrankProject({
+      "package.json": JSON.stringify({ name: "root", workspaces }),
+      "libs/ui/package.json": pkg("@fx/ui", { main: "./src/main.ts" }),
+      "libs/ui/src/main.ts": ONE_LINE,
+      "libs/ui/src/button.ts": ONE_LINE,
+      "libs/credentials/package.json": pkg("@fx/credentials", { exports: "./src/index.ts" }),
+      "libs/credentials/src/index.ts": ONE_LINE,
+      "app.ts":
+        'import { u } from "@fx/ui";\nimport { c } from "@fx/credentials";\nimport { b } from "@fx/ui/src/button";\n',
+    });
+    git(npm, "init", "-q");
+    expect(runCli(npm, ["scan"]).status).toBe(0);
+    expect(importedBy(npm, "libs/ui/src/main.ts")).toBe(
+      "libs/ui/src/main.ts\nImported by:\napp.ts\n",
+    );
+    expect(importedBy(npm, "libs/credentials/src/index.ts")).toBe(
+      "libs/credentials/src/index.ts\nImported by:\napp.ts\n",
+    );
+    expect(importedBy(npm, "libs/ui/src/button.ts")).toBe(
+      "libs/ui/src/button.ts\nImported by:\napp.ts\n",
+    );
+  }
 });
 
 test("a named import also links the file declaring each name behind the module's re-exports", () => {

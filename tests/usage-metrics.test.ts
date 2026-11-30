@@ -257,47 +257,57 @@ describe("usageMetrics (in-process)", () => {
     expect(metricsOf(lines, 7, true).surfacedFollowThrough).toBe(0.5);
   });
 
-  test("graph share and symbol follow-through count graph questions against symbol lookups", () => {
+  test("edit follow-through counts pushed and withheld symbols whose files the session then read or edited", () => {
     const T = NOW - D;
-    let tick = 0;
-    const line = (session: string | null, rest: object, agent = "claude") => ({
+    const line = (ts: number, session: string | null, rest: object, agent = "claude") => ({
       v: 1,
       agent,
       session,
-      ts: T + 60_000 * tick++,
+      ts,
       ...rest,
     });
-    const graph = { path: null, matches: 1, chars: 1, capped: false, pending: 0, outcome: "ok" };
-    const ask = (channel: string, symbol: string | null) => ({ channel, symbol, ...graph, ms: 1 });
-    const lookup = (shown: string[], symbols = shown) => ({
-      channel: "symbol-lookup",
-      tool: "Bash",
-      symbols,
-      shown,
-      bytes: 1,
+    const push = (ts: number, session: string, path: string, symbols: object[], agent = "claude") =>
+      line(ts, session, { channel: "edit-push", path, skip: null, symbols }, agent);
+    const symbol = (name: string, arm: string | null, files: string[]) => ({
+      name,
+      arm,
+      files,
+      skip: null,
     });
+    const read = (ts: number, session: string, rest: object) =>
+      line(ts, session, {
+        channel: "file-history",
+        tool: "Read",
+        shown: [],
+        empty: [],
+        seen: [],
+        cut: [],
+        bytes: 1,
+        ...rest,
+      });
     const lines = [
-      line("S1", ask("callers", "early")),
-      line("S1", lookup(["early", "fooBar", "bazQux"], ["early", "fooBar", "bazQux", "dupName"])),
-      line("S1", lookup(["fooBar"])),
-      line("S1", ask("callers", "fooBar")),
-      line("S1", ask("impact", "Store.bazQux")),
-      line("S1", ask("impact", null)),
-      line("S1", { channel: "anatomy", from: null, ...graph, ms: 1 }),
-      line("S2", ask("callees", "early")),
-      line("S2", lookup(["other"])),
-      line(null, lookup(["noSession"])),
-      line(null, ask("callers", "other"), "manual"),
+      read(T - 60_000, "S1", { seen: ["b.ts"] }),
+      push(T, "S1", "edited.ts", [
+        symbol("followed", "shown", ["a.ts"]),
+        symbol("ignored", null, ["a.ts"]),
+      ]),
+      push(T + 10_000, "S1", "edited.ts", [symbol("idle", "shown", ["b.ts"])]),
+      push(T + 20_000, "S1", "edited.ts", [symbol("quiet", "silent", ["c.ts"])]),
+      read(T + 30_000, "S2", { seen: ["b.ts", "c.ts"] }),
+      read(T + 40_000, "S1", { seen: ["a.ts"] }),
+      read(T + 45_000, "S1", { cut: ["a.ts"] }),
+      push(T + 50_000, "S1", "c.ts", []),
+      push(T + 60_000, "C1", "edited.ts", [symbol("codex", "shown", ["a.ts"])], "codex"),
+      read(T + 70_000, "C1", { cut: ["a.ts"] }),
     ];
-    // Claude lines: 5 callers, callees and impact against 4 symbol lookups.
-    expect(metricsOf(lines, 7).graphShare).toBeCloseTo(5 / 9);
-    expect(metricsOf(lines, 7, true).graphShare).toBeCloseTo(5 / 9);
-    // Shown pairs: S1 early, fooBar and bazQux, S2 other. S1 then asked about fooBar and bazQux.
-    expect(metricsOf(lines, 7).symbolFollowThrough).toBe(0.5);
-    expect(metricsOf(lines, 7, true).symbolFollowThrough).toBe(0.5);
-    expect(totals(metricsOf(lines, 7))).toEqual(
-      channelCounts({ callers: 2, callees: 1, impact: 2, anatomy: 1, "symbol-lookup": 4 }),
-    );
+    expect(metricsOf(lines, 7).editFollowThrough).toEqual({
+      shown: { symbols: 2, followed: 1 },
+      silent: { symbols: 1, followed: 1 },
+    });
+    expect(metricsOf([], 7).editFollowThrough).toEqual({
+      shown: { symbols: 0, followed: 0 },
+      silent: { symbols: 0, followed: 0 },
+    });
   });
 
   test("a child started after a zone test runs in the system zone, or the zone it is given", () => {

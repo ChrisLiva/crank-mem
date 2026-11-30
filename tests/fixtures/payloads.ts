@@ -132,3 +132,74 @@ export function claudePostBash(cwd: string, command: string, transcriptPath: str
     tool_use_id: "toolu_01CCCC",
   };
 }
+
+// Live-probed 2026-11-29, Claude Code 2.1.332 (ADR 0019 finding 7). `agentId` marks a subagent's call.
+type ClaudePreOpts = { replaceAll?: boolean; transcriptPath?: string; sessionId?: string; agentId?: string };
+
+function claudePreBase(cwd: string, opts: ClaudePreOpts | undefined): Record<string, unknown> {
+  return {
+    session_id: opts?.sessionId ?? "a46b6073-1111-2222-3333-444455556666",
+    transcript_path: opts?.transcriptPath ?? "/Users/u/.claude/projects/-proj/a46b6073.jsonl",
+    cwd,
+    prompt_id: "73c04d01-1111-2222-3333-444455556666",
+    permission_mode: "default",
+    effort: { level: "high" },
+    ...(opts?.agentId !== undefined && { agent_id: opts.agentId, agent_type: "general-purpose" }),
+    hook_event_name: "PreToolUse",
+    tool_use_id: "toolu_01DDDD",
+  };
+}
+
+export function claudePreEdit(
+  cwd: string,
+  filePath: string,
+  oldString: string,
+  newString: string,
+  opts?: ClaudePreOpts,
+): Record<string, unknown> {
+  return {
+    ...claudePreBase(cwd, opts),
+    tool_name: "Edit",
+    tool_input: {
+      file_path: filePath,
+      old_string: oldString,
+      new_string: newString,
+      replace_all: opts?.replaceAll ?? false,
+    },
+  };
+}
+
+export function claudePreWrite(
+  cwd: string,
+  filePath: string,
+  content: string,
+  opts?: ClaudePreOpts,
+): Record<string, unknown> {
+  return {
+    ...claudePreBase(cwd, opts),
+    tool_name: "Write",
+    tool_input: { file_path: filePath, content },
+  };
+}
+
+// Live-probed 2026-11-29, Codex (ADR 0019 finding 10). Patch paths are relative to `cwd`.
+// `transcriptPath: null` is a Codex run with no rollout file.
+export function codexPreApplyPatch(
+  cwd: string,
+  patchText: string,
+  opts?: { sessionId?: string; transcriptPath?: string | null },
+): Record<string, unknown> {
+  return {
+    session_id: opts?.sessionId ?? "019f6e07-aaaa-bbbb-cccc-ddddeeeeffff",
+    turn_id: "019f6e07-1111-2222-3333-444455556666",
+    transcript_path:
+      opts && "transcriptPath" in opts ? opts.transcriptPath : "/Users/u/.codex/sessions/019f6e07.jsonl",
+    cwd,
+    hook_event_name: "PreToolUse",
+    model: "gpt-5.6-sol",
+    permission_mode: "bypassPermissions",
+    tool_name: "apply_patch",
+    tool_input: { command: patchText },
+    tool_use_id: "exec-02",
+  };
+}

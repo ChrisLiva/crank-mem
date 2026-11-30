@@ -12,7 +12,7 @@ import type { GraphStatus } from "./wire.ts";
 // other-version file is deleted and rebuilt, never migrated.
 
 export const CODE_DB = "code.db";
-const CODE_SCHEMA_VERSION = 1;
+const CODE_SCHEMA_VERSION = 5;
 /** Files larger than this are never parsed. */
 export const PARSE_MAX_BYTES = 256 * 1024;
 
@@ -104,6 +104,22 @@ CREATE TABLE IF NOT EXISTS calls (
   callee_name TEXT NOT NULL,
   receiver TEXT
 );
+CREATE TABLE IF NOT EXISTS contracts (
+  path TEXT NOT NULL,
+  line INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  role TEXT NOT NULL,
+  name TEXT NOT NULL,
+  symbol TEXT,
+  via TEXT
+);
+CREATE TABLE IF NOT EXISTS cochange (
+  path TEXT NOT NULL,
+  partner TEXT NOT NULL,
+  shared INTEGER NOT NULL,
+  rank INTEGER NOT NULL,
+  PRIMARY KEY (path, partner)
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
 CREATE INDEX IF NOT EXISTS symbols_path ON symbols(path);
@@ -111,6 +127,8 @@ CREATE INDEX IF NOT EXISTS calls_callee_name ON calls(callee_name);
 CREATE INDEX IF NOT EXISTS calls_path ON calls(path);
 CREATE INDEX IF NOT EXISTS imports_to_path ON imports(to_path);
 CREATE INDEX IF NOT EXISTS namespaces_path ON namespaces(path);
+CREATE INDEX IF NOT EXISTS contracts_kind_name ON contracts(kind, name);
+CREATE INDEX IF NOT EXISTS contracts_path ON contracts(path);
 `;
 
 type CodeDbStatus = "open" | "missing" | "rebuild" | "unreadable" | "readonly" | "busy";
@@ -212,10 +230,15 @@ export const GRAPH_READ_BUSY_MS = 1000;
 /**
  * Runs `fn` over the project's `code.db`, opened for read and closed after. A store that is
  * missing, will not open, or throws mid-read reads as absent: `fn` gets null, so every reader
- * answers "no graph" the same way. The linked projects' stores read through here too, never for write.
+ * answers "no graph" the same way. `busyMs` is how long the open waits on a writer. The linked
+ * projects' stores read through here too, never for write.
  */
-export function readCodeDb<T>(root: string, fn: (db: sqlite.DatabaseSync | null) => T): T {
-  const opened = openCodeDb(root, "read", GRAPH_READ_BUSY_MS);
+export function readCodeDb<T>(
+  root: string,
+  fn: (db: sqlite.DatabaseSync | null) => T,
+  busyMs = GRAPH_READ_BUSY_MS,
+): T {
+  const opened = openCodeDb(root, "read", busyMs);
   if (opened.status !== "open" || !opened.db) return fn(null);
   try {
     return fn(opened.db);
@@ -252,16 +275,17 @@ const DERIVED_TABLES: [table: string, column: string][] = [
   ["imports", "from_path"],
   ["namespaces", "path"],
   ["calls", "path"],
+  ["contracts", "path"],
 ];
 
-/** Deletes a path's `symbols`, `imports`, `namespaces` and `calls` rows; the caller holds the transaction. */
+/** Deletes a path's DERIVED_TABLES rows; the caller holds the transaction. */
 export function clearDerivedFacts(db: sqlite.DatabaseSync, rel: string): void {
   for (const [table, column] of DERIVED_TABLES) {
     db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(rel);
   }
 }
 
-/** Deletes each path's `files` row and its `symbols`, `imports`, `namespaces` and `calls` rows; the caller holds the transaction. */
+/** Deletes each path's `files` row and its DERIVED_TABLES rows; the caller holds the transaction. */
 export function deletePaths(db: sqlite.DatabaseSync, paths: string[]): void {
   for (const rel of paths) clearDerivedFacts(db, rel);
   const del = db.prepare("DELETE FROM files WHERE path = ?");
@@ -385,10 +409,13 @@ export function filesUnder(db: sqlite.DatabaseSync, prefix: string, from = ""): 
     .all(all ? 1 : 0, prefix, `${prefix}/`, `${prefix}0`, from) as unknown as FileRow[];
 }
 
-/** True when a grammar reads the path's extension and the file is small enough to parse. */
+/** Extensions read as text for their contract rows; they have no grammar and so no symbols. */
+const TEXT_ONLY_EXTENSIONS = new Set([".proto", ".sql"]);
+
+/** True when a grammar or the text-only path reads the extension and the file is small enough to parse. */
 export function parseable(rel: string, size: number): boolean {
   const ext = path.extname(path.basename(rel)).toLowerCase();
-  return Object.hasOwn(GRAMMARS, ext) && size <= PARSE_MAX_BYTES;
+  return (Object.hasOwn(GRAMMARS, ext) || TEXT_ONLY_EXTENSIONS.has(ext)) && size <= PARSE_MAX_BYTES;
 }
 
 export interface PendingFile {

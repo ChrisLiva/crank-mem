@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
 import { redact } from "../daemon/redact.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
+import { LINKED_WAIT_MS, providersOf } from "../hooks/lib/contracts.ts";
 import {
   formatLine,
   localDate,
@@ -233,7 +234,7 @@ function namedStore(name: string, current: string): Target | null {
   return { name, root };
 }
 
-/** Each store the scope reads, with its graph list: its own code graph's, or a linked store's pairs with the current seeds. */
+/** Each store the scope reads, with its graph list: its own code graph's, or a linked store's pairs and contract providers of the current seeds. */
 function searchTargets(
   memory: MemoryReader,
   current: string,
@@ -246,12 +247,16 @@ function searchTargets(
   });
   if (only !== null) return [own(only)];
   const home = own({ name: "", root: current });
+  const providers = home.related.seeds.flatMap((seed) =>
+    providersOf(current, seed, LINKED_WAIT_MS),
+  );
   const linked = linkedProjects(memory)
     .filter((l) => l.root !== current)
-    .map((l) => ({
-      ...l,
-      related: { seeds: pairedSeeds(memory, home.related.seeds, l.name), neighbours: [] },
-    }));
+    .map((l) => {
+      const contract = providers.filter((p) => p.root === l.root).map((p) => p.path);
+      const seeds = [...pairedSeeds(memory, home.related.seeds, l.name), ...contract];
+      return { ...l, related: { seeds: [...new Set(seeds)], neighbours: [] } };
+    });
   return [home, ...linked];
 }
 

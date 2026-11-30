@@ -93,7 +93,7 @@ function patchWriteOps(cmd: unknown, at: Session): WriteScan {
     // A patch can touch several files; one unindexable path among indexable
     // ones is not a skip, so only the all-empty case reports a reason.
     if ("skip" in c) skip ??= c.skip;
-    else out.push({ ...c, deleted: op.deleted });
+    else out.push({ ...c, deleted: op.kind === "delete" || op.kind === "move" });
   }
   return { ops: out, skip: out.length ? null : (skip ?? { reason: "no-path" }) };
 }

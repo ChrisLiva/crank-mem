@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { callEdgeFiles, calleeFiles, callerFiles, symbolSets, symbolsNamed } from "./code-graph.ts";
+import { contractNeighbours } from "./contracts.ts";
 import { byCodeUnit } from "./indexable.ts";
 
 const MAX_TERM_FILES = 5;
@@ -148,7 +149,7 @@ function adjacency(graph: Map<string, Node>): Map<string, Set<string>> {
 /** A file one hop from a seed and the share of the seeds' weight it receives. */
 export type Neighbour = { path: string; weight: number };
 
-/** Every edge a file holds: imports and C# usings both ways, and the files its resolved calls reach or come from. */
+/** Every file linked to `file` by import, C# using, resolved call or contract, in both directions. */
 function fileEdges(
   db: sqlite.DatabaseSync,
   near: Map<string, Set<string>>,
@@ -158,6 +159,7 @@ function fileEdges(
     ...(near.get(file) ?? []),
     ...callerFiles(db, file, MAX_NEIGHBOURS).map((c) => c.path),
     ...calleeFiles(db, file, MAX_NEIGHBOURS).map((c) => c.path),
+    ...contractNeighbours(db, file),
   ];
 }
 

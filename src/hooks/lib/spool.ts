@@ -44,12 +44,15 @@ function parkedDir(): string {
   return path.join(spoolDir(), PARKED);
 }
 
+export function safeStem(s: string | null): string | null {
+  return s !== null && /^[\w.-]+$/.test(s) ? s : null;
+}
+
 /** A main-session transcript's basename without `.jsonl`; null for anything else, subagent transcripts included. */
 export function transcriptStem(transcriptPath: unknown): string | null {
   if (typeof transcriptPath !== "string" || !transcriptPath.endsWith(".jsonl")) return null;
   if (transcriptPath.split(/[\\/]/).includes("subagents")) return null;
-  const stem = path.basename(transcriptPath, ".jsonl");
-  return /^[\w.-]+$/.test(stem) ? stem : null;
+  return safeStem(path.basename(transcriptPath, ".jsonl"));
 }
 
 /** Write the entry for a transcript, replacing any parked copy so the session is digested again. */

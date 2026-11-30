@@ -4,6 +4,7 @@ import type * as sqlite from "node:sqlite";
 import {
   calleesOf,
   callersOf,
+  changesWith,
   findSymbols,
   IMPACT_DEFAULT_DEPTH,
   IMPACT_MAX_DEPTH,
@@ -20,12 +21,14 @@ import {
 } from "../hooks/lib/code-graph.ts";
 import {
   filesUnder,
+  GRAPH_READ_BUSY_MS,
   openCodeDb,
   pendingCount,
   pendingPaths,
   type FileRow,
 } from "../hooks/lib/code-db.ts";
 import { CRANK_DIR, loadConfig } from "../hooks/lib/config.ts";
+import { consumersOf, type Consumer, type LinkedPending } from "../hooks/lib/contracts.ts";
 import { parseArgs, stringFlag } from "./args.ts";
 import {
   cliActor,
@@ -76,7 +79,14 @@ export async function anatomy(args: string[]): Promise<number> {
 }
 
 /** What a command answers: the text it prints, how many entries that holds and how the run ended. */
-type Answer = { text: string; matches: number; capped: boolean; outcome: CodeOutcome };
+type Answer = {
+  text: string;
+  matches: number;
+  capped: boolean;
+  outcome: CodeOutcome;
+  /** The linked projects the consumer rows came from that still have files to parse. */
+  linked?: LinkedPending[];
+};
 
 const refusal = (outcome: Exclude<CodeOutcome, "ok">): Answer => ({
   text: "",
@@ -238,7 +248,7 @@ export function callees(args: string[]): Promise<number> {
   return symbolCommand("callees", args, calleesReport);
 }
 
-type Listing = { text: string; matches: number };
+type Listing = { text: string; matches: number; linked: LinkedPending[] };
 type Report = (db: sqlite.DatabaseSync, root: string, set: SymbolRow[]) => Listing;
 
 async function symbolCommand(
@@ -262,7 +272,7 @@ async function symbolCommand(
       if (!Array.isArray(set)) return set;
       const done = report(db, scope.root, set);
       return {
-        text: done.text + pendingLine(db),
+        text: done.text + pendingLine(db) + linkedPendingLines(done.linked),
         matches: done.matches,
         capped: false,
         outcome: "ok",
@@ -310,6 +320,14 @@ function pasteable(db: sqlite.DatabaseSync, row: SymbolRow): string {
 function pendingLine(db: sqlite.DatabaseSync): string {
   const pending = pendingCount(db);
   return pending > 0 ? `(${pending} file(s) still pending parse)\n` : "";
+}
+
+/** One line per linked project with files to parse; a project several symbols reach prints once. */
+function linkedPendingLines(linked: LinkedPending[] = []): string {
+  const counts = new Map(linked.map((l) => [l.project, l.count]));
+  return [...counts]
+    .map(([project, count]) => `(${project}: ${count} file(s) still pending parse)\n`)
+    .join("");
 }
 
 const GUTTER_MIN = 6;
@@ -365,6 +383,29 @@ function countLine(sites: Site[], filesOf: (site: Site) => string): string {
   return `${sites.length} call sites in ${new Set(sites.map(filesOf)).size} files.\n`;
 }
 
+/** The consumers of the set's symbols (this project's, then the linked projects') and the linked projects with files to parse. */
+function setConsumers(
+  db: sqlite.DatabaseSync,
+  root: string,
+  set: SymbolRow[],
+): { consumers: Consumer[]; pending: LinkedPending[] } {
+  const found = set.map((row) => consumersOf(db, root, row, GRAPH_READ_BUSY_MS));
+  return {
+    consumers: found.flatMap((f) => f.consumers),
+    pending: found.flatMap((f) => f.pending),
+  };
+}
+
+/** The `Consumers:` block, one `[<project>: ]<path>:<line> <name>` row each; empty for none. */
+function consumersBlock(consumers: Consumer[]): string {
+  if (consumers.length === 0) return "";
+  const rows = consumers.map((c) => {
+    const where = `${c.project === null ? "" : `${c.project}: `}${c.path}:${c.line}`;
+    return c.name === null ? where : `${where} ${c.name}`;
+  });
+  return `Consumers:\n${rows.join("\n")}\n`;
+}
+
 function callersReport(db: sqlite.DatabaseSync, root: string, set: SymbolRow[]): Listing {
   const sites = callersOf(db, set);
   const source = sourceReader(root);
@@ -379,16 +420,18 @@ function callersReport(db: sqlite.DatabaseSync, root: string, set: SymbolRow[]):
   const unresolved = sites.unresolved.map(rowOf);
   const all = [...resolved, ...unresolved];
   const first = sites.resolved.find((site) => site.caller !== null);
+  const { consumers, pending } = setConsumers(db, root, set);
   const text =
     header(set[0]!) +
     renderRows(resolved, all) +
     countLine(sites.resolved, (site) => site.path) +
+    consumersBlock(consumers) +
     (unresolved.length > 0
       ? `Call sites named ${set[0]!.name} with no single definition:\n${renderRows(unresolved, all)}`
       : "") +
     (first ? `Open one: crank-mem unfold ${first.path} ${first.caller!.qualified}\n` : "") +
     `Wider: crank-mem impact ${pasteable(db, set[0]!)}\n`;
-  return { text, matches: resolved.length };
+  return { text, matches: resolved.length + consumers.length, linked: pending };
 }
 
 /** The resolved sites by the file defining each callee, then by the call's line. */
@@ -425,7 +468,7 @@ function calleesReport(db: sqlite.DatabaseSync, root: string, set: SymbolRow[]):
       : "") +
     (first ? `Open one: crank-mem unfold ${first.path} ${first.qualified}\n` : "") +
     `Wider: crank-mem callers ${pasteable(db, set[0]!)}\n`;
-  return { text, matches: resolved.length };
+  return { text, matches: resolved.length, linked: [] };
 }
 
 /** The `--depth` value, or null when it is not a whole number from 1 to IMPACT_MAX_DEPTH. */
@@ -465,9 +508,11 @@ export async function impact(args: string[]): Promise<number> {
     (db, scope) => {
       const answer =
         lone !== undefined && isIndexedFile(db, scope.path)
-          ? fileImpact(db, scope.path, depth)
-          : symbolImpact(db, rest, scope.path, depth);
-      return answer.outcome === "ok" ? { ...answer, text: answer.text + pendingLine(db) } : answer;
+          ? fileImpact(db, scope.root, scope.path, depth)
+          : symbolImpact(db, scope.root, rest, scope.path, depth);
+      return answer.outcome === "ok"
+        ? { ...answer, text: answer.text + pendingLine(db) + linkedPendingLines(answer.linked) }
+        : answer;
     },
     (usage) => ({ channel: "impact", symbol: lone === undefined ? rest.at(-1)! : null, ...usage }),
   );
@@ -476,6 +521,7 @@ export async function impact(args: string[]): Promise<number> {
 /** The tree of the one symbol the arguments name, or the refusal after printing why they name none. */
 function symbolImpact(
   db: sqlite.DatabaseSync,
+  projectRoot: string,
   args: string[],
   prefix: string,
   depth: number,
@@ -484,19 +530,45 @@ function symbolImpact(
   const set = chosenSymbol(db, args.at(-1)!, named ? prefix : null, named ? args[0] : undefined);
   if (!Array.isArray(set)) return set;
   const root = impactOf(db, [set], depth)[0]!;
-  return { text: renderTree(root), matches: callerCount(root), capped: false, outcome: "ok" };
+  const { consumers, pending } = setConsumers(db, projectRoot, set);
+  return {
+    text: renderTree(root) + consumersBlock(consumers),
+    matches: callerCount(root) + consumers.length,
+    capped: false,
+    outcome: "ok",
+    linked: pending,
+  };
 }
 
-/** The file, the callers of each symbol in it that has any, then the files importing it. */
-function fileImpact(db: sqlite.DatabaseSync, file: string, depth: number): Answer {
+/** The file, the callers of each symbol in it that has any, the files importing it, then the files that change with it. */
+function fileImpact(
+  db: sqlite.DatabaseSync,
+  projectRoot: string,
+  file: string,
+  depth: number,
+): Answer {
   const sets = symbolSets(symbolsInFile(db, file));
-  const roots = impactOf(db, sets, depth).filter((root) => root.children.length > 0 || root.shown);
+  const found = impactOf(db, sets, depth).map((root, i) => ({
+    root,
+    ...setConsumers(db, projectRoot, sets[i]!),
+  }));
+  const roots = found.filter(
+    ({ root, consumers }) => root.children.length > 0 || root.shown || consumers.length > 0,
+  );
   const importers = importersOf(db, file);
+  const partners = changesWith(db, file);
   const text =
-    `${file}\n${roots.map(renderTree).join("")}` +
-    (importers.length > 0 ? `Imported by:\n${importers.join("\n")}\n` : "Imported by: none\n");
-  const matches = roots.reduce((sum, root) => sum + callerCount(root), 0);
-  return { text, matches, capped: false, outcome: "ok" };
+    `${file}\n${roots.map(({ root, consumers }) => renderTree(root) + consumersBlock(consumers)).join("")}` +
+    (importers.length > 0 ? `Imported by:\n${importers.join("\n")}\n` : "Imported by: none\n") +
+    (partners.length > 0
+      ? `Changes with:\n${partners.map((p) => `${p.path} (${p.shared} commits)`).join("\n")}\n`
+      : "");
+  const matches = roots.reduce(
+    (sum, { root, consumers }) => sum + callerCount(root) + consumers.length,
+    0,
+  );
+  const linked = found.flatMap((f) => f.pending);
+  return { text, matches, capped: false, outcome: "ok", linked };
 }
 
 /** The callers below `node`, at every depth. */

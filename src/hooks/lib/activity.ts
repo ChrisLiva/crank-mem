@@ -15,6 +15,16 @@ interface Churn {
   head: string;
   /** Indexable paths changed most often in recent commits, most first. */
   paths: string[];
+  /** Co-change rows computed with a new HEAD's list; a list read back from `meta` carries none. */
+  pairs?: CochangeRow[];
+}
+
+/** One directed Co-change row: `partner` changed with `path` in `shared` commits, `rank` 0 first. */
+interface CochangeRow {
+  path: string;
+  partner: string;
+  shared: number;
+  rank: number;
 }
 
 // A large repo's ls-files listing can pass the 1 MiB default maxBuffer.
@@ -74,12 +84,51 @@ const CHURN_COMMITS = 300;
 // work happens, and a few of them can make most of a repo's file touches.
 const CHURN_BULK_FILES = 50;
 const CHURN_KEEP = 100;
+const COCHANGE_PARTNERS = 5;
+const COCHANGE_MIN_SHARED = 2;
 /** Written files kept pinned; the rest lose their write count. */
 const MAX_PINS = 100;
 
+/** Each file's top Co-change partners from `commits`' file lists, newest commit first. */
+function cochangeRows(commits: string[][]): CochangeRow[] {
+  const pairs = new Map<string, { a: string; b: string; shared: number; newest: number }>();
+  for (const [index, files] of commits.entries()) {
+    const sorted = [...new Set(files)].sort(byCodeUnit);
+    for (const [i, a] of sorted.entries()) {
+      for (const b of sorted.slice(i + 1)) {
+        const key = `${a}\0${b}`;
+        const pair = pairs.get(key);
+        if (pair) pair.shared++;
+        else pairs.set(key, { a, b, shared: 1, newest: index });
+      }
+    }
+  }
+  const partners = new Map<string, { partner: string; shared: number; newest: number }[]>();
+  const add = (path: string, partner: string, shared: number, newest: number) => {
+    const list = partners.get(path) ?? [];
+    list.push({ partner, shared, newest });
+    partners.set(path, list);
+  };
+  for (const { a, b, shared, newest } of pairs.values()) {
+    if (shared < COCHANGE_MIN_SHARED) continue;
+    add(a, b, shared, newest);
+    add(b, a, shared, newest);
+  }
+  const rows: CochangeRow[] = [];
+  for (const [path, list] of partners) {
+    list
+      .sort(
+        (x, y) => y.shared - x.shared || x.newest - y.newest || byCodeUnit(x.partner, y.partner),
+      )
+      .slice(0, COCHANGE_PARTNERS)
+      .forEach(({ partner, shared }, rank) => rows.push({ path, partner, shared, rank }));
+  }
+  return rows;
+}
+
 /**
  * The indexable paths changed most often in the last CHURN_COMMITS commits,
- * skipping bulk commits. Reuses `cached` while HEAD has not moved; undefined
+ * skipping bulk commits, and each file's Co-change partners. Reuses `cached` while HEAD has not moved; undefined
  * outside git, before the first commit, or when git fails.
  */
 function churnFor(
@@ -106,6 +155,7 @@ function churnFor(
     return undefined;
   }
   const counts = new Map<string, number>();
+  const commits: string[][] = [];
   for (const record of log.stdout.split("\x1e")) {
     const paths = record
       .split("\0")
@@ -113,13 +163,16 @@ function churnFor(
       .filter(Boolean);
     if (paths.length > CHURN_BULK_FILES) continue;
     for (const p of paths) counts.set(p, (counts.get(p) ?? 0) + 1);
+    commits.push(paths);
   }
+  const indexable = new Set([...counts.keys()].filter((rel) => isIndexableName(rel, config)));
   const paths = [...counts]
-    .filter(([rel]) => isIndexableName(rel, config))
+    .filter(([rel]) => indexable.has(rel))
     .sort(([a, x], [b, y]) => y - x || byCodeUnit(a, b))
     .slice(0, CHURN_KEEP)
     .map(([rel]) => rel);
-  return { head, paths };
+  const pairs = cochangeRows(commits.map((files) => files.filter((rel) => indexable.has(rel))));
+  return { head, paths, pairs };
 }
 
 const CHURN_META = "churn";
@@ -140,9 +193,17 @@ export function readChurn(db: sqlite.DatabaseSync): Churn | undefined {
   return undefined;
 }
 
+function replaceCochange(db: sqlite.DatabaseSync, rows: CochangeRow[]): void {
+  db.exec("DELETE FROM cochange");
+  const insert = db.prepare(
+    "INSERT INTO cochange (path, partner, shared, rank) VALUES (?, ?, ?, ?)",
+  );
+  for (const row of rows) insert.run(row.path, row.partner, row.shared, row.rank);
+}
+
 /**
  * The one writer of activity into code.db: the churn list (as `files.churn_rank` and the list
- * and its HEAD in `meta`), then the unpin rule: a file the
+ * and its HEAD in `meta`), each file's Co-change rows with a new HEAD's list, then the unpin rule: a file the
  * churn list carries, or one outside the MAX_PINS most recently modified written files, loses
  * its write count. Git runs before the write lock is taken.
  */
@@ -153,12 +214,15 @@ export function writeActivity(db: sqlite.DatabaseSync, rootDir: string, config: 
     if (churn) {
       const rank = db.prepare("UPDATE files SET churn_rank = ? WHERE path = ?");
       for (const [i, rel] of churn.paths.entries()) rank.run(i, rel);
+      const { pairs, ...stored } = churn;
       db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
         CHURN_META,
-        JSON.stringify(churn),
+        JSON.stringify(stored),
       );
+      if (pairs) replaceCochange(db, pairs);
     } else {
       db.prepare("DELETE FROM meta WHERE key = ?").run(CHURN_META);
+      db.exec("DELETE FROM cochange");
     }
     db.exec("UPDATE files SET write_count = 0 WHERE write_count > 0 AND churn_rank IS NOT NULL");
     db.prepare(

@@ -99,7 +99,7 @@ A caller is the symbol whose body holds a call site; the callee is the symbol th
 _Avoid_: Parent and child, dependent and dependency
 
 **Graph list**:
-The observations reached through the code graph from a query's seed files and symbols: search ranks them beside its text and meaning lists. A file a query names by path passes its weight to the files it shares an import, namespace or resolved call with; a symbol it names passes its weight to the files of that symbol's resolved callers and callees.
+The observations reached through the code graph from a query's seed files and symbols: search ranks them beside its text and meaning lists. A file a query names by path passes its weight to the files it shares an import, namespace, resolved call or contract with; a symbol it names passes its weight to the files of that symbol's resolved callers and callees.
 _Avoid_: Related list, neighbour search
 
 **Impact**:
@@ -129,6 +129,14 @@ _Avoid_: Activity, hotness
 **Active file**:
 A file the code graph ranks first because an agent wrote it or its churn is high.
 _Avoid_: Hot file, recent file
+
+**Co-change**:
+How often two files change in the same commit.
+_Avoid_: Coupling, change affinity
+
+**Contract**:
+A name two pieces of code agree on without one importing the other, such as an RPC or a database table. One side provides it and the other consumes it.
+_Avoid_: Bridge, API link
 
 ### Cerebrum
 
@@ -271,7 +279,7 @@ Said of an observation that crank-mem has shown to an agent.
 _Avoid_: Hit, returned
 
 **Usage channel**:
-One of the routes by which project memory reaches an agent, which the usage log counts: an injection, file history, the callers section after a symbol lookup, or a recall or code-reading command.
+One of the routes by which project memory reaches an agent, which the usage log counts: an injection, file history, the edit push, or a recall or code-reading command.
 _Avoid_: Channel (unqualified), source
 
 **Usage log**:
@@ -286,17 +294,13 @@ _Avoid_: Recall rate, adoption
 The share of observations surfaced to a Claude session that the session later opened with get or timeline.
 _Avoid_: Follow-through, open rate
 
-**Symbol lookup**:
-A grep an agent runs whose pattern holds only the names of functions, methods or classes in the code graph.
-_Avoid_: Symbol grep, missed call
+**Edit push**:
+The callers and covering tests of a symbol, and for an rpc or table provider its consumers, shown to an agent when its edit touches that symbol.
+_Avoid_: Impact hint, pre-edit nudge
 
-**Graph share**:
-The share of an agent's symbol questions it put to the code graph: callers, callees and impact commands over those commands plus symbol lookups.
-_Avoid_: Graph adoption, graph rate
-
-**Symbol follow-through**:
-The share of symbols shown a callers pointer to a Claude session that the session later asked the code graph about.
-_Avoid_: Follow-through, hint rate
+**Edit follow-through**:
+The share of symbols shown an edit push to a Claude session after which the session read or edited one of the pushed files.
+_Avoid_: Push rate, caller follow-through
 
 ### Install
 

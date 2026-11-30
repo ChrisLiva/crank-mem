@@ -1,6 +1,5 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type * as sqlite from "node:sqlite";
 import {
   readStdin,
   parsePayload,
@@ -16,23 +15,24 @@ import { CRANK_DIR } from "./lib/config.ts";
 import { debugEvent, safePath } from "./lib/debug.ts";
 import { citationCheck } from "./lib/citations.ts";
 import { readCodeDb } from "./lib/code-db.ts";
-import { callerFiles, callersOf, findSymbols, parsedAt, symbolSets } from "./lib/code-graph.ts";
+import { callerFiles, parsedAt } from "./lib/code-graph.ts";
+import { LINKED_WAIT_MS, providersOf } from "./lib/contracts.ts";
 import { excerptOf, readCerebrum } from "./lib/injection.ts";
 import { formatLine, memoryPath, readStore, type MemoryReader } from "./lib/memory.ts";
 import { ownerOf, projectName } from "./lib/owner.ts";
 import { rootOfName } from "./lib/registry.ts";
 import { recordUntouched } from "./lib/untouched.ts";
-import { shellGrepNames, shellHistoryPaths, shellReadPaths } from "./lib/shell-reads.ts";
+import { shellHistoryPaths, shellReadPaths } from "./lib/shell-reads.ts";
 import { transcriptStem } from "./lib/spool.ts";
-import { MAIN_AGENT, seenFile } from "./lib/user-state.ts";
+import { agentOf, markSeen, readSeen, seenFile } from "./lib/user-state.ts";
 import { hookActor, recordUsage } from "./lib/usage.ts";
 import type { ObservationLine } from "./lib/wire.ts";
 
 // PostToolUse hook for Claude's Read and Bash, Claude Code only (ADR 0009).
 // When the agent reads a file memory has observations on, it adds that file's
 // newest lines from the store of the project that owns it, plus the sections
-// each helper below documents. Each section shows once per agent per session,
-// except paired files, which are never marked seen. Every path exits 0.
+// each helper below documents. Each section shows once per agent per session;
+// a read that showed only paired files is marked seen too. Every path exits 0.
 
 const HISTORY_LINES = 5;
 const PAIRED_FILES = 3;
@@ -46,11 +46,6 @@ const USED_BY_BYTES = 512;
 const CEREBRUM_MARK = "cerebrum:";
 /** Marker line prefix for a file whose "Used by" section was shown. */
 const GRAPH_MARK = "graph:";
-const CALLERS_BYTES = 512;
-/** Marker line prefix for a symbol whose callers line was shown. */
-const SYMBOL_MARK = "symbol:";
-/** The symbol kinds whose call sites `crank-mem callers` lists. */
-const CALLABLE_KINDS = new Set(["fn", "method", "class"]);
 
 /** The files a call reads or, with a git history command, asks about. */
 function readPaths(payload: HookPayload): string[] {
@@ -61,33 +56,12 @@ function readPaths(payload: HookPayload): string[] {
   return [];
 }
 
-/** The names each grep of a Bash call searches for; none for any other tool. */
-function grepNames(payload: HookPayload): string[][] {
-  const command = payload.tool_name === "Bash" ? payload.tool_input?.command : undefined;
-  return typeof command === "string" ? shellGrepNames(command) : [];
-}
-
-/** The paths a marker holds, one per line; a missing marker holds none. */
-function readSeen(file: string): string[] {
-  try {
-    return fs.readFileSync(file, "utf-8").split("\n").filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
 function changedSince(file: string, ms: number): boolean {
   try {
     return fs.statSync(file).mtimeMs > ms;
   } catch {
     return false;
   }
-}
-
-function agentOf(payload: HookPayload): string {
-  return typeof payload.agent_id === "string" && /^[\w-]+$/.test(payload.agent_id)
-    ? payload.agent_id
-    : MAIN_AGENT;
 }
 
 /** A read path its owner holds: the owner-relative path, the tree it sits in, and the store it reads. */
@@ -118,7 +92,8 @@ function resolveReads(cwd: string, paths: string[], session: string | null): Rea
   return [...reads.values()];
 }
 
-type Pair = { project: string; path: string };
+/** `root` is set for a contract pair, whose project the code graph already placed. */
+type Pair = { project: string; path: string; root?: string };
 /** A stored line with its dedupe key. */
 type PairLine = { line: ObservationLine; hash: string | undefined };
 /** A file's lines and the other projects' files they cite. */
@@ -131,17 +106,30 @@ function linesOf(m: MemoryReader, rel: string): PairLine[] {
   return lines.map((line) => ({ line, hash: hashes.get(line.id) }));
 }
 
-function historyOf(m: MemoryReader, rel: string): History {
+/** `rel`'s lines and paired files: the files its lines cite, then the providers of the tables it reads. */
+function historyOf(m: MemoryReader, rel: string, contract: Pair[]): History {
   const lines = linesOf(m, rel);
-  return { lines, pairs: lines.length === 0 ? [] : m.pairedPaths(rel, PAIRED_FILES) };
+  const stored = lines.length === 0 ? [] : m.pairedPaths(rel, PAIRED_FILES);
+  const extra = contract.filter(
+    (c) => !stored.some((p) => p.project === c.project && p.path === c.path),
+  );
+  return { lines, pairs: [...stored, ...extra] };
 }
+
+/** The provider files, in linked projects, of the tables `read`'s queries read. */
+const contractPairs = (read: Read): Pair[] =>
+  providersOf(read.owner, read.rel, LINKED_WAIT_MS).slice(0, PAIRED_FILES);
 
 /** Each owner's history for its unseen reads; an owner whose store does not open is absent. */
 async function fetchHistories(reads: Read[], isSeen: (r: Read) => boolean): Promise<Histories> {
   const out: Histories = new Map();
   for (const owner of new Set(reads.map((r) => r.owner))) {
-    const rels = reads.filter((r) => r.owner === owner && !isSeen(r)).map((r) => r.rel);
-    const got = await readStore(owner, (m) => new Map(rels.map((rel) => [rel, historyOf(m, rel)])));
+    const unseen = reads.filter((r) => r.owner === owner && !isSeen(r));
+    const contract = new Map(unseen.map((r) => [r.rel, contractPairs(r)]));
+    const got = await readStore(
+      owner,
+      (m) => new Map(unseen.map((r) => [r.rel, historyOf(m, r.rel, contract.get(r.rel)!)])),
+    );
     if (got.status === "open") out.set(owner, got.value);
   }
   return out;
@@ -152,14 +140,18 @@ type PairStore = { root: string; store: string; files: Map<string, PairLine[]> }
 
 /** Each paired project's store that resolves and opens as "open", keyed by project name. */
 async function fetchPairs(found: Histories): Promise<Map<string, PairStore>> {
-  const wanted = new Map<string, Set<string>>();
+  const wanted = new Map<string, { root: string | null; paths: Set<string> }>();
   for (const history of found.values())
     for (const h of history.values())
-      for (const p of h.pairs)
-        wanted.set(p.project, (wanted.get(p.project) ?? new Set()).add(p.path));
+      for (const p of h.pairs) {
+        const want = wanted.get(p.project) ?? {
+          root: p.root ?? rootOfName(p.project),
+          paths: new Set(),
+        };
+        wanted.set(p.project, { root: want.root, paths: want.paths.add(p.path) });
+      }
   const out = new Map<string, PairStore>();
-  for (const [project, paths] of wanted) {
-    const root = rootOfName(project);
+  for (const [project, { root, paths }] of wanted) {
     if (root === null) continue;
     const store = memoryPath(root);
     const files = await readStore(root, (m) => new Map([...paths].map((p) => [p, linesOf(m, p)])));
@@ -228,32 +220,37 @@ function show(out: Assembled, tally: Tally, read: Read, lines: ObservationLine[]
   if (place(out, tally, read.rel, section(read, lines, handle), ids)) out.marked.push(read);
 }
 
-/** `read`'s paired files' sections, leaving out lines that repeat one of `read`'s; never marked seen. */
+/** `read`'s paired files' sections, leaving out lines that repeat one already shown for `read`; true when one was placed. */
 function showPairs(
   out: Assembled,
   startStore: string,
   read: Read,
   own: History,
   pairStores: Map<string, PairStore>,
-) {
-  const ownHashes = new Set(own.lines.map((l) => l.hash));
+): boolean {
+  let placed = false;
+  const shownHashes = new Set(own.lines.map((l) => l.hash));
   for (const pair of own.pairs) {
     const ps = pairStores.get(pair.project);
-    const lines = (ps?.files.get(pair.path) ?? [])
-      .filter((l) => l.hash === undefined || !ownHashes.has(l.hash))
-      .map((l) => l.line);
-    if (!ps || lines.length === 0) continue;
+    const fresh = (ps?.files.get(pair.path) ?? []).filter(
+      (l) => l.hash === undefined || !shownHashes.has(l.hash),
+    );
+    if (!ps || fresh.length === 0) continue;
+    for (const l of fresh) shownHashes.add(l.hash);
+    const lines = fresh.map((l) => l.line);
     const handle = ps.store === startStore ? "" : pair.project;
     const body = lines.map((l) => handle + formatLine(l)).join("\n");
     const text = `History of ${pair.project}/${pair.path}, paired with ${read.rel}:\n${body}`;
-    place(
+    const added = place(
       out,
       tallyFor(out, ps.store, ps.root),
       pair.path,
       text,
       lines.map((l) => l.id),
     );
+    placed ||= added;
   }
+  return placed;
 }
 
 /** `read`'s history section, when it has lines and the call has room, then its paired files' sections. */
@@ -283,7 +280,9 @@ function assembleRead(
       own.lines.map((l) => l.line),
       read.store === startStore ? "" : projectName(read.owner),
     );
-  showPairs(out, startStore, read, own, pairStores);
+  if (showPairs(out, startStore, read, own, pairStores) && !out.marked.includes(read)) {
+    out.marked.push(read);
+  }
 }
 
 /** Sections in read order until the next would pass MAX_BYTES; every read of an open store lands in its tally. */
@@ -366,80 +365,6 @@ function withUsedBy(
   return { sections, marks };
 }
 
-const counted = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
-
-/**
- * `name`'s callers line, with the counts `crank-mem callers <name>` prints. Null when the name has
- * several definitions (which that command refuses), no resolved call site, or a defining file
- * whose size or mtime differs from its parse stamp.
- */
-function callersLine(db: sqlite.DatabaseSync, root: string, name: string): string | null {
-  const sets = symbolSets(findSymbols(db, name));
-  if (sets.length !== 1) return null;
-  const set = sets[0]!;
-  const { path: file, start, end } = set[0]!;
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(path.join(root, file));
-  } catch {
-    return null;
-  }
-  if (!parsedAt(db, file, stat)) return null;
-  const sites = callersOf(db, set).resolved;
-  if (sites.length === 0) return null;
-  const files = new Set(sites.map((site) => site.path)).size;
-  return (
-    `Callers of ${name} (crank-mem callers ${name}): ${counted(sites.length, "call site")} in ` +
-    `${counted(files, "file")}; defined at ${file}:${start}-${end}.`
-  );
-}
-
-/** A call's symbol lookup: every name asked about, the names whose line is shown, and the section. */
-type Lookup = { symbols: string[]; shown: string[]; text: string | null };
-
-/**
- * The symbol lookup `greps` make in `root`'s code.db: a grep counts when every name it searches for
- * is a function, method or class there. The section holds the unseen names' callers lines, in
- * order, until the next would pass CALLERS_BYTES. Null when no grep counts or the store does not open.
- */
-function symbolLookup(root: string, greps: string[][], seen: string[]): Lookup | null {
-  if (greps.length === 0) return null;
-  return readCodeDb(root, (db) => {
-    if (!db) return null;
-    const callable = (name: string) =>
-      findSymbols(db, name).some((row) => CALLABLE_KINDS.has(row.kind));
-    const symbols = [...new Set(greps.filter((names) => names.every(callable)).flat())];
-    if (symbols.length === 0) return null;
-    const lines: string[] = [];
-    const shown: string[] = [];
-    for (const name of symbols) {
-      const line = seen.includes(SYMBOL_MARK + name) ? null : callersLine(db, root, name);
-      if (line === null) continue;
-      if (Buffer.byteLength([...lines, line].join("\n")) > CALLERS_BYTES) break;
-      lines.push(line);
-      shown.push(name);
-    }
-    return { symbols, shown, text: lines.length > 0 ? lines.join("\n") : null };
-  });
-}
-
-/** The lookup as the call shows it: nothing shown when its section would take the call to MAX_CALL_BYTES. */
-function placeLookup(lookup: Lookup | null, sections: string[]): Lookup | null {
-  if (!lookup || lookup.text === null) return lookup;
-  const fits = Buffer.byteLength([...sections, lookup.text].join(SEP)) < MAX_CALL_BYTES;
-  return fits ? lookup : { ...lookup, shown: [], text: null };
-}
-
-function recordLookup(payload: HookPayload, root: string, lookup: Lookup): void {
-  recordUsage(root, hookActor(payload), {
-    channel: "symbol-lookup",
-    tool: payload.tool_name!,
-    symbols: lookup.symbols,
-    shown: lookup.shown,
-    bytes: lookup.text === null ? 0 : Buffer.byteLength(lookup.text, "utf-8"),
-  });
-}
-
 /** One usage line per store, each with its own paths, bare ids and bytes; the start project always gets one. */
 function recordTallies(
   payload: HookPayload,
@@ -492,23 +417,12 @@ function excerptBlock(
   return text ? { text: head + SEP + text, mark: CEREBRUM_MARK + root } : null;
 }
 
-/** Appends, so parallel hooks on one transcript each keep their marks. */
-function markSeen(file: string, marked: string[]): void {
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.appendFileSync(file, marked.map((p) => p + "\n").join(""));
-  } catch {
-    // A lost marker costs only a repeat of this history.
-  }
-}
-
 async function main(): Promise<void> {
   const payload = parsePayload(await readStdin());
   if (!payload) return;
 
   const paths = readPaths(payload);
-  const greps = grepNames(payload);
-  if (paths.length === 0 && greps.length === 0) return;
+  if (paths.length === 0) return;
 
   const ctx = projectContext(payload);
   if (!ctx) return;
@@ -519,8 +433,7 @@ async function main(): Promise<void> {
   const reads = resolveReads(ctx.cwd, paths, hookActor(payload).session);
   const marks = seenFile(stem, agentOf(payload));
   const seen = readSeen(marks);
-  const lookup = symbolLookup(ctx.root, greps, seen);
-  if (reads.length === 0 && lookup === null) return;
+  if (reads.length === 0) return;
 
   const isSeen = (r: Read) => seen.includes(r.abs);
   const found = await fetchHistories(reads, isSeen);
@@ -530,22 +443,14 @@ async function main(): Promise<void> {
   const assembled = assemble(startStore, reads, found, pairStores, isSeen);
   const { tallies, marked } = assembled;
   const used = withUsedBy(ctx.root, reads, assembled, seen);
-  const callers = placeLookup(lookup, used.sections);
-  const sections = callers?.text ? [...used.sections, callers.text] : used.sections;
-  const block = excerptBlock(ctx.root, reads, seen, sections);
-  const shown = block ? [...sections, block.text] : sections;
+  const block = excerptBlock(ctx.root, reads, seen, used.sections);
+  const shown = block ? [...used.sections, block.text] : used.sections;
   if (shown.length > 0) {
-    markSeen(marks, [
-      ...marked.map((r) => r.abs),
-      ...used.marks,
-      ...(callers?.shown ?? []).map((name) => SYMBOL_MARK + name),
-      ...(block ? [block.mark] : []),
-    ]);
+    markSeen(marks, [...marked.map((r) => r.abs), ...used.marks, ...(block ? [block.mark] : [])]);
     emitAdditionalContext("PostToolUse", shown.join(SEP));
     debugEvent("file-history", { paths: marked.map((r) => safePath(r.rel)) });
   }
   if (found.size > 0) recordTallies(payload, { root: ctx.root, store: startStore }, tallies);
-  if (callers) recordLookup(payload, ctx.root, callers);
 }
 
 await runAdvisoryHook("post-read", main);

@@ -73,6 +73,10 @@ describe("init → uninstall round-trip", () => {
       expect(fs.existsSync(path.join(root, ".crank/hooks", hook))).toBe(true);
     const codexHooks = JSON.parse(fs.readFileSync(path.join(root, ".codex/hooks.json"), "utf-8"));
     expect(codexHooks.hooks.PostToolUse[0].matcher).toBe("apply_patch");
+    expect(settings.hooks.PreToolUse[0].matcher).toBe("Edit|Write");
+    expect(settings.hooks.PreToolUse[0].hooks[0].command).toContain(".crank/hooks/pre-edit.ts");
+    expect(codexHooks.hooks.PreToolUse[0].matcher).toBe("apply_patch");
+    expect(codexHooks.hooks.PreToolUse[0].hooks[0].command).toContain(".crank/hooks/pre-edit.ts");
     expect(fs.existsSync(path.join(root, ".codex/config.toml"))).toBe(false);
     expect(fs.readFileSync(path.join(root, ".git/info/exclude"), "utf-8")).toContain(".crank/");
     // data dir

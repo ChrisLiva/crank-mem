@@ -191,40 +191,53 @@ function surfacedFollowThrough(lines: UsageLine[]): number | null {
   return share(pairCount(opened), pairCount(surfaced));
 }
 
-/** Searches grouped by normalized query, most run first. */
-type GraphQuestion = Line<"callers"> | Line<"callees"> | Line<"impact">;
+type EditResult = UsageMetrics["editFollowThrough"];
+type EditPair = { files: string[]; arm: EditResult["shown"]; followed: boolean };
 
-/** Whether a line is a command that asks the code graph about a symbol or file: callers, callees or impact. */
-function isGraphQuestion(l: UsageLine): l is GraphQuestion {
-  return l.channel === "callers" || l.channel === "callees" || l.channel === "impact";
+/** Whether `l` read or edited one of `files`: a file-history line naming it, or an edit-push on it. */
+function touchesFile(l: UsageLine, files: string[]): boolean {
+  if (l.channel === "edit-push") return l.path !== null && files.includes(l.path);
+  if (l.channel !== "file-history") return false;
+  const named = [...l.shown.map((s) => s.path), ...l.empty, ...l.seen, ...l.cut];
+  return named.some((p) => files.includes(p));
 }
 
-/** The share of a Claude agent's symbol questions put to the code graph: graph questions over those plus symbol lookups. */
-function graphShare(lines: UsageLine[]): number | null {
-  const claude = lines.filter((l) => l.agent === "claude");
-  const asked = claude.filter(isGraphQuestion).length;
-  return share(asked, asked + ofChannel(claude, "symbol-lookup").length);
+/** The pairs `l` opens: each pushed or withheld symbol with a file, once per session, path and name. */
+function openedPairs(l: Line<"edit-push">, counted: Set<string>, result: EditResult): EditPair[] {
+  const pairs: EditPair[] = [];
+  for (const s of l.symbols) {
+    const key = `${l.session}\0${l.path}\0${s.name}`;
+    if (s.arm === null || s.files.length === 0 || counted.has(key)) continue;
+    counted.add(key);
+    result[s.arm].symbols++;
+    pairs.push({ files: s.files, arm: result[s.arm], followed: false });
+  }
+  return pairs;
 }
 
-/** The names among `shown` that a line asks the graph about: its symbol as typed, bare or as the last part of a qualified name. */
-function askedNames(l: UsageLine, shown: Set<string> | undefined): string[] {
-  if (!shown || !isGraphQuestion(l) || l.symbol === null) return [];
-  const symbol = l.symbol;
-  return [...shown].filter((name) => symbol === name || symbol.endsWith(`.${name}`));
-}
-
-/** The share of distinct (session, name) pairs shown a callers line that a later graph question in the session asked about. */
-function symbolFollowThrough(lines: UsageLine[]): number | null {
-  const shown = new Map<string, Set<string>>();
-  const asked = new Map<string, Set<string>>();
+/** Of the symbols an edit push showed or withheld in Claude sessions, how many a later line of the same session read or edited a file of. */
+export function editFollowThrough(lines: UsageLine[]): EditResult {
+  const result: EditResult = {
+    shown: { symbols: 0, followed: 0 },
+    silent: { symbols: 0, followed: 0 },
+  };
+  const pairsOf = new Map<string, EditPair[]>();
+  const counted = new Set<string>();
   for (const l of lines) {
     if (l.agent !== "claude" || l.session === null) continue;
-    for (const name of askedNames(l, shown.get(l.session))) addId(asked, l.session, name);
-    for (const name of l.channel === "symbol-lookup" ? l.shown : []) addId(shown, l.session, name);
+    const pairs = pairsOf.get(l.session) ?? [];
+    for (const pair of pairs) {
+      if (pair.followed || !touchesFile(l, pair.files)) continue;
+      pair.followed = true;
+      pair.arm.followed++;
+    }
+    if (l.channel === "edit-push") pairs.push(...openedPairs(l, counted, result));
+    pairsOf.set(l.session, pairs);
   }
-  return share(pairCount(asked), pairCount(shown));
+  return result;
 }
 
+/** Searches grouped by normalized query, most run first. */
 function topQueries(searches: Line<"search">[]): UsageMetrics["topQueries"] {
   const groups = new Map<string, Line<"search">[]>();
   for (const s of searches) {
@@ -291,8 +304,7 @@ export function usageMetrics(events: UsageLine[], opts: MetricsOptions): UsageMe
     followThrough: followed,
     recallReach: recallReach(lines),
     surfacedFollowThrough: surfacedFollowThrough(lines),
-    graphShare: graphShare(lines),
-    symbolFollowThrough: symbolFollowThrough(lines),
+    editFollowThrough: editFollowThrough(lines),
     topQueries: queries,
     surfaced,
     neverSurfacedShare: share(opts.observationCount - titles.size, opts.observationCount),

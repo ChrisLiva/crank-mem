@@ -244,7 +244,7 @@ export const USAGE_CHANNELS = [
   "session-start",
   "subagent-start",
   "file-history",
-  "symbol-lookup",
+  "edit-push",
   "search",
   "timeline",
   "get",
@@ -265,10 +265,11 @@ export type UsageMetrics = {
   followThrough: number | null;
   recallReach: number | null;
   surfacedFollowThrough: number | null;
-  /** Callers, callees and impact commands over those commands plus symbol lookups. */
-  graphShare: number | null;
-  /** The share of symbols shown a callers line that the session then asked the graph about. */
-  symbolFollowThrough: number | null;
+  /** Symbols an edit push showed or withheld, and how many of them the session then read or edited a file of. */
+  editFollowThrough: {
+    shown: { symbols: number; followed: number };
+    silent: { symbols: number; followed: number };
+  };
   topQueries: {
     query: string;
     count: number;

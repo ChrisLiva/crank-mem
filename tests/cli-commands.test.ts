@@ -542,7 +542,7 @@ describe("stats: codex wiring", () => {
     );
     const run = cliWithCodexHome(codexHome, root, "stats");
     expect(run.status).toBe(0);
-    expect(run.stdout).toContain("codex hook trust: 0 of 2 hashes current, 1 stale, 1 missing");
+    expect(run.stdout).toContain("codex hook trust: 0 of 3 hashes current, 1 stale, 2 missing");
     expect(run.stdout).toContain("open codex once in this project and accept the hooks review");
     expect(run.stdout).not.toContain("codex project:");
     expect(run.stdout).not.toContain("--codex-trust write");
@@ -556,7 +556,7 @@ describe("stats: codex wiring", () => {
       entries.map((e) => `[hooks.state."${e.key}"]\ntrusted_hash = "${e.hash}"\n`).join("\n"),
     );
     const run = cliWithCodexHome(codexHome, root, "stats");
-    expect(run.stdout).toContain("codex hook trust: 2 of 2 hashes current\n");
+    expect(run.stdout).toContain("codex hook trust: 3 of 3 hashes current\n");
     expect(run.stdout).toContain("codex sessions:   no root threads since install");
     expect(run.stdout).toContain("no exact-path trust_level");
     expect(run.stdout).not.toContain("untrusted");

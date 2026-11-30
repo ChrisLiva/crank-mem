@@ -32,7 +32,7 @@ const KINDS: { key: string; label: string; color: string; channels: UsageChannel
     key: "injected",
     label: "Injected",
     color: "var(--series-1)",
-    channels: ["session-start", "subagent-start", "file-history", "symbol-lookup"],
+    channels: ["session-start", "subagent-start", "file-history", "edit-push"],
   },
   {
     key: "recall",
@@ -160,23 +160,31 @@ export function UsageView({
 
 const STAT_GRID = "grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7";
 
-/** The recall figures, then the code graph's in a grid of their own on the same columns. */
 function Shares({ metrics: m }: { metrics: UsageMetrics }) {
   return (
     <div className="grid gap-3">
       <RecallShares metrics={m} />
-      <div className={STAT_GRID}>
-        <Stat
-          label="Graph share"
-          value={percent(m.graphShare)}
-          detail="symbol questions put to the code graph"
-        />
-        <Stat
-          label="Symbol follow-through"
-          value={percent(m.symbolFollowThrough)}
-          detail="shown symbols the agent then asked about"
-        />
-      </div>
+      <EditShares metrics={m} />
+    </div>
+  );
+}
+
+function EditShares({ metrics: m }: { metrics: UsageMetrics }) {
+  const { shown, silent } = m.editFollowThrough;
+  const share = (arm: { symbols: number; followed: number }) =>
+    percent(arm.symbols === 0 ? null : arm.followed / arm.symbols);
+  return (
+    <div className={STAT_GRID}>
+      <Stat
+        label="Edit follow-through"
+        value={share(shown)}
+        detail={`${shown.symbols.toLocaleString()} pushed symbols`}
+      />
+      <Stat
+        label="Silent arm"
+        value={share(silent)}
+        detail={`${silent.symbols.toLocaleString()} withheld symbols`}
+      />
     </div>
   );
 }

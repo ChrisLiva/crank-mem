@@ -97,7 +97,7 @@ Requires bun, or node >= 23.6 (runs TypeScript directly).
 - `crank-mem unfold <file> <symbol|line>` — print one symbol in full with line numbers and its doc comment, by bare or qualified name or by any line inside it; every match prints
 - `crank-mem callers [<file>] <symbol>` — list the call sites of a symbol, grouped by file with the calling symbol and the source line, then the sites that name it with no single definition; a call resolved by name rather than by import is marked `(inferred)`
 - `crank-mem callees [<file>] <symbol>` — list the calls made inside a symbol, grouped by the file defining each callee, then the calls with no single definition
-- `crank-mem impact [<file>] <symbol>` — the callers of a symbol, their callers and so on as a tree (`--depth` 1 to 3, default 2); given only a file, each of its symbols with callers, then the files importing it
+- `crank-mem impact [<file>] <symbol>` — the callers of a symbol, their callers and so on as a tree (`--depth` 1 to 3, default 2); given only a file, each of its symbols with callers, then the files importing it and the files that change with it
 - `crank-mem anatomy [<dir>]` — one entry per indexed file under the directory, in path order, with its description, token count and top-level symbols; a long listing ends with a `--from <path>` command for the next page
 - `crank-mem restore-memory [<file>]` — put a `memory.db` snapshot back: the named file, or the newest one in `.crank/backups/memory/`. It checks the snapshot's integrity and schema version, saves the current store as a snapshot first so the restore can be undone, then migrates the restored store to this version
 - `crank-mem setup` — install crank-mem's packages, build the dashboard into `dashboard/dist/`, and download the local search model into `~/.crank/models`; an installed copy installs only production packages and skips the dashboard build, since its release ships one
@@ -118,7 +118,7 @@ consolidation removed or replaced, each with its reason; never injected),
 plus `backups/cerebrum/`: the last 5 copies of cerebrum.md, taken before each
 consolidation edit and before an upgrade replaces the 0.8.1 template preamble, and `backups/memory/`: the daily snapshots of
 `memory.db`), `usage.jsonl` (the always-on usage log, kept out of git: one line
-per session start, subagent start and file read the hooks handle, and per
+per session start, subagent start, file read and edit of an indexed file the hooks handle, and per
 `search`, `timeline`, `get`, `outline`, `unfold`, `callers`, `callees`, `impact` and `anatomy` run; at 4 MiB it rotates
 to `usage.1.jsonl`, replacing the older one). A `journal.md` from an earlier
 release stays on disk, but nothing reads or writes it.
@@ -138,6 +138,24 @@ preferences and the newest memory bullets, a pointer to `cerebrum.md`, a
 pointer to `crank-mem outline` and `unfold`, and, when the project has a
 readable `memory.db` or digests are running, a recall pointer to
 `crank-mem search`, `timeline` and `get`; custom and plugin agents get nothing. The parent session does not see it. See ADR 0007.
+
+### Edit push
+
+Before a Claude `Edit` or `Write` or a Codex `apply_patch` changes a function,
+method or class that the code graph knows, the `PreToolUse` hook `pre-edit.ts`
+shows the agent the symbol's callers, the test files that cover it and, for an
+rpc or table provider, the lines that consume it. It shows
+each symbol once per agent per session, at most 3 symbols per tool call and 1,024 bytes each,
+and stays silent for a new file, a file the graph has not parsed yet or a graph
+that stays locked past 200 ms. Half the symbols, chosen by a hash of the
+session, stay silent so the dashboard's Usage view can compare what agents do
+next with and without the push; every edit of an indexed file records one
+`edit-push` line in `usage.jsonl` either way. Codex hashes the `PreToolUse`
+command like any other hook, so the first `crank-mem upgrade` that wires it
+makes Codex ask for a hooks review: open codex in the project and accept it. See
+ADR 0019. In a linked worktree checkout it shows only when the file's bytes
+equal the main checkout's parsed file, because the code graph describes the main
+checkout.
 
 ### Digests
 

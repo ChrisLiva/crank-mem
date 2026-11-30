@@ -764,6 +764,84 @@ describe("impact", () => {
     );
   });
 
+  test("a file lists the files that change with it", () => {
+    const start = (root: string, env?: Record<string, string>) =>
+      runHook(
+        "src/hooks/session-start.ts",
+        JSON.stringify(claudeSessionStart(root)),
+        undefined,
+        env,
+      );
+    const repo = () => {
+      const root = makeCrankProject({});
+      git(root, "init", "-q");
+      gitCommit(root, "init");
+      let n = 0;
+      return {
+        root,
+        commit: (...files: string[]) => {
+          n++;
+          for (const file of files) {
+            fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+            fs.writeFileSync(path.join(root, file), `export const v${n} = ${n};\n`);
+          }
+          gitCommit(root, `commit ${n}`);
+        },
+      };
+    };
+    const { root, commit } = repo();
+    for (let i = 0; i < 3; i++) commit("a.ts", "b.ts");
+    for (let i = 0; i < 2; i++) commit("a.ts", "c.ts");
+    commit("a.ts", "d.ts");
+    // Two bulk commits: counted, they would pair a.ts with every vendor file twice.
+    const vendor = Array.from({ length: 51 }, (_, i) => `vendor/v${i}.ts`);
+    for (let i = 0; i < 2; i++) commit("a.ts", ...vendor);
+    // Seven files share two commits each with hub.ts, so hub.ts keeps the five latest of them.
+    for (let i = 1; i <= 7; i++) for (let j = 0; j < 2; j++) commit("hub.ts", `h${i}.ts`);
+    expect(start(root).status).toBe(0);
+    expect(impact(root, "a.ts").stdout).toBe(
+      lines("a.ts", "Imported by: none", "Changes with:", "b.ts (3 commits)", "c.ts (2 commits)"),
+    );
+    expect(impact(root, "hub.ts").stdout).toBe(
+      lines(
+        "hub.ts",
+        "Imported by: none",
+        "Changes with:",
+        ...[7, 6, 5, 4, 3].map((i) => `h${i}.ts (2 commits)`),
+      ),
+    );
+    // A partner that is no longer indexed drops out.
+    fs.rmSync(path.join(root, "b.ts"));
+    expect(impact(root, "a.ts").stdout).toBe(
+      lines("a.ts", "Imported by: none", "Changes with:", "c.ts (2 commits)"),
+    );
+
+    // No git: no rows.
+    const bare = makeCrankProject({
+      "a.ts": "export const a = 1;\n",
+      "b.ts": "export const b = 1;\n",
+    });
+    expect(start(bare).status).toBe(0);
+    expect(impact(bare, "a.ts").stdout).toBe(lines("a.ts", "Imported by: none"));
+
+    // A git log slower than the 500 ms budget leaves no rows, and the hook still exits 0 quietly.
+    const slow = repo();
+    for (let i = 0; i < 3; i++) slow.commit("a.ts", "b.ts");
+    const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    const fake = tempDir("crank-slowgit-");
+    fs.writeFileSync(
+      path.join(fake, "git"),
+      `#!/bin/sh\n[ "$2" = log ] && sleep 2\nexec '${realGit}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const run = start(slow.root, { PATH: `${fake}:${process.env.PATH}` });
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe("crank-mem: injected project memory\n");
+    expect(impact(slow.root, "a.ts").stdout).toBe(lines("a.ts", "Imported by: none"));
+    expect(start(slow.root).status).toBe(0);
+    expect(impact(slow.root, "a.ts").stdout).toContain("Changes with:\nb.ts (3 commits)\n");
+  });
+
   test("a symbol reached twice prints its callers once and later says where", () => {
     const root = makeCrankProject({
       "src/diamond.ts": [

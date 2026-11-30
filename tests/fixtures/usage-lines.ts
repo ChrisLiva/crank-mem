@@ -42,6 +42,7 @@ export const CHANNELS = [
   "anatomy",
   "callees",
   "callers",
+  "edit-push",
   "file-history",
   "get",
   "impact",
@@ -49,7 +50,6 @@ export const CHANNELS = [
   "search",
   "session-start",
   "subagent-start",
-  "symbol-lookup",
   "timeline",
   "unfold",
 ];
