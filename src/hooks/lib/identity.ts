@@ -12,18 +12,11 @@ import { crankHome, ensureCrankHome } from "./user-state.ts";
 // A project's id: the first-parent root commit of its repository, so every clone of one repo
 // shares it, plus the install's path under the repo top for a nested install.
 
-// `config.ts` holds the check, since `loadConfig` applies it and this module imports `owner.ts`.
-/** @public */
-export { isProjectId };
-
 const COMMIT = /^[0-9a-f]{7,40}$/;
 // A first-parent walk to the root costs more than a churn probe on a long history.
 const ROOT_TIMEOUT_MS = 5000;
 
-/**
- * A commit hash as git prints it, full or abbreviated; the one check before a commit reaches git.
- * @public
- */
+/** A commit hash as git prints it, full or abbreviated; the one check before a commit reaches git. */
 export function isCommit(s: unknown): s is string {
   return typeof s === "string" && COMMIT.test(s);
 }

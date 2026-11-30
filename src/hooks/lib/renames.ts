@@ -12,8 +12,7 @@ import { transaction } from "./transaction.ts";
 // was anchored to, so a path read from stored memory can be followed to the name it has now. The
 // graph job fills it; the hooks and the daemon only read `meta` to learn that a fill is due.
 
-/** @public */
-export const RENAME_ROWS_CAP = 10_000;
+const RENAME_ROWS_CAP = 10_000;
 
 const HEAD_KEY = "renames.head";
 const TRIED_KEY = "renames.tried";
