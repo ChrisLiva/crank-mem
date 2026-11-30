@@ -1,7 +1,9 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
-import { runGit } from "./activity.ts";
-import { isProjectId } from "./config.ts";
+import type * as sqlite from "node:sqlite";
+import { readChurn, runGit } from "./activity.ts";
+import { readCodeDb } from "./code-db.ts";
+import { CRANK_DIR, isProjectId, loadConfig, type CrankConfig } from "./config.ts";
 import { gitEntry } from "./owner.ts";
 
 // A project's id: the first-parent root commit of its repository, so every clone of one repo
@@ -52,4 +54,34 @@ export function computeProjectId(
   const rel = prefix.stdout.trim().replace(/\/$/, "");
   const id = rel ? `${sha}:${rel}` : sha;
   return isProjectId(id) ? { id, localOnly: false } : { unavailable: "path holds a colon" };
+}
+
+const IDENTITY_HEAD = "identity.head";
+
+/**
+ * True when the project has no id, `code.db` holds a churn HEAD, and that HEAD is not the one the
+ * last id attempt saw: a commit has landed since, so computing the id may now succeed. Reads only,
+ * so the daemon can ask it without spawning git.
+ */
+export function identityDue(root: string, config?: CrankConfig): boolean {
+  if ((config ?? loadConfig(path.join(root, CRANK_DIR))).id !== "") return false;
+  return readCodeDb(root, (db) => {
+    if (!db) return false;
+    const head = readChurn(db)?.head;
+    return head !== undefined && head !== identityHead(db);
+  });
+}
+
+function identityHead(db: sqlite.DatabaseSync): string | undefined {
+  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(IDENTITY_HEAD) as
+    | { value: string }
+    | undefined;
+  return row?.value;
+}
+
+/** Records the churn HEAD an id attempt ran at, so `identityDue` waits for the next commit. */
+export function recordIdentityHead(db: sqlite.DatabaseSync): void {
+  const head = readChurn(db)?.head;
+  if (head === undefined) return;
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(IDENTITY_HEAD, head);
 }

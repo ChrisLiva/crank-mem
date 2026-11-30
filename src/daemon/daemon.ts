@@ -20,6 +20,7 @@ import {
   readJsonObject,
 } from "../hooks/lib/config.ts";
 import { GRAPH_READ_BUSY_MS, openCodeDb, pendingCount } from "../hooks/lib/code-db.ts";
+import { identityDue } from "../hooks/lib/identity.ts";
 import { CEREBRUM_FILE } from "../hooks/lib/cerebrum-files.ts";
 import { trySteal } from "../hooks/lib/lock.ts";
 import { readStoreSync } from "../hooks/lib/memory.ts";
@@ -256,12 +257,13 @@ class Daemon {
     this.startChild(toolRoot(), argv, () => {});
   }
 
-  /** Start `graph-job` for the first installed store whose code.db has pending files and no hold. */
+  /** Start `graph-job` for the first installed store with no hold whose code.db has pending files or whose project id waits on a new commit. */
   private startGraph(): void {
     const now = Date.now();
     for (const { root } of installedStores()) {
       const key = `graph:${root}`;
-      if ((this.holds.get(key)?.untilMs ?? 0) > now || !hasPending(root)) continue;
+      if ((this.holds.get(key)?.untilMs ?? 0) > now || !(hasPending(root) || identityDue(root)))
+        continue;
       this.startChild(REPO_ROOT, ["graph-job", root], (code) => this.settle(key, code));
       return;
     }

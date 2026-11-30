@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { COMMANDS } from "./commands.ts";
-import { CRANK_DIR, loadConfig, type CrankConfig } from "../hooks/lib/config.ts";
+import { CRANK_DIR, loadConfig, saveConfig, type CrankConfig } from "../hooks/lib/config.ts";
 import {
   clearDerivedFacts,
   deleteCodeDb,
@@ -17,6 +17,7 @@ import {
 } from "../hooks/lib/code-db.ts";
 import { fileContracts, type ContractRow } from "../hooks/lib/contracts.ts";
 import { fileLinks, type FileLinks } from "../hooks/lib/imports.ts";
+import { computeProjectId, recordIdentityHead } from "../hooks/lib/identity.ts";
 import { isInstalled } from "../hooks/lib/owner.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { rank } from "../hooks/lib/scanner.ts";
@@ -310,6 +311,19 @@ function prepareWriter(db: sqlite.DatabaseSync): Writer {
   };
 }
 
+/** Saves the churn HEAD this run's id attempt saw; a store that stays busy keeps the project due for the next run. */
+function noteIdentityHead(root: string): void {
+  const opened = openCodeDb(root, "write", DEFAULT_BUSY_MS);
+  if (opened.status !== "open" || !opened.db) return;
+  try {
+    recordIdentityHead(opened.db);
+  } catch (err) {
+    if (!isBusy(err)) throw err;
+  } finally {
+    opened.db.close();
+  }
+}
+
 /** `crank-mem graph-job <root>` (internal: the daemon runs it): refresh the project's code.db for `GRAPH_JOB_MS`. */
 export async function run(args: string[]): Promise<number> {
   const root = args[0];
@@ -319,9 +333,18 @@ export async function run(args: string[]): Promise<number> {
   }
   // A project uninstalled since the daemon looked has no graph to keep; a refresh would recreate it.
   if (!isInstalled(root)) return 0;
-  const refreshed = await refreshGraph(root, loadConfig(path.join(root, CRANK_DIR)), {
+  const crankDir = path.join(root, CRANK_DIR);
+  const config = loadConfig(crankDir);
+  // Runs before the refresh: git's walk to the root commit waits on no write lock.
+  if (config.id === "") {
+    const computed = computeProjectId(root);
+    if ("id" in computed)
+      saveConfig(crankDir, { ...config, id: computed.id, local_only: computed.localOnly });
+  }
+  const refreshed = await refreshGraph(root, config, {
     deadlineMs: Date.now() + GRAPH_JOB_MS,
   });
+  if (refreshed.status === "open") noteIdentityHead(root);
   if (refreshed.status === "unreadable" || refreshed.status === "readonly") {
     console.error(`crank-mem: .crank/code.db is not readable (${refreshed.reason})`);
     return 1;

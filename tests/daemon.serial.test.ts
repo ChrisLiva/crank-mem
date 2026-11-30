@@ -6,6 +6,7 @@ import * as path from "node:path";
 import {
   REPO_ROOT,
   appendRecords,
+  buildGraph,
   digestProject,
   childEnv,
   git,
@@ -13,6 +14,7 @@ import {
   killDaemon,
   makeCrankHome,
   makeCrankProject,
+  makeProject,
   readDaemon,
   runCli,
   runHook,
@@ -1104,6 +1106,41 @@ describe("daemon graph jobs", () => {
     expect(run.stdout).toContain("  - Beta (");
     expect(run.stdout).not.toContain("(symbols pending)");
   }, 40_000);
+
+  test("a project inited before its first commit gets its id from the graph job after a commit", async () => {
+    const e = setup();
+    stopDigests(e.home);
+    const { root: made, codexHome } = makeProject();
+    const root = fs.realpathSync(made);
+    temps.push(root, codexHome);
+    const init = runCli(root, ["init", "--yes", "--git", "exclude", "--codex", "skip"], {
+      ...e.env,
+      CODEX_HOME: codexHome,
+    });
+    expect(init.status).toBe(0);
+    const configId = (): unknown =>
+      JSON.parse(fs.readFileSync(path.join(root, ".crank/config.json"), "utf-8")).id;
+    expect(configId()).toBeUndefined();
+    // Nothing is pending, so only the missing id can start the graph job.
+    buildGraph(root);
+    expect(pending(root)).toBe(0);
+
+    gitCommit(root, "initial");
+    const start = runHook(
+      "src/hooks/session-start.ts",
+      JSON.stringify(claudeSessionStart(root)),
+      root,
+      e.env,
+    );
+    expect(start.status).toBe(0);
+    fs.rmSync(path.join(e.home, STOP_FILE));
+    const d = daemon(GRAPH_IDLE, e);
+    // A daemon that kept starting graph jobs for a settled id would never idle out.
+    expect(await within(d.exited, 10_000)).toBe(0);
+    expect(configId()).toBe(
+      git(root, "rev-list", "--max-parents=0", "--first-parent", "HEAD").trim(),
+    );
+  }, 30_000);
 
   test("a stop state keeps the daemon from parsing and ends it", async () => {
     const e = setup();

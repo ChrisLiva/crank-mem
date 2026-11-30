@@ -10,6 +10,7 @@ import {
 } from "./lib/hook-io.ts";
 import { errorMessage, type CrankConfig } from "./lib/config.ts";
 import { openCodeDb, pendingCount, refreshFileFacts } from "./lib/code-db.ts";
+import { identityDue } from "./lib/identity.ts";
 import { writeActivity } from "./lib/activity.ts";
 import { ensureDaemon, transcriptStem } from "./lib/spool.ts";
 import { MAIN_AGENT, readStopState, seenFile } from "./lib/user-state.ts";
@@ -53,7 +54,8 @@ function writeGraph(root: string, config: CrankConfig, deadlineMs: number): stri
       const refresh = refreshFileFacts(root, config, opened.db, deadlineMs);
       writeActivity(opened.db, root, config);
       debugEvent("graph-refresh", { ...refresh });
-      if (pendingCount(opened.db) > 0 && readStopState() === null) ensureDaemon(config);
+      if ((pendingCount(opened.db) > 0 || identityDue(root, config)) && readStopState() === null)
+        ensureDaemon(config);
       return refresh.partial ? STALENESS_NOTE : null;
     } finally {
       opened.db.close();
