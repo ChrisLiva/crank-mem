@@ -13,9 +13,16 @@ export interface PatchOp {
 
 const HEADER = /^\*\*\* (Add|Update|Delete) File: (.+)$/;
 const MOVE = /^\*\*\* Move to: (.+)$/;
+const END_OF_FILE = "*** End of File";
+const END_PATCH = "*** End Patch";
 
 /** Adds a patch body line to `update`'s hunks and returns the hunk left open. */
 function addBodyLine(update: PatchOp, open: string[] | null, line: string): string[] | null {
+  if (line === END_OF_FILE) return null;
+  if (line === "") {
+    open?.push("");
+    return open;
+  }
   const opens = line.startsWith("@@");
   const text = line.startsWith(" ") || line.startsWith("-");
   if (!opens && !text) return open;
@@ -33,7 +40,10 @@ export function parseApplyPatch(patchText: string): PatchOp[] {
   const ops: PatchOp[] = [];
   let update: PatchOp | null = null;
   let hunk: string[] | null = null;
-  for (const line of patchText.split("\n")) {
+  const lines = patchText.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  for (const line of lines) {
+    if (line === END_PATCH) break;
     const header = HEADER.exec(line);
     if (header) {
       const kind = header[1]!.toLowerCase() as PatchOp["kind"];

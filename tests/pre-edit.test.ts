@@ -369,6 +369,8 @@ describe("pre-edit push", () => {
       "src/p.ts":
         "export function alpha(): number {\n  return 1;\n}\nexport function beta(): number {\n  return 2;\n}\n",
       "src/q.ts": "export function gamma(): number {\n  return 3;\n}\n",
+      "src/gap.ts": "export function gap(): number {\n  const g = 1;\n\n  return g;\n}\n",
+      "src/use-gap.ts": `import { gap } from "./gap";\nexport function useGap() {\n  gap();\n}\n`,
       "src/use.ts": `import { alpha, beta } from "./p";\nimport { gamma } from "./q";\nexport function use() {\n  alpha();\n  beta();\n  gamma();\n}\n`,
     });
     const alpha =
@@ -434,6 +436,18 @@ describe("pre-edit push", () => {
       skip: "no-old-text",
       symbols: [],
     });
+
+    const gapHunk =
+      " export function gap(): number {\n   const g = 1;\n\n-  return g;\n+  return g + 1;\n }";
+    const blank = patch(root, makeCrankHome(), wrap(update("src/gap.ts", gapHunk)));
+    expect(pushes(root).at(-1)).toMatchObject({
+      path: "src/gap.ts",
+      skip: null,
+      symbols: [{ name: "gap", arm: "shown", skip: null }],
+    });
+    expect(hookContext(blank, "PreToolUse")).toBe(
+      "Editing gap (src/gap.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/use-gap.ts:3 useGap",
+    );
 
     const count = pushes(root).length;
     const added = patch(
