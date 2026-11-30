@@ -295,3 +295,60 @@ describe("durable memory anchors, stage 2", () => {
     expect(after.stderr).toBe(fresh.stderr);
   }, 30_000);
 });
+
+describe("durable memory anchors, stage 3", () => {
+  test("stage 3: a second clone follows a symbol anchor through a rename and marks it unresolved once the symbol is gone", () => {
+    const pad = Array.from({ length: 12 }, (_, i) => `export const line${i} = ${i};\n`).join("");
+    const root = digestProject();
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/a.ts"), `export function run() {}\n${pad}`);
+    git(root, "init", "-q", "-b", "main");
+    fs.appendFileSync(path.join(root, ".git/info/exclude"), ".crank/\n");
+    gitCommit(root, "initial");
+    expect(runCli(root, ["scan"]).status).toBe(0);
+
+    // A digest of a session on that commit names the symbol it touched.
+    const named = digestWith("Run observed");
+    named.observations[0]!.files_read = ["src/a.ts"];
+    named.observations[0]!.files_modified = [];
+    named.observations[0]!.symbols = [{ file: "src/a.ts", name: "run" }];
+    expect(journey(root, [{ lines: okStream(named) }], { hooks: true }).job.status).toBe(0);
+    const id = /^#(\d+) /m.exec(search(root, "Run observed"))?.[1];
+    expect(id).toBeDefined();
+    expect(runCli(root, ["get", id!]).stdout).toContain("\nsymbols:\n  src/a.ts → run\n");
+
+    const clone = secondClone(root);
+    stopDigests(clone.home);
+    fs.appendFileSync(path.join(clone.root, ".git/info/exclude"), ".crank/\n");
+    const env = { CRANK_HOME: clone.home };
+    const symbols = () => {
+      const got = runCli(clone.root, ["get", id!], env);
+      expect(got.status).toBe(0);
+      return got.stdout.split("\nsymbols:\n")[1]?.split("\n")[0];
+    };
+    /** A commit, one hook run to write the churn head, then the graph job that fills renames and parses. */
+    const commitAndParse = (message: string) => {
+      gitCommit(clone.root, message);
+      expect(
+        runHook(
+          "src/hooks/session-start.ts",
+          JSON.stringify(claudeSessionStart(clone.root)),
+          clone.root,
+          env,
+        ).status,
+      ).toBe(0);
+      expect(runCli(clone.root, ["graph-job", clone.root], env).status).toBe(0);
+    };
+
+    // Nothing parsed yet in the clone: the anchor prints as stored, with no verdict.
+    expect(symbols()).toBe("  src/a.ts → run");
+
+    git(clone.root, "mv", "src/a.ts", "src/b.ts");
+    commitAndParse("rename a to b");
+    expect(symbols()).toBe("  src/b.ts → run");
+
+    fs.writeFileSync(path.join(clone.root, "src/b.ts"), `export function other() {}\n${pad}`);
+    commitAndParse("drop run");
+    expect(symbols()).toBe("  src/b.ts → run (unresolved)");
+  }, 30_000);
+});
