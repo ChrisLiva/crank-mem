@@ -15,7 +15,7 @@ export interface FileLinks {
   namespaces?: { declares?: string[]; uses?: string[] };
 }
 
-const TS_JS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+export const TS_JS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
 // A quoted specifier after `from` (import or export, on any line of a
 // multi-line one), after a bare `import`, or inside `require(` / `import(`,

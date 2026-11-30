@@ -3,7 +3,7 @@ import type * as sqlite from "node:sqlite";
 import type { SymbolRow } from "./code-graph.ts";
 import { pendingCount, readCodeDb } from "./code-db.ts";
 import { storeLinks } from "./citations.ts";
-import { braceNames, resolveTsJs, TS_JS_NAMED } from "./imports.ts";
+import { braceNames, resolveTsJs, TS_JS_EXTENSIONS, TS_JS_NAMED } from "./imports.ts";
 import { byCodeUnit, TEST_PATH } from "./indexable.ts";
 import { projectName } from "./owner.ts";
 import { installedStores } from "./registry.ts";
@@ -47,7 +47,6 @@ const GO_PROCEDURE = /\b\w+Procedure\s*=\s*"\/([\w.]+\/\w+)"/;
 const GENERATED_SERVICE = /@generated from service ([\w.]+)/;
 const EXPORT_CONST = /^\s*export\s+const\s+([\w$]+)/;
 const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*)/;
-const TS_JS_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]);
 
 type EnclosingSymbol = { qualified: string; start: number; end: number };
 
@@ -237,7 +236,7 @@ export function fileContracts(
   if (ext === ".go") return goContracts(relPath, lines);
   if (ext === ".py") return pythonContracts(relPath, lines, symbols);
   if (ext === ".sql") return sqlContracts(relPath, lines);
-  if (!TS_JS_EXTENSIONS.has(ext)) return [];
+  if (!TS_JS_EXTENSIONS.includes(ext)) return [];
   return [
     ...clientContracts(relPath, lines),
     ...usesContracts(rootDir, relPath, content, lines, symbols),
