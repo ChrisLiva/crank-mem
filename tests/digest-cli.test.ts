@@ -38,8 +38,9 @@ function readConfig(root: string): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(root, ".crank/config.json"), "utf-8"));
 }
 
-function localConfigPath(root: string): string {
-  return path.join(root, ".crank/config.local.json");
+function localConfig(root: string): Record<string, unknown> {
+  const file = path.join(root, ".crank/config.local.json");
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")) : {};
 }
 
 const ON = "crank-mem: digests on. They run on your Claude login through `claude -p`.\n";
@@ -52,17 +53,18 @@ describe("digest on|off", () => {
     const root = initedCopy();
     const shared = fs.readFileSync(path.join(root, ".crank/config.json"));
     expect("digest" in readConfig(root)).toBe(false);
-    expect(fs.existsSync(localConfigPath(root))).toBe(false);
+    const local = localConfig(root);
+    expect("digest" in local).toBe(false);
     const on = runCli(root, ["digest", "on"], { CRANK_HOME: makeCrankHome() });
     expect(on.status).toBe(0);
     expect(on.stdout).toBe(ON);
     expect(on.stderr).toBe(NOT_READY);
-    expect(JSON.parse(fs.readFileSync(localConfigPath(root), "utf-8"))).toEqual({ digest: true });
+    expect(localConfig(root)).toEqual({ ...local, digest: true });
     expect(fs.readFileSync(path.join(root, ".crank/config.json")).equals(shared)).toBe(true);
     const off = runCli(root, ["digest", "off"]);
     expect(off.status).toBe(0);
     expect(off.stdout).toBe(OFF);
-    expect(fs.existsSync(localConfigPath(root))).toBe(false);
+    expect(localConfig(root)).toEqual(local);
     expect(fs.readFileSync(path.join(root, ".crank/config.json")).equals(shared)).toBe(true);
 
     // From a subdirectory the same flip lands at the project root and leaves the store alone.
@@ -72,10 +74,10 @@ describe("digest on|off", () => {
     const bytes = Buffer.from([0, 1, 2, 0xff, 0xfe, 0x53, 0x51, 0x4c]);
     fs.writeFileSync(db, bytes);
     expect(runCli(sub, ["digest", "on"]).stdout).toBe(ON);
-    expect(JSON.parse(fs.readFileSync(localConfigPath(root), "utf-8"))).toEqual({ digest: true });
+    expect(localConfig(root)).toEqual({ ...local, digest: true });
     expect(fs.existsSync(path.join(sub, ".crank"))).toBe(false);
     expect(runCli(sub, ["digest", "off"]).stdout).toBe(OFF);
-    expect(fs.existsSync(localConfigPath(root))).toBe(false);
+    expect(localConfig(root)).toEqual(local);
     expect(fs.readFileSync(path.join(root, ".crank/config.json")).equals(shared)).toBe(true);
     expect(fs.readFileSync(db).equals(bytes)).toBe(true);
   });
@@ -174,14 +176,14 @@ describe("sessions from before digests were on", () => {
     const on = runCli(root, ["init", "--yes", "--codex", "skip", "--digest", "on"], env);
     expect(on.status).toBe(0);
     expect(on.stdout).toContain(ON + QUEUED(1));
-    expect(JSON.parse(fs.readFileSync(localConfigPath(root), "utf-8"))).toEqual({ digest: true });
+    expect(localConfig(root).digest).toBe(true);
     expect(spoolFiles(home)).toEqual(["before-init.json"]);
 
     const plain = makeProject();
     const off = runCli(plain.root, ["init", "--yes", "--codex", "skip"]);
     expect(off.status).toBe(0);
     expect(off.stdout).toContain("crank-mem digest on");
-    expect(fs.existsSync(localConfigPath(plain.root))).toBe(false);
+    expect("digest" in localConfig(plain.root)).toBe(false);
 
     const bad = runCli(makeProject().root, ["init", "--yes", "--digest", "maybe"]);
     expect(bad.status).toBe(1);
