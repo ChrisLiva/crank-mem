@@ -1133,6 +1133,47 @@ describe("consolidation maintains preferences.md", () => {
     expect(prefsBackups(home).length).toBe(2);
   }, 60_000);
 
+  test("an add or replace into preferences.md must name a sent proposal; a remove of a [U<n>] bullet needs none", () => {
+    const { root, a } = project();
+    const home = makeCrankHome();
+    const prefs = path.join(home, "preferences.md");
+    const SECOND = "**Second**: replies end with a summary line";
+    fs.writeFileSync(prefs, `${PLANTED}- ${SECOND} (2026-11-02)\n`);
+    const j = run(
+      root,
+      a,
+      [{ kind: "user_preference", bullet: TERSE }],
+      [
+        accept(
+          [
+            { op: "add", heading: "user preferences", bullet: TABS },
+            {
+              op: "replace",
+              user_bullet_id: 1,
+              bullet: "**Verbosity**: answers stay short",
+              reason: "free-form",
+            },
+            { op: "add", heading: "user preferences", bullet: BRANCHES, proposal: 99 },
+            { op: "add", heading: "Memory", bullet: BRANCHES },
+            { op: "add", heading: "user preferences", bullet: TERSE, proposal: 1 },
+            { op: "remove", user_bullet_id: 2, reason: "stale" },
+          ],
+          [1],
+        ),
+      ],
+      { home },
+    );
+    const day = today();
+    expect(fs.readFileSync(prefs, "utf8")).toBe(`${PLANTED}- ${TERSE} (${day})\n`);
+    expect(fs.readFileSync(path.join(home, "preferences-archive.md"), "utf8")).toBe(
+      `# Preferences archive\n\n- ${SECOND} (2026-11-02)\n  - archived ${day}: stale\n`,
+    );
+    expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8")).toContain(
+      `- ${BRANCHES} (${day})`,
+    );
+    expect(stats(j)).toContain("\n  proposals:        0\n");
+  }, 30_000);
+
   test("with no preferences.md the request has no block, and an accepted add creates the file with its heading", () => {
     const { root, a } = project();
     const home = makeCrankHome();

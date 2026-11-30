@@ -224,7 +224,8 @@ and it appends each bullet it removes or replaces, with the reason, to
 The same run keeps the user's own preferences in `~/.crank/preferences.md`
 (`$CRANK_HOME`), one file for every project in that home: an edit that names the
 `user preferences` heading, or one of that file's bullets, writes there, after a
-copy to `~/.crank/backups/preferences/`, and a bullet it removes or replaces goes with its
+copy to `~/.crank/backups/preferences/`. An add or replace there must name a pending proposal
+sent to that run and is skipped otherwise, while a remove needs none; a bullet it removes or replaces goes with its
 reason to `~/.crank/preferences-archive.md`. Session start and subagent start show
 those bullets first, under `### User Preferences`, ahead of the project's
 `### Project Conventions`. The file never enters a repository, so a second
