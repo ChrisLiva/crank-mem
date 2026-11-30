@@ -376,6 +376,19 @@ export function importersOf(db: sqlite.DatabaseSync, file: string): string[] {
   ).map((row) => row.from_path);
 }
 
+/** The files that changed with `file` in recent commits, with the commits they shared, in rank order; a partner no longer indexed drops out. */
+export function changesWith(
+  db: sqlite.DatabaseSync,
+  file: string,
+): { path: string; shared: number }[] {
+  return db
+    .prepare(
+      `SELECT c.partner AS path, c.shared AS shared FROM cochange c
+       JOIN files f ON f.path = c.partner WHERE c.path = ? ORDER BY c.rank`,
+    )
+    .all(file) as { path: string; shared: number }[];
+}
+
 /** True when `files` holds the path parsed at exactly this size and mtime, so its rows describe the file on disk. */
 export function parsedAt(
   db: sqlite.DatabaseSync,

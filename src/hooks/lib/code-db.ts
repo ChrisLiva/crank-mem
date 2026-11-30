@@ -12,7 +12,7 @@ import type { GraphStatus } from "./wire.ts";
 // other-version file is deleted and rebuilt, never migrated.
 
 export const CODE_DB = "code.db";
-const CODE_SCHEMA_VERSION = 4;
+const CODE_SCHEMA_VERSION = 5;
 /** Files larger than this are never parsed. */
 export const PARSE_MAX_BYTES = 256 * 1024;
 
@@ -112,6 +112,13 @@ CREATE TABLE IF NOT EXISTS contracts (
   name TEXT NOT NULL,
   symbol TEXT,
   via TEXT
+);
+CREATE TABLE IF NOT EXISTS cochange (
+  path TEXT NOT NULL,
+  partner TEXT NOT NULL,
+  shared INTEGER NOT NULL,
+  rank INTEGER NOT NULL,
+  PRIMARY KEY (path, partner)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
@@ -278,11 +285,15 @@ export function clearDerivedFacts(db: sqlite.DatabaseSync, rel: string): void {
   }
 }
 
-/** Deletes each path's `files` row and its `symbols`, `imports`, `namespaces`, `calls` and `contracts` rows; the caller holds the transaction. */
+/** Deletes each path's `files` row, its `symbols`, `imports`, `namespaces`, `calls` and `contracts` rows, and the `cochange` rows naming it; the caller holds the transaction. */
 export function deletePaths(db: sqlite.DatabaseSync, paths: string[]): void {
   for (const rel of paths) clearDerivedFacts(db, rel);
   const del = db.prepare("DELETE FROM files WHERE path = ?");
-  for (const rel of paths) del.run(rel);
+  const delCochange = db.prepare("DELETE FROM cochange WHERE path = ? OR partner = ?");
+  for (const rel of paths) {
+    del.run(rel);
+    delCochange.run(rel, rel);
+  }
 }
 
 /** Writes one file's facts, keeping its write count, churn rank and parse stamp; the caller holds the transaction. */

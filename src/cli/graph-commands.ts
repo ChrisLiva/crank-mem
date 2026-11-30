@@ -4,6 +4,7 @@ import type * as sqlite from "node:sqlite";
 import {
   calleesOf,
   callersOf,
+  changesWith,
   findSymbols,
   IMPACT_DEFAULT_DEPTH,
   IMPACT_MAX_DEPTH,
@@ -537,7 +538,7 @@ function symbolImpact(
   };
 }
 
-/** The file, the callers of each symbol in it that has any, then the files importing it. */
+/** The file, the callers of each symbol in it that has any, the files importing it, then the files that change with it. */
 function fileImpact(
   db: sqlite.DatabaseSync,
   projectRoot: string,
@@ -556,9 +557,13 @@ function fileImpact(
       ({ root, consumers }) => root.children.length > 0 || root.shown || consumers.length > 0,
     );
   const importers = importersOf(db, file);
+  const partners = changesWith(db, file);
   const text =
     `${file}\n${roots.map(({ root, consumers }) => renderTree(root) + consumersBlock(consumers)).join("")}` +
-    (importers.length > 0 ? `Imported by:\n${importers.join("\n")}\n` : "Imported by: none\n");
+    (importers.length > 0 ? `Imported by:\n${importers.join("\n")}\n` : "Imported by: none\n") +
+    (partners.length > 0
+      ? `Changes with:\n${partners.map((p) => `${p.path} (${p.shared} commits)`).join("\n")}\n`
+      : "");
   const matches = roots.reduce(
     (sum, { root, consumers }) => sum + callerCount(root) + consumers.length,
     0,
