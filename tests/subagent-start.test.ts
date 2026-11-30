@@ -104,20 +104,24 @@ describe("subagent-start hook (black-box)", () => {
     expect(Buffer.byteLength(runningExcerpt, "utf-8")).toBeLessThanOrEqual(2048);
   });
 
-  test("user preferences lead the excerpt and the whole stays inside 2 KB", () => {
+  test("user preferences lead the excerpt and outlast the project's bullets inside 2 KB", () => {
     const root = makeCrankProject();
+    const bullet = (name: string, i: number) =>
+      `- **${name} ${i}**: ${"a clause carrying real detail ".repeat(6).trim()} (2026-10-0${i}).`;
+    // About 2.5 KB unbudgeted, so the cap must shed some of the project's bullets.
     writeCerebrum(
       root,
-      ["- **Tabs**: user wants tabs, not spaces (2026-10-01)."],
-      ["- **Build**: `make -j8` OOMs on CI; use `-j4` (2026-10-02)."],
+      [1, 2, 3].map((i) => bullet("Conv", i)),
+      [1, 2, 3].map((i) => bullet("Mem", i)),
     );
     const home = makeCrankHome();
     fs.writeFileSync(
       path.join(home, "preferences.md"),
       "## User Preferences\n\n" +
-        Array.from({ length: 12 }, (_, i) => `- Habit ${i}: answers stay short and plain`).join(
-          "\n",
-        ) +
+        Array.from(
+          { length: 12 },
+          (_, i) => `- Habit ${i}: ${"answers stay short and plain ".repeat(3).trim()}`,
+        ).join("\n") +
         "\n",
     );
     const run = runHook(HOOK, JSON.stringify(claudeSubagentStart(root, "Explore")), undefined, {
@@ -130,8 +134,10 @@ describe("subagent-start hook (black-box)", () => {
     expect(ctx.indexOf("### User Preferences")).toBeLessThan(
       ctx.indexOf("### Project Conventions"),
     );
+    expect(ctx).toContain("- Habit 0:");
     expect(ctx).toContain("- Habit 11:");
-    expect(ctx).toContain("- **Tabs**: user wants tabs");
+    expect(ctx).toContain("### Not shown (3 of 6;");
+    expect(ctx).not.toContain("- **Conv 1**");
   });
 
   test("injects the code pointer wherever the project root is found, and stays silent outside one", () => {

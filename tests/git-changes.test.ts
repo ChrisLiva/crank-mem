@@ -120,11 +120,22 @@ describe("git changes", () => {
     fs.writeFileSync(path.join(root, "a.ts"), "a2\n");
     gitCommitAt(root, "second", "2026-01-02T00:00:00Z");
     const second = git(root, "rev-parse", "HEAD").trim();
+    // A side branch's commit, newer than `second` and merged after `third`, is off the first-parent line.
+    git(root, "checkout", "-q", "-b", "side");
+    fs.writeFileSync(path.join(root, "side.ts"), "s\n");
+    gitCommitAt(root, "side", "2026-01-02T18:00:00Z");
+    git(root, "checkout", "-q", "main");
     fs.writeFileSync(path.join(root, "a.ts"), "a3\n");
     gitCommitAt(root, "third", "2026-01-03T00:00:00Z");
+    git(
+      root,
+      ...["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"],
+      ...["merge", "--no-ff", "-q", "-m", "merge side", "side"],
+    );
 
     const at = (iso: string) => probe(root, ["before", `${Date.parse(iso)}`]).answers[0];
     expect(at("2026-01-02T12:00:00.789Z")).toBe(second);
+    expect(at("2026-01-02T20:00:00Z")).toBe(second);
     expect(at("2000-01-01T00:00:00Z")).toBeNull();
   }, 30_000);
 });

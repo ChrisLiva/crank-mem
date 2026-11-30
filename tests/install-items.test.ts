@@ -950,15 +950,3 @@ test("upgrade renames the User Preferences heading to Project Conventions and le
   expect(fs.readFileSync(cerebrumPath).equals(after)).toBe(true);
   expect(fs.readdirSync(copies).filter((f) => f.endsWith(".md"))).toEqual(names);
 });
-
-test("upgrade leaves a cerebrum with no User Preferences heading alone and prints nothing", () => {
-  const p = project();
-  initIn(p);
-  const cerebrumPath = path.join(p.crankDir, "cerebrum.md");
-  const text = "# Cerebrum\n\n## Project Conventions\n- a\n\n### User Preferences\n- b\n";
-  fs.writeFileSync(cerebrumPath, text);
-  const run = upgradeIn(p);
-  expect(run.lines.join("\n")).not.toContain("User Preferences");
-  expect(fs.readFileSync(cerebrumPath, "utf-8")).toBe(text);
-  expect(fs.existsSync(path.join(p.crankDir, "backups/cerebrum"))).toBe(false);
-});

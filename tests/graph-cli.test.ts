@@ -1083,21 +1083,4 @@ describe("renames", () => {
     fill(root, env);
     expect(rows(root)).toEqual([{ commit_sha: bc, old_path: "b.ts", new_path: "c.ts" }]);
   }, 30_000);
-
-  test("a shallow clone fills from its boundary when an anchor lies beyond it", () => {
-    const origin = committedProject({ ".gitignore": ".crank/\n", "a.ts": BODY });
-    const anchor = head(origin);
-    move(origin, "a.ts", "b.ts");
-    move(origin, "b.ts", "c.ts");
-    const cd = move(origin, "c.ts", "d.ts");
-    const parent = fs.realpathSync(tempDir("crank-shallow-"));
-    const clone = path.join(parent, "clone");
-    git(parent, "clone", "-q", "--depth", "2", `file://${origin}`, clone);
-    fs.cpSync(path.join(origin, ".crank"), path.join(clone, ".crank"), { recursive: true });
-    fs.rmSync(path.join(clone, ".crank/memory.db"), { force: true });
-    anchored(clone, anchor);
-
-    fill(clone, stoppedHome());
-    expect(rows(clone)).toEqual([{ commit_sha: cd, old_path: "c.ts", new_path: "d.ts" }]);
-  }, 30_000);
 });

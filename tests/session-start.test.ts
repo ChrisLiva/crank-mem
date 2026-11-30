@@ -168,7 +168,7 @@ describe("user preferences (black-box)", () => {
     expect(ctx).toContain("- **Fact**: a memory bullet");
   });
 
-  test("no preferences.md, or one that cannot be read, adds no section and the hook still exits 0", () => {
+  test("no preferences.md, one that cannot be read, or one with no bullets adds no section and the hook still exits 0", () => {
     const root = makeCrankProject({ "a.ts": "const a = 1;" });
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
@@ -177,7 +177,12 @@ describe("user preferences (black-box)", () => {
     const missing = makeCrankHome();
     const unreadable = makeCrankHome();
     fs.mkdirSync(path.join(unreadable, "preferences.md")); // the read fails with EISDIR
-    for (const home of [missing, unreadable]) {
+    const noBullets = makeCrankHome();
+    fs.writeFileSync(
+      path.join(noBullets, "preferences.md"),
+      "# Preferences\n\n## User Preferences\n",
+    );
+    for (const home of [missing, unreadable, noBullets]) {
       const ctx = injectIn(root, home);
       expect(ctx).not.toContain("### User Preferences");
       expect(ctx).toContain("### Project Conventions");

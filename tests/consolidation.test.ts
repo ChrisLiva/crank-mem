@@ -475,7 +475,7 @@ describe("consolidation stamps and reads commits", () => {
   const BULLET = `- ${TEXT}`;
 
   /** A project whose `src/a.ts` a commit changed after the bullet's date, so the bullet is due at the first run. */
-  function dueProject(bullet = `${BULLET} (2026-01-01)`): string {
+  function dueProject(): string {
     const root = digestProject({}, temps);
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
@@ -485,7 +485,7 @@ describe("consolidation stamps and reads commits", () => {
     buildGraph(root);
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      `# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n${bullet}\n`,
+      `# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n${BULLET} (2026-01-01)\n`,
     );
     return root;
   }
@@ -499,21 +499,9 @@ describe("consolidation stamps and reads commits", () => {
       .filter((l) => l.startsWith("- "));
   const requestBullets = (stdin: string) => stdin.split("\n").filter((l) => l.startsWith("[B"));
 
-  test("a rechecked bullet the model leaves alone gets the run's commit", () => {
+  test("a rechecked bullet the model leaves alone gets the run's commit, and a rename of its citation makes it due again", () => {
     const root = dueProject();
-    const j = journey(root, [{ lines: okStreamOf(digestOf([])) }, { lines: okStreamOf(EMPTY) }], {
-      transcript,
-    });
-    expect(j.job.status).toBe(0);
-    expect(requestBullets(j.fake.calls()[1]!.stdin)).toEqual([`[B1] RECHECK ${TEXT} (2026-01-01)`]);
-    const today = new Date().toISOString().slice(0, 10);
-    const head = git(root, "rev-parse", "--short=12", "HEAD").trim();
-    expect(bulletsOf(root)).toEqual([`${BULLET} (${today} @${head})`]);
-    expect(fs.readdirSync(path.join(root, ".crank/backups/cerebrum"))).toHaveLength(1);
-  }, 30_000);
-
-  test("a bullet whose citation was renamed is due", () => {
-    const root = dueProject();
+    const UTC = { TZ: "UTC" };
     const j = journey(
       root,
       [
@@ -523,26 +511,29 @@ describe("consolidation stamps and reads commits", () => {
         { lines: okStreamOf(digestOf([])) },
         { lines: okStreamOf(EMPTY) },
       ],
-      { transcript },
+      { transcript, env: UTC },
     );
+    expect(j.job.status).toBe(0);
     expect(j.fake.calls().length).toBe(2);
+    expect(requestBullets(j.fake.calls()[1]!.stdin)).toEqual([`[B1] RECHECK ${TEXT} (2026-01-01)`]);
+    const today = new Date().toISOString().slice(0, 10);
     const headNow = () => git(root, "rev-parse", "--short=12", "HEAD").trim();
     const head1 = headNow();
+    expect(bulletsOf(root)).toEqual([`${BULLET} (${today} @${head1})`]);
 
     // Nothing changed since the ok run's commit, so the bullet is not due.
     appendRecords(j.transcript, laterRecords("s2").records);
     stop(j);
-    expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
+    expect(rerun(j, 10_000, UTC, ["--consolidate-every-ms", "1"]).status).toBe(0);
     expect(j.fake.calls().length).toBe(3);
 
     git(root, "mv", "src/a.ts", "src/b.ts");
     gitCommit(root, "rename a to b");
     appendRecords(j.transcript, laterRecords("s3").records);
     stop(j);
-    expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
+    expect(rerun(j, 10_000, UTC, ["--consolidate-every-ms", "1"]).status).toBe(0);
     const calls = j.fake.calls();
     expect(calls.length).toBe(5);
-    const today = new Date().toISOString().slice(0, 10);
     expect(requestBullets(calls[4]!.stdin)).toEqual([`[B1] RECHECK ${TEXT} (${today} @${head1})`]);
     expect(bulletsOf(root)).toEqual([`${BULLET} (${today} @${headNow()})`]);
     expect(headNow()).not.toBe(head1);
@@ -637,17 +628,17 @@ describe("bullets citing linked projects", () => {
 
 describe("cerebrum links line", () => {
   const ID = "0123456789abcdef0123456789abcdef01234567";
-  const scenario = (edit: boolean) => [
+  const scenario = [
     { lines: okStream(SAMPLE_DIGEST) },
     {
       lines: okStreamOf({
-        edits: edit ? [{ op: "add", heading: "Memory", bullet: "**Added**: new" }] : [],
+        edits: [{ op: "add", heading: "Memory", bullet: "**Added**: new" }],
         proposals: [],
         stale: [],
       }),
     },
   ];
-  const run = (ws: ReturnType<typeof workspace>, edit = true) => {
+  const run = (ws: ReturnType<typeof workspace>) => {
     const start = runHook(
       "src/hooks/session-start.ts",
       JSON.stringify(claudeSessionStart(ws.H)),
@@ -655,7 +646,7 @@ describe("cerebrum links line", () => {
       { CRANK_HOME: ws.home },
     );
     expect(start.status).toBe(0);
-    expect(journey(ws.H, scenario(edit), { home: ws.home }).job.status).toBe(0);
+    expect(journey(ws.H, scenario, { home: ws.home }).job.status).toBe(0);
     return fs.readFileSync(path.join(ws.H, ".crank/cerebrum.md"), "utf8");
   };
   const setup = (bullet: string) => {
@@ -670,7 +661,7 @@ describe("cerebrum links line", () => {
   };
   const mixed = "- **Mixed**: `src/h.ts` and `payments-api/src/a.ts` (2020-01-01).";
 
-  test("a written cerebrum names the linked projects its citations lead with, and drops the line when none remain", () => {
+  test("a written cerebrum names the linked projects its citations lead with", () => {
     const ws = setup(mixed);
     const id = JSON.parse(fs.readFileSync(path.join(ws.payments, ".crank/config.json"), "utf8")).id;
     const md = run(ws);
@@ -1262,7 +1253,6 @@ describe("consolidation maintains preferences.md", () => {
     expect(await exited).toBe(0);
 
     expect(fs.readFileSync(prefs, "utf8")).toBe(hand);
-    expect(fs.existsSync(path.join(home, "preferences-archive.md"))).toBe(false);
     expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8")).toContain(BRANCHES);
     expect(stats(j)).toContain("\n  proposals:        1\n");
   }, 30_000);

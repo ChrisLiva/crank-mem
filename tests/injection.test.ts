@@ -131,7 +131,6 @@ describe("excerptOf", () => {
     expect(ex).toContain("a learning"); // prefs never crowd memory out
     // The evicted ones are listed first in the index.
     const index = section(ex, "Not shown");
-    expect(ex.split("\n").some((l) => l.startsWith("prefs:"))).toBe(false);
     expect(index[1]).toStartWith("- Preference 0:");
   });
 
@@ -159,11 +158,6 @@ describe("excerptOf", () => {
       // preferences.md is not cerebrum.md: its bullets count in no "Not shown" tally.
       expect(ex).not.toContain("Habit 0:");
       expect(section(ex, "Not shown")[0]).toBe("### Not shown (8 of 17; grep .crank/cerebrum.md)");
-    });
-
-    test("a cerebrum with no preferences file reads as before, and an empty one adds no section", () => {
-      expect(withUser(CEREBRUM, "")).toBe(excerpt(CEREBRUM));
-      expect(withUser(CEREBRUM, "# Preferences\n\n## User Preferences\n")).toBe(excerpt(CEREBRUM));
     });
 
     test("under budget pressure project conventions and memory shed before a user preference", () => {

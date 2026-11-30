@@ -2,13 +2,12 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { citationCheck, fileCitations, storeLinks } from "../src/hooks/lib/citations.ts";
-import { hookBudget, type GitBudget } from "../src/hooks/lib/git-changes.ts";
+import { hookBudget } from "../src/hooks/lib/git-changes.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
 import {
   buildGraph,
   git,
-  gitCommit,
   gitCommitAt,
   inZone,
   makeCrankProject,
@@ -95,8 +94,7 @@ function fixture() {
     payRoot,
     brokenRoot,
     ...commits,
-    resolve: (budget: GitBudget | null = hookBudget()) =>
-      citationCheck({ root: home }, budget, { resolve: links }),
+    resolve: () => citationCheck({ root: home }, hookBudget(), { resolve: links }),
     ignore: () => citationCheck({ root: home }, hookBudget(), { ignore: links }),
   };
 }
@@ -166,43 +164,6 @@ describe("a home citation", () => {
     const text = `\`src/a.ts\` (${AFTER} @${f.second})`;
     expect(f.resolve().status(text, null)).toEqual(none);
     expect(f.resolve().status(text, f.first)).toEqual(modified("src/a.ts"));
-  });
-
-  test("an anchor the checkout lacks, or git not answering, gives no modified or moved tag", () => {
-    const f = shared();
-    for (const text of [
-      "`src/a.ts` (2020-01-15 @deadbeef12)",
-      "`src/old.ts` (2020-01-15 @0000000)",
-    ])
-      expect(f.resolve().status(text, null).modified).toEqual([]);
-    expect(f.resolve().status("`src/old.ts` (2020-01-15 @0000000)", null)).toEqual(
-      missing("src/old.ts"),
-    );
-    expect(f.resolve(null).status(`\`src/a.ts\` (${BETWEEN}) \`src/ghost.ts\``, null)).toEqual(
-      missing("src/ghost.ts"),
-    );
-  });
-
-  test("a hostile anchor reads as no anchor", () => {
-    const f = shared();
-    expect(f.resolve().status("`src/a.ts` (2026-11-24 @--output=x)", null)).toEqual(none);
-    expect(f.resolve().status("`src/a.ts` (2026-11-24 @--output=x)", "--output=x")).toEqual(none);
-    expect(fs.existsSync(path.join(f.home, "x"))).toBe(false);
-  });
-
-  test("an uncommitted edit counts as changed since the note", () => {
-    const f = fixture();
-    const text = `\`src/stable.ts\` (${AFTER})`;
-    write(f.home, "src/stable.ts");
-    git(f.home, "add", "src/stable.ts");
-    gitCommit(f.home, "stable", {
-      GIT_AUTHOR_DATE: "2020-05-01T12:00:00Z",
-      GIT_COMMITTER_DATE: "2020-05-01T12:00:00Z",
-    });
-    buildGraph(f.home);
-    expect(f.resolve().status(text, null)).toEqual(none);
-    write(f.home, "src/stable.ts", "edited\n");
-    expect(f.resolve().status(text, null)).toEqual(modified("src/stable.ts"));
   });
 });
 

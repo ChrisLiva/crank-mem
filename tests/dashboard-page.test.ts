@@ -133,6 +133,7 @@ test("the linked projects tile counts the store's forward refs that resolve to a
   });
   const { page, unmount } = await openPage();
   expect(tile(page, "Linked projects")).toContain("1 of 2 resolve");
+  expect(tileOf(page, "Linked projects").outerHTML).toMatch(/text-warn/);
   await unmount();
 });
 
