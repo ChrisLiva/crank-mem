@@ -130,7 +130,10 @@ export type PendingWork = {
   proposals: { id: number; kind: ProposalKind; bullet: string }[];
   stale: { id: number; title: string; narrative: string; reason: string }[];
   lastStartMs: number | null;
-  lastOkStartMs: number | null;
+  /** When the newest ok run started, null before any. */
+  lastOkMs: number | null;
+  /** The commit that run recorded; null before any ok run, and for one that predates the column or ran outside git. */
+  lastOkHead: string | null;
 };
 /** Each upkeep event at or after a time, as its timestamp, with list-price cost where the event has one. */
 export type ActivityEvents = {
@@ -140,7 +143,13 @@ export type ActivityEvents = {
   decisions: { atMs: number; state: "accepted" | "rejected" }[];
   staleFlags: number[];
 };
-type RunBase = { startedMs: number; model: string | null; costUsd: number };
+type RunBase = {
+  startedMs: number;
+  model: string | null;
+  costUsd: number;
+  /** HEAD when the run began; absent or null outside git. */
+  head?: string | null;
+};
 type ConsolidationRecord =
   | (RunBase & {
       outcome: "ok";

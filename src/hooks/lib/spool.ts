@@ -2,10 +2,9 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { errorMessage, readJsonObject, type CrankConfig } from "./config.ts";
-import { runGit } from "./activity.ts";
 import { debugEvent } from "./debug.ts";
 import type { HookPayload } from "./hook-io.ts";
-import { isCommit } from "./identity.ts";
+import { headCommit } from "./git-changes.ts";
 import {
   crankHome,
   ensureCrankHome,
@@ -59,14 +58,6 @@ export function transcriptStem(transcriptPath: unknown): string | null {
   return safeStem(path.basename(transcriptPath, ".jsonl"));
 }
 
-/** HEAD of the repository `cwd` sits in, a worktree's own included; null outside git or when git fails. */
-function headAt(cwd: string): string | null {
-  const run = runGit(cwd, ["rev-parse", "HEAD"]);
-  if ("error" in run) return null;
-  const sha = run.stdout.trim();
-  return isCommit(sha) ? sha : null;
-}
-
 /** Write the entry for a transcript, replacing any parked copy so the session is digested again. */
 function writeSignal(
   transcriptPath: string,
@@ -78,7 +69,7 @@ function writeSignal(
   if (!stem) return;
   ensureCrankHome();
   deleteParked(stem);
-  const head = headAt(cwd);
+  const head = headCommit(cwd);
   const entry: SpoolEntry = {
     transcriptPath,
     projectRoot,

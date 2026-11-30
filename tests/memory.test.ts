@@ -558,6 +558,9 @@ describe("proposals and stale flags", () => {
     expect(memory.stats("m", 0).pendingProposals).toBe(1);
     propose(4, "- **Lock**: retry 3 s");
     expect(memory.stats("m", 0).pendingProposals).toBe(2);
+    propose(5, "- **Lock**: retry 2 s (2026-11-04 @0123456789ab)");
+    propose(6, "- **Lock**: retry 2 s (@0123456789abcdef0123456789abcdef01234567)");
+    expect(memory.stats("m", 0).pendingProposals).toBe(2);
   });
 
   test("a second flag on a stale row keeps the first", async () => {
@@ -641,7 +644,8 @@ describe("consolidation work", () => {
         { id: s2, title: "Row A", narrative: "lock waits ünïcode", reason: "A gone" },
       ],
       lastStartMs: null,
-      lastOkStartMs: null,
+      lastOkMs: null,
+      lastOkHead: null,
     });
     expect(s1).toBeGreaterThan(s2);
   });
@@ -681,8 +685,21 @@ describe("consolidation work", () => {
       related: { seeds: [], neighbours: [] },
     };
     expect(memory.search(query).map((hit) => hit.line.id)).toEqual([s2]);
-    expect(work.lastOkStartMs).toBe(t);
+    expect(work.lastOkMs).toBe(t);
     expect(work.lastStartMs).toBe(t);
+  });
+
+  test("the last ok run's commit is the newest ok run's, whatever runs came after or before", async () => {
+    const { memory } = await seeded();
+    const base = { model: "m", costUsd: 0, sent: [], decided: [], verdicts: [] };
+    const A = "a".repeat(40);
+    const B = "b".repeat(40);
+    memory.recordConsolidation({ ...base, outcome: "ok", startedMs: 3000, head: B });
+    memory.recordConsolidation({ ...base, outcome: "ok", startedMs: 1000, head: A });
+    memory.recordConsolidation({ ...base, outcome: "retry", startedMs: 4000, head: A });
+    expect(memory.pending(20)).toMatchObject({ lastOkMs: 3000, lastOkHead: B, lastStartMs: 4000 });
+    memory.recordConsolidation({ ...base, outcome: "ok", startedMs: 5000 });
+    expect(memory.pending(20)).toMatchObject({ lastOkMs: 5000, lastOkHead: null });
   });
 
   test("three counted runs expire a pending proposal, a conflict counts nothing, and a closed proposal never returns", () => {

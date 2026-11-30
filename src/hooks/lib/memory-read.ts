@@ -311,12 +311,18 @@ export function pending(db: sqlite.DatabaseSync, limit: number): PendingWork {
     narrative: String(row.narrative),
     reason: String(row.stale_reason),
   }));
-  const runs = one(
+  const last = one(db, "SELECT MAX(started_at) AS at FROM consolidations")!;
+  const lastOk = one(
     db,
-    `SELECT MAX(started_at) AS last, MAX(started_at) FILTER (WHERE outcome = 'ok') AS lastOk FROM consolidations`,
-  )!;
-  const ms = (v: unknown) => (v === null ? null : Number(v));
-  return { proposals, stale, lastStartMs: ms(runs.last), lastOkStartMs: ms(runs.lastOk) };
+    "SELECT started_at, head FROM consolidations WHERE outcome = 'ok' ORDER BY started_at DESC LIMIT 1",
+  );
+  return {
+    proposals,
+    stale,
+    lastStartMs: last.at === null ? null : Number(last.at),
+    lastOkMs: lastOk ? Number(lastOk.started_at) : null,
+    lastOkHead: lastOk && typeof lastOk.head === "string" ? lastOk.head : null,
+  };
 }
 
 export function proposalRows(

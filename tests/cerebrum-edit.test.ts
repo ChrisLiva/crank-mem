@@ -137,6 +137,50 @@ describe("applyEdits", () => {
     ]);
   });
 
+  test("an add or replace carries the run's commit, and a restamp moves a due bullet to today and that commit", () => {
+    const HEAD = "0123456789abcdef0123456789abcdef01234567";
+    const lineOf = (md: string, prefix: string): string | undefined =>
+      md.split("\n").find((l) => l.startsWith(prefix));
+    const edit = (bullet: string, head: string | null) =>
+      applyEdits(
+        M,
+        [
+          { op: "replace", bulletId: 1, bullet, reason: "r", proposal: null },
+          { op: "add", heading: "Memory", bullet: "**Z**", proposal: null },
+        ],
+        TODAY,
+        head,
+      ).md;
+
+    const stamped = edit("**One** (2026-09-09 @aaaaaaaaaaaa)", HEAD);
+    expect(lineOf(stamped, "- **One**")).toBe("- **One** (2026-09-09 @0123456789ab)");
+    expect(lineOf(stamped, "- **Z**")).toBe("- **Z** (2026-11-04 @0123456789ab)");
+    expect(lineOf(edit("**One**", HEAD), "- **One**")).toBe("- **One** (2026-11-04 @0123456789ab)");
+    // With no HEAD, nothing writes an `@`, and a sha the model wrote goes with it.
+    const bare = edit("**One** (2026-09-09 @aaaaaaaaaaaa)", null);
+    expect(lineOf(bare, "- **One**")).toBe("- **One** (2026-09-09)");
+    expect(lineOf(bare, "- **Z**")).toBe("- **Z** (2026-11-04)");
+
+    // A due bullet no edit names takes today and the commit on the line that holds its date;
+    // an edited bullet is stamped by its edit alone, and a bullet not due is untouched.
+    const restamped = applyEdits(
+      M,
+      [{ op: "remove", bulletId: 3, reason: "gone" }],
+      TODAY,
+      HEAD,
+      new Set([2, 3]),
+    ).md;
+    expect(restamped).toBe(
+      M.replace(
+        "(2026-10-01)\n  continued line",
+        "(2026-11-04 @0123456789ab)\n  continued line",
+      ).replace("- **Deep**: under sub (2026-10-02)\n", ""),
+    );
+    expect(applyEdits(M, [], TODAY, null, new Set([2])).md).toBe(M);
+    const undated = applyEdits("## Memory\n- plain\n", [], TODAY, HEAD, new Set([1])).md;
+    expect(undated).toBe("## Memory\n- plain (2026-11-04 @0123456789ab)\n");
+  });
+
   test("the line and token limits skip adds only, each add measured after the edits before it", () => {
     const L = "## Memory\n" + Array.from({ length: 148 }, (_, i) => `- b${i}`).join("\n") + "\n";
     expect(L.split("\n").length).toBe(150);

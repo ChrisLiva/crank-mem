@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { consolidationRequest } from "../src/daemon/consolidate.ts";
 import { isSensitiveFile } from "../src/hooks/lib/config.ts";
+import { memoryPath } from "../src/hooks/lib/memory.ts";
 import {
   buildGraph,
   appendRecords,
@@ -11,6 +12,7 @@ import {
   commitFileAt,
   commitLaterChange,
   git,
+  gitCommit,
   gitCommitAt,
   readRecord,
   runCli,
@@ -41,6 +43,10 @@ import {
 } from "./fixtures/claude-scenarios.ts";
 import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
+import { V1_DDL } from "./fixtures/schema-v1.ts";
+import { V2_DDL } from "./fixtures/schema-v2.ts";
+import { V3_DDL } from "./fixtures/schema-v3.ts";
+import { V4_DDL } from "./fixtures/schema-v4.ts";
 import { workspace } from "./workspace.ts";
 
 afterEach(cleanup);
@@ -109,6 +115,19 @@ const FILTER_NAMES = [
   "id_token.ts",
   "secrets.txt",
 ];
+
+/** Writes `.crank/memory.db` at schema version 4 with one ok consolidation run that started at `startedMs`. */
+function writeV4Store(root: string, startedMs: number): void {
+  const mod = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const db = new mod.DatabaseSync(memoryPath(root));
+  db.exec("PRAGMA journal_mode=WAL");
+  for (const ddl of [V1_DDL, V2_DDL, V3_DDL, V4_DDL]) db.exec(ddl);
+  db.exec("PRAGMA user_version = 4");
+  db.prepare(
+    "INSERT INTO consolidations (started_at, finished_at, outcome, model, cost_usd) VALUES (?, ?, 'ok', 'haiku', 0)",
+  ).run(startedMs, startedMs + 1000);
+  db.close();
+}
 
 const digestOf = (
   proposals: { kind: string; bullet: string }[],
@@ -298,11 +317,13 @@ describe("digest feeds consolidation", () => {
         `[STALE]\n[O${a}] Lock retry is two seconds: withLock retries EEXIST for 2 seconds. | flagged: the session changed the retry to 5 s; token [redacted]\n`,
     );
     const today = new Date().toISOString().slice(0, 10);
+    const headNow = () => git(root, "rev-parse", "--short=12", "HEAD").trim();
+    const head1 = headNow();
     const cerebrum = path.join(root, ".crank/cerebrum.md");
     const scanner = "- **Scanner**: `src/scan.ts` → `walk` skips symlinks (2026-10-01)\n";
     const afterStep1 = CEREBRUM.replace(
       scanner,
-      `${scanner}- **Lock constant**: \`src/lock.ts\` → \`LOCK_RETRY_MS\` holds the retry window (${today})\n`,
+      `${scanner}- **Lock constant**: \`src/lock.ts\` → \`LOCK_RETRY_MS\` holds the retry window (${today} @${head1})\n`,
     );
     expect(fs.readFileSync(cerebrum, "utf8")).toBe(afterStep1);
     const backups = path.join(root, ".crank/backups/cerebrum");
@@ -358,7 +379,7 @@ describe("digest feeds consolidation", () => {
     expect(step4.split("\n").filter((l) => l.startsWith("[B"))).toEqual([
       "[B1] RECHECK **Lock retry**: `src/lock.ts` → `withLock` retries EEXIST for 2 seconds (2026-10-01)",
       "[B2] **Scanner**: `src/scan.ts` → `walk` skips symlinks (2026-10-01)",
-      `[B3] RECHECK **Lock constant**: \`src/lock.ts\` → \`LOCK_RETRY_MS\` holds the retry window (${today})`,
+      `[B3] RECHECK **Lock constant**: \`src/lock.ts\` → \`LOCK_RETRY_MS\` holds the retry window (${today} @${head1})`,
     ]);
     expect(step4).toContain(
       "\n\n[PROPOSALS]\n[P4] (memory) **Token rule**: never log [redacted]\n\n[STALE]\n",
@@ -388,9 +409,12 @@ describe("digest feeds consolidation", () => {
       .split("## Memory\n")[1]!
       .split("\n")
       .filter((l) => l.startsWith("- "));
+    // The replaced bullet and the rechecked bullet the model left alone both carry the run's commit.
+    const head4 = headNow();
+    expect(head4).not.toBe(head1);
     expect(memoryBullets).toEqual([
-      `- **Lock retry**: \`src/lock.ts\` → \`withLock\` retries EEXIST for 5 seconds (${today})`,
-      `- **Lock constant**: \`src/lock.ts\` → \`LOCK_RETRY_MS\` holds the retry window (${today})`,
+      `- **Lock retry**: \`src/lock.ts\` → \`withLock\` retries EEXIST for 5 seconds (${today} @${head4})`,
+      `- **Lock constant**: \`src/lock.ts\` → \`LOCK_RETRY_MS\` holds the retry window (${today} @${head4})`,
     ]);
     expect(git(root, "status", "--short", "--", ".crank/cerebrum.md")).toBe(
       " M .crank/cerebrum.md\n",
@@ -433,13 +457,130 @@ describe("bullets whose cited files changed", () => {
         "[B2] RECHECK **Gone**: `src/gone.ts` → `g` was removed (2026-11-04)\n",
     );
 
-    // After an ok run kept the bullet citing a missing file, that bullet alone no longer triggers a
-    // run. The bullet citing the changed file stays due until consolidation restamps it with the
-    // commit it checked (Task 13), so the second consolidation runs.
+    // The ok run restamped both bullets with the commit it checked, so neither is due again, the
+    // one citing a missing file included.
     appendRecords(j.transcript, laterRecords("s2").records);
     stop(j);
     expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
-    expect(j.fake.calls().length).toBe(4);
+    expect(j.fake.calls().length).toBe(3);
+  }, 30_000);
+});
+
+describe("consolidation stamps and reads commits", () => {
+  const EMPTY = { edits: [], proposals: [], stale: [] };
+  const TEXT = "**A**: `src/a.ts` → `a` holds one";
+  const BULLET = `- ${TEXT}`;
+
+  /** A project whose `src/a.ts` a commit changed after the bullet's date, so the bullet is due at the first run. */
+  function dueProject(bullet = `${BULLET} (2026-01-01)`): string {
+    const root = digestProject({}, temps);
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
+    git(root, "init", "-q");
+    gitCommitAt(root, "init", "2025-12-01T00:00:00Z");
+    commitLaterChange(root, "src/a.ts");
+    buildGraph(root);
+    fs.writeFileSync(
+      path.join(root, ".crank/cerebrum.md"),
+      `# Cerebrum\n\n## User Preferences\n\n## Memory\n\n${bullet}\n`,
+    );
+    return root;
+  }
+
+  const transcript =
+    userRecord("c-0", "2026-01-02T00:00:00.000Z", "check the a module ".repeat(120)) + "\n";
+  const bulletsOf = (root: string) =>
+    fs
+      .readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8")
+      .split("\n")
+      .filter((l) => l.startsWith("- "));
+  const requestBullets = (stdin: string) => stdin.split("\n").filter((l) => l.startsWith("[B"));
+
+  test("a rechecked bullet the model leaves alone gets the run's commit", () => {
+    const root = dueProject();
+    const j = journey(root, [{ lines: okStreamOf(digestOf([])) }, { lines: okStreamOf(EMPTY) }], {
+      transcript,
+    });
+    expect(j.job.status).toBe(0);
+    expect(requestBullets(j.fake.calls()[1]!.stdin)).toEqual([`[B1] RECHECK ${TEXT} (2026-01-01)`]);
+    const today = new Date().toISOString().slice(0, 10);
+    const head = git(root, "rev-parse", "--short=12", "HEAD").trim();
+    expect(bulletsOf(root)).toEqual([`${BULLET} (${today} @${head})`]);
+    expect(fs.readdirSync(path.join(root, ".crank/backups/cerebrum"))).toHaveLength(1);
+  }, 30_000);
+
+  test("a bullet whose citation was renamed is due", () => {
+    const root = dueProject();
+    const j = journey(
+      root,
+      [
+        { lines: okStreamOf(digestOf([])) },
+        { lines: okStreamOf(EMPTY) },
+        { lines: okStreamOf(digestOf([])) },
+        { lines: okStreamOf(digestOf([])) },
+        { lines: okStreamOf(EMPTY) },
+      ],
+      { transcript },
+    );
+    expect(j.fake.calls().length).toBe(2);
+    const headNow = () => git(root, "rev-parse", "--short=12", "HEAD").trim();
+    const head1 = headNow();
+
+    // Nothing changed since the ok run's commit, so the bullet is not due.
+    appendRecords(j.transcript, laterRecords("s2").records);
+    stop(j);
+    expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
+    expect(j.fake.calls().length).toBe(3);
+
+    git(root, "mv", "src/a.ts", "src/b.ts");
+    gitCommit(root, "rename a to b");
+    appendRecords(j.transcript, laterRecords("s3").records);
+    stop(j);
+    expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
+    const calls = j.fake.calls();
+    expect(calls.length).toBe(5);
+    const today = new Date().toISOString().slice(0, 10);
+    expect(requestBullets(calls[4]!.stdin)).toEqual([`[B1] RECHECK ${TEXT} (${today} @${head1})`]);
+    expect(bulletsOf(root)).toEqual([`${BULLET} (${today} @${headNow()})`]);
+    expect(headNow()).not.toBe(head1);
+  }, 30_000);
+
+  test("a store with no head on its ok run rechecks only the bullets whose file a later commit changed", () => {
+    const root = digestProject({}, temps);
+    fs.mkdirSync(path.join(root, "src"));
+    for (const f of ["a", "b"])
+      fs.writeFileSync(path.join(root, `src/${f}.ts`), `export const ${f} = 1;\n`);
+    git(root, "init", "-q");
+    gitCommitAt(root, "init", "2026-01-01T00:00:00Z");
+    fs.writeFileSync(path.join(root, "src/b.ts"), "export const b = 2;\n");
+    commitFileAt(root, "src/b.ts", "2026-01-10T00:00:00Z");
+    buildGraph(root);
+    // Both bullets postdate the change to b.ts, so each bullet's own anchor would leave both clean.
+    fs.writeFileSync(
+      path.join(root, ".crank/cerebrum.md"),
+      "# Cerebrum\n\n## User Preferences\n\n## Memory\n\n" +
+        "- **A**: `src/a.ts` → `a` holds one (2026-01-20)\n" +
+        "- **B**: `src/b.ts` → `b` holds two (2026-01-20)\n",
+    );
+    writeV4Store(root, Date.parse("2026-01-05T00:00:00Z"));
+
+    const scenarios = [
+      { lines: okStreamOf(digestOf([])) },
+      { lines: okStreamOf(EMPTY) },
+      { lines: okStreamOf(digestOf([])) },
+    ];
+    const j = journey(root, scenarios, { transcript });
+    expect(j.job.status).toBe(0);
+    expect(requestBullets(j.fake.calls()[1]!.stdin)).toEqual([
+      "[B1] **A**: `src/a.ts` → `a` holds one (2026-01-20)",
+      "[B2] RECHECK **B**: `src/b.ts` → `b` holds two (2026-01-20)",
+    ]);
+
+    // The upgraded store's ok run now records a commit, so nothing is due.
+    appendRecords(j.transcript, laterRecords("s2").records);
+    stop(j);
+    expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
+    expect(j.fake.calls().length).toBe(3);
   }, 30_000);
 });
 

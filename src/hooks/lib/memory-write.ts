@@ -24,9 +24,14 @@ function contentHash(title: string, narrative: string): string {
   return normalizedHash(title + "\n" + narrative);
 }
 
-/** A proposal's dedupe key: its normalized bullet without dates or the `()` they leave empty. */
+/** A proposal's dedupe key: its normalized bullet without dates, their `@sha` stamps or the `()` they leave empty. */
 function bulletHash(bullet: string): string {
-  return normalizedHash(bullet.replace(ISO_DATE, "").replace(/\(\s*\)/g, ""));
+  return normalizedHash(
+    bullet
+      .replace(/\s*@[0-9a-f]{7,40}/g, "")
+      .replace(ISO_DATE, "")
+      .replace(/\(\s*\)/g, ""),
+  );
 }
 
 export function samePosition(a: Position | null, b: Position | null): boolean {
@@ -156,8 +161,8 @@ export function recordConsolidation(
   transaction(db, () => {
     const now = Date.now();
     db.prepare(
-      "INSERT INTO consolidations (started_at, finished_at, outcome, model, cost_usd) VALUES (?, ?, ?, ?, ?)",
-    ).run(run.startedMs, now, run.outcome, run.model, run.costUsd);
+      "INSERT INTO consolidations (started_at, finished_at, outcome, model, cost_usd, head) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(run.startedMs, now, run.outcome, run.model, run.costUsd, run.head ?? null);
     if (run.outcome === "conflict") return;
     const attempt = db.prepare(
       "UPDATE proposals SET attempts = attempts + 1 WHERE id = ? AND state = 'pending'",

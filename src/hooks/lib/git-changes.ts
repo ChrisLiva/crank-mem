@@ -14,6 +14,14 @@ export const HOOK_GIT_BUDGET_MS = 300;
 export const HOOK_GIT_COMMITS = 8;
 const GIT_CALL_MS = 500;
 
+/** The commit checked out at `dir`, or null outside git or before the first commit. */
+export function headCommit(dir: string): string | null {
+  const run = runGit(dir, ["rev-parse", "HEAD"]);
+  if ("error" in run) return null;
+  const sha = run.stdout.trim();
+  return isCommit(sha) ? sha : null;
+}
+
 export function hookBudget(): GitBudget {
   return { deadlineMs: Date.now() + HOOK_GIT_BUDGET_MS, commitsLeft: HOOK_GIT_COMMITS };
 }

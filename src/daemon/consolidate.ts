@@ -10,7 +10,7 @@ import {
 } from "../hooks/lib/cerebrum-files.ts";
 import { citationCheck, fileCitations, type CitationCheck } from "../hooks/lib/citations.ts";
 import { CRANK_DIR } from "../hooks/lib/config.ts";
-import { UNCAPPED } from "../hooks/lib/git-changes.ts";
+import { commitAtOrBefore, headCommit, UNCAPPED } from "../hooks/lib/git-changes.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { localDate, type Memory, type PendingWork } from "../hooks/lib/memory.ts";
 import { linkedProjects, projectRefOf, projectResolver } from "../hooks/lib/registry.ts";
@@ -162,27 +162,35 @@ function narrow(e: OutputEdit, sent: Set<number>): CerebrumEdit | null {
 }
 
 /**
- * The ids of the bullets citing a file modified or renamed since the bullet's own anchor commit,
- * or, before the first ok run, a missing file. `check` ignores citations of linked projects: the
- * run cannot read outside the project (ADR 0016).
+ * The ids of the bullets citing a file modified or renamed since `base`, the commit of the last ok
+ * run (each bullet's own anchor when there is none), or, before the first ok run, a missing file.
+ * `check` ignores citations of linked projects: the run cannot read outside the project (ADR 0016).
  */
-function dueBullets(md: string, firstRun: boolean, check: CitationCheck): Set<number> {
+function dueBullets(
+  md: string,
+  base: string | null,
+  firstRun: boolean,
+  check: CitationCheck,
+): Set<number> {
   const due = new Set<number>();
   for (const { id, text } of numberBullets(md).bullets) {
-    const { missing, modified, moved } = check.status(text, null);
+    const { missing, modified, moved } = check.status(text, base);
     if (modified.length > 0 || moved.length > 0 || (missing.length > 0 && firstRun)) due.add(id);
   }
   return due;
 }
 
 /**
- * Apply the output edits that narrow to `CerebrumEdit`s. `failed` holds the proposals an edit named
- * but could not land: it did not narrow, or `applyEdits` skipped it.
+ * Apply the output edits that narrow to `CerebrumEdit`s, then restamp the `due` bullets none of
+ * them names. `failed` holds the proposals an edit named but could not land: it did not narrow,
+ * or `applyEdits` skipped it.
  */
 function applyOutputEdits(
   md: string,
   output: OutputEdit[],
   sentProposals: Set<number>,
+  head: string | null,
+  due: ReadonlySet<number>,
 ): { next: string; archived: string[]; failed: Set<number> } {
   const edits: CerebrumEdit[] = [];
   const failed = new Set<number>();
@@ -191,7 +199,7 @@ function applyOutputEdits(
     if (edit) edits.push(edit);
     else if (e.op !== "remove" && e.proposal !== undefined) failed.add(e.proposal);
   }
-  const { md: next, archived, skipped } = applyEdits(md, edits, localDate(Date.now()));
+  const { md: next, archived, skipped } = applyEdits(md, edits, localDate(Date.now()), head, due);
   for (const e of skipped) if (e.op !== "remove" && e.proposal !== null) failed.add(e.proposal);
   return { next, archived, failed };
 }
@@ -238,6 +246,7 @@ function writeCerebrum(
   return "written";
 }
 
+/** HEAD of the project's repository; null outside git or when git fails. */
 /**
  * Review the project's pending proposals, stale flags and due bullets against its code, and apply
  * the checked edits to cerebrum.md. "not-due" when the project has no cerebrum, nothing waits, or
@@ -253,8 +262,16 @@ export async function consolidate(
   if (!fs.existsSync(file)) return "not-due";
   const md = fs.readFileSync(file, "utf8");
   const work = memory.pending(PENDING_LIMIT);
-  const check = citationCheck({ root }, UNCAPPED, { ignore: () => linkedProjects(memory) });
-  const due = dueBullets(md, work.lastOkStartMs === null, check);
+  const head = headCommit(root);
+  // One budget per call: its memo of git answers must not outlive the run.
+  const budget = { ...UNCAPPED };
+  const check = citationCheck({ root }, budget, { ignore: () => linkedProjects(memory) });
+  // A run that predates the head column is placed by the commit at its start.
+  const base =
+    work.lastOkMs === null
+      ? null
+      : (work.lastOkHead ?? commitAtOrBefore(root, work.lastOkMs, budget));
+  const due = dueBullets(md, base, work.lastOkMs === null, check);
   if (work.proposals.length === 0 && work.stale.length === 0 && due.size === 0) return "not-due";
   if (work.lastStartMs !== null && Date.now() - work.lastStartMs < opts.everyMs) return "not-due";
 
@@ -267,6 +284,7 @@ export async function consolidate(
   if (r.kind !== "ok") {
     memory.recordConsolidation({
       outcome: r.kind,
+      head,
       startedMs,
       model: null,
       costUsd: 0,
@@ -276,11 +294,11 @@ export async function consolidate(
   }
 
   const sentStale = new Set(work.stale.map((s) => s.id));
-  const applied = applyOutputEdits(md, r.output.edits, sentProposals);
+  const applied = applyOutputEdits(md, r.output.edits, sentProposals, head, due);
   const { archived, failed } = applied;
   const next = applied.next === md ? md : withLinks(applied.next, memory);
 
-  const run = { startedMs, model: r.model, costUsd: r.costUsd };
+  const run = { startedMs, head, model: r.model, costUsd: r.costUsd };
   if (next !== md) {
     const written = writeCerebrum(crankDir, md, next, archived);
     if (written === "retry") {
