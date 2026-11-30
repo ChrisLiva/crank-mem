@@ -4,6 +4,7 @@ import type * as sqlite from "node:sqlite";
 import { readRepoHead, runGit } from "./activity.ts";
 import { isBusy, openCodeDb, readCodeDb } from "./code-db.ts";
 import { isCommit } from "./identity.ts";
+import { deleteMeta, metaValue, setMeta } from "./meta.ts";
 import { readStoreSync } from "./memory.ts";
 import { transaction } from "./transaction.ts";
 
@@ -18,13 +19,6 @@ const HEAD_KEY = "renames.head";
 const TRIED_KEY = "renames.tried";
 const WRITE_BUSY_MS = 2000;
 const RENAME_STATUS = /^\n?R\d*$/;
-
-function metaValue(db: sqlite.DatabaseSync, key: string): string | undefined {
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as
-    | { value: string }
-    | undefined;
-  return row?.value;
-}
 
 /**
  * True when the repository HEAD is neither the commit the last fill reached nor the one the last failed
@@ -178,9 +172,8 @@ export function fillRenames(root: string, deadlineMs: number): void {
     transaction(db, () => {
       // Another fill reached a newer head while git ran.
       if (metaValue(db, HEAD_KEY) !== state.last) return;
-      const setMeta = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
       if (rows === null) {
-        setMeta.run(TRIED_KEY, target);
+        setMeta(db, TRIED_KEY, target);
         return;
       }
       const insert = db.prepare(
@@ -190,8 +183,8 @@ export function fillRenames(root: string, deadlineMs: number): void {
       db.prepare(
         "DELETE FROM renames WHERE seq NOT IN (SELECT seq FROM renames ORDER BY seq DESC LIMIT ?)",
       ).run(RENAME_ROWS_CAP);
-      db.prepare("DELETE FROM meta WHERE key = ?").run(TRIED_KEY);
-      setMeta.run(HEAD_KEY, target);
+      deleteMeta(db, TRIED_KEY);
+      setMeta(db, HEAD_KEY, target);
     });
   } catch (err) {
     if (!isBusy(err)) throw err;

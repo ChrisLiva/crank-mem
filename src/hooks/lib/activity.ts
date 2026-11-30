@@ -6,6 +6,7 @@ import { transaction } from "./transaction.ts";
 import type { CrankConfig } from "./config.ts";
 import { debugEvent } from "./debug.ts";
 import { byCodeUnit, isIndexableName } from "./indexable.ts";
+import { deleteMeta, metaValue, setMeta } from "./meta.ts";
 
 // Git listing and churn-driven activity: the walk's git listing, the churn list and the write
 // pins it settles in code.db.
@@ -180,25 +181,20 @@ const REPO_HEAD_META = "repo.head";
 
 /** The commit session start last recorded for the repository at or above the project root; undefined when none. */
 export function readRepoHead(db: sqlite.DatabaseSync): string | undefined {
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(REPO_HEAD_META) as
-    | { value: string }
-    | undefined;
-  return row?.value;
+  return metaValue(db, REPO_HEAD_META);
 }
 
 /** Stores `head` as the repository's current commit, apart from the churn list. */
 export function writeRepoHead(db: sqlite.DatabaseSync, head: string): void {
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(REPO_HEAD_META, head);
+  setMeta(db, REPO_HEAD_META, head);
 }
 
 /** The churn list `writeActivity` last stored in `meta`; undefined when none is stored or it does not parse. */
 export function readChurn(db: sqlite.DatabaseSync): Churn | undefined {
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(CHURN_META) as
-    | { value: string }
-    | undefined;
-  if (!row) return undefined;
+  const stored = metaValue(db, CHURN_META);
+  if (stored === undefined) return undefined;
   try {
-    const churn = JSON.parse(row.value) as Partial<Churn> | null;
+    const churn = JSON.parse(stored) as Partial<Churn> | null;
     if (typeof churn?.head === "string" && Array.isArray(churn.paths))
       return { head: churn.head, paths: churn.paths.filter((p) => typeof p === "string") };
   } catch {
@@ -229,13 +225,10 @@ export function writeActivity(db: sqlite.DatabaseSync, rootDir: string, config: 
       const rank = db.prepare("UPDATE files SET churn_rank = ? WHERE path = ?");
       for (const [i, rel] of churn.paths.entries()) rank.run(i, rel);
       const { pairs, ...stored } = churn;
-      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
-        CHURN_META,
-        JSON.stringify(stored),
-      );
+      setMeta(db, CHURN_META, JSON.stringify(stored));
       if (pairs) replaceCochange(db, pairs);
     } else {
-      db.prepare("DELETE FROM meta WHERE key = ?").run(CHURN_META);
+      deleteMeta(db, CHURN_META);
       db.exec("DELETE FROM cochange");
     }
     db.exec("UPDATE files SET write_count = 0 WHERE write_count > 0 AND churn_rank IS NOT NULL");

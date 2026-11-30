@@ -3,6 +3,7 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { CRANK_DIR, type CrankConfig } from "./config.ts";
 import { byCodeUnit, SOURCE_EXTENSIONS } from "./indexable.ts";
+import { metaValue, setMeta } from "./meta.ts";
 import { fileFacts, walkProject, type FileFacts } from "./scanner.ts";
 import { transaction } from "./transaction.ts";
 import type { GraphStatus } from "./wire.ts";
@@ -13,6 +14,7 @@ import type { GraphStatus } from "./wire.ts";
 
 export const CODE_DB = "code.db";
 const CODE_SCHEMA_VERSION = 6;
+const LAST_REFRESH_META = "last_refresh";
 /** Files larger than this are never parsed. */
 export const PARSE_MAX_BYTES = 256 * 1024;
 
@@ -359,9 +361,7 @@ export function refreshFileFacts(
       }
       refreshOne(root, rel, config, db, known.get(rel), result);
     }
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_refresh', ?)").run(
-      new Date().toISOString(),
-    );
+    setMeta(db, LAST_REFRESH_META, new Date().toISOString());
   });
   return result;
 }
@@ -517,15 +517,12 @@ export function graphHealth(root: string): GraphHealth {
       path: string;
       size: number;
     }[];
-    const meta = opened.db.prepare("SELECT value FROM meta WHERE key = 'last_refresh'").get() as
-      | { value: string }
-      | undefined;
     return {
       status: "open",
       files: rows.length,
       parseable: rows.filter((r) => parseable(r.path, r.size)).length,
       pending: pendingCount(opened.db),
-      lastRefresh: meta?.value ?? null,
+      lastRefresh: metaValue(opened.db, LAST_REFRESH_META) ?? null,
     };
   } catch {
     return { status: "unreadable", ...none };

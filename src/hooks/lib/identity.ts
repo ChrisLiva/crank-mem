@@ -5,6 +5,7 @@ import type * as sqlite from "node:sqlite";
 import { readRepoHead, runGit } from "./activity.ts";
 import { readCodeDb } from "./code-db.ts";
 import { CRANK_DIR, isProjectId, loadConfig, readJsonObject, type CrankConfig } from "./config.ts";
+import { metaValue, setMeta } from "./meta.ts";
 import { gitEntry } from "./owner.ts";
 import { crankHome, ensureCrankHome } from "./user-state.ts";
 
@@ -71,22 +72,15 @@ export function identityDue(root: string, config?: CrankConfig): boolean {
   return readCodeDb(root, (db) => {
     if (!db) return false;
     const head = readRepoHead(db);
-    return head !== undefined && head !== identityHead(db);
+    return head !== undefined && head !== metaValue(db, IDENTITY_HEAD);
   });
-}
-
-function identityHead(db: sqlite.DatabaseSync): string | undefined {
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(IDENTITY_HEAD) as
-    | { value: string }
-    | undefined;
-  return row?.value;
 }
 
 /** Records the repository HEAD an id attempt ran at, so `identityDue` waits for the next commit. */
 export function recordIdentityHead(db: sqlite.DatabaseSync): void {
   const head = readRepoHead(db);
   if (head === undefined) return;
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(IDENTITY_HEAD, head);
+  setMeta(db, IDENTITY_HEAD, head);
 }
 
 export const USER_FILE = "user.json";
