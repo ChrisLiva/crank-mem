@@ -82,10 +82,10 @@ export type NewObservation = {
   /** Files of other projects this observation cites, by project name and by the id its config held at write time. */
   refs: { project: string; projectId: string | null; path: string; kind: "read" | "modified" }[];
   /**
-   * Symbols this observation names in this store's project, by the project's id at write time. `qualified` is the
-   * name the model wrote until the digest job resolves it against `code.db`, which keeps only the ones it resolves.
+   * Symbols this observation names in this store's project. `qualified` is the name the model wrote until the
+   * digest job resolves it against `code.db`, which keeps only the ones it resolves.
    */
-  symbols?: { projectId: string | null; path: string; qualified: string }[];
+  symbols?: { path: string; qualified: string }[];
 };
 export type DigestInput = {
   session: SessionKey;

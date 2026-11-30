@@ -4,6 +4,6 @@
 
 export const V6_DDL = `
 CREATE TABLE observation_symbols (
-  observation_id INTEGER NOT NULL, project_id TEXT, path TEXT NOT NULL, qualified_name TEXT NOT NULL,
+  observation_id INTEGER NOT NULL, path TEXT NOT NULL, qualified_name TEXT NOT NULL,
   PRIMARY KEY (observation_id, path, qualified_name)) WITHOUT ROWID;
 `;

@@ -611,8 +611,8 @@ describe("get: symbol anchors", () => {
       {
         title: "Anchored",
         symbols: [
-          { projectId: null, path: "src/a.ts", qualified: "run" },
-          { projectId: null, path: "src/a.ts", qualified: "Box.open" },
+          { path: "src/a.ts", qualified: "run" },
+          { path: "src/a.ts", qualified: "Box.open" },
         ],
       },
       { title: "Plain" },
@@ -633,7 +633,7 @@ describe("get: symbol anchors", () => {
 
     // A bare method name is not the anchor's qualified name.
     const bare = seedMemory(root, [
-      { title: "Bare", symbols: [{ projectId: null, path: "src/a.ts", qualified: "open" }] },
+      { title: "Bare", symbols: [{ path: "src/a.ts", qualified: "open" }] },
     ])[0]!;
     expect(tail(cli(root, "get", String(bare)))).toBe("symbols:\n  src/a.ts → open (unresolved)");
 

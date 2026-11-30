@@ -76,14 +76,13 @@ function ownedSymbols(
   o: Digest["observations"][number],
   session: Session,
   ownerOf: (p: string) => Owner,
-  refOf: (root: string) => ProjectRef,
 ): Map<string, NonNullable<NewObservation["symbols"]>> {
   const byRoot = new Map<string, NonNullable<NewObservation["symbols"]>>();
   for (const { file, name } of o.symbols ?? []) {
     const owned = ownedPath(ownerOf(placed(file, session)));
     if (owned === null) continue;
     const symbols = byRoot.get(owned.root) ?? [];
-    symbols.push({ projectId: refOf(owned.root).id, path: owned.rel, qualified: name });
+    symbols.push({ path: owned.rel, qualified: name });
     byRoot.set(owned.root, symbols);
   }
   return byRoot;
@@ -140,7 +139,7 @@ function copiesByOwner(
   for (const o of output.observations) {
     const base = { type: o.type, title: o.title, narrative: o.narrative, facts: o.facts };
     const files = ownedFiles(o, entry, ownerOf);
-    const symbols = ownedSymbols(o, entry, ownerOf, refOf);
+    const symbols = ownedSymbols(o, entry, ownerOf);
     const unowned = { ...base, filesRead: [], filesModified: [] };
     if (files.size === 0) copies.get(root)!.push({ ...unowned, refs: [] });
     else if (!files.has(root))
