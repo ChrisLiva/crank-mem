@@ -128,7 +128,6 @@ async function digest(
     next: d.next,
     model: r.model,
     userId: localUserId(),
-    head: sessionHead(entry, d.next.timestamp),
   };
   const origin = projectRefOf(entry.projectRoot);
   const { written, held } = writeShares(routed.others, {
@@ -138,7 +137,14 @@ async function digest(
   });
   const own = keptFallbacks(routed.entry, held);
   try {
-    if (appendEntry(memory, own, { ...base, expected: pos, costUsd: r.costUsd })) {
+    if (
+      appendEntry(memory, own, {
+        ...base,
+        head: sessionHead(entry, d.next.timestamp),
+        expected: pos,
+        costUsd: r.costUsd,
+      })
+    ) {
       if (!d.truncated) settleEntry(stem, entry.updatedAt, "delete");
       written.push({ root: entry.projectRoot, memory });
     }
@@ -396,10 +402,7 @@ async function embedPending(memory: Memory): Promise<void> {
 }
 
 /** The share fields every share of one session carries; each store adds its own position. */
-type ShareBase = Pick<
-  DigestInput,
-  "session" | "next" | "model" | "origin" | "originId" | "userId" | "head"
->;
+type ShareBase = Pick<DigestInput, "session" | "next" | "model" | "origin" | "originId" | "userId">;
 
 const EMPTY_SUMMARY: DigestInput["summary"] = {
   request: "",
@@ -423,7 +426,8 @@ function writeShares(
   const held = new Set<string>();
   for (const share of shares) {
     if (!loadConfig(path.join(share.root, CRANK_DIR)).digest) continue;
-    const result = openAndWrite(share, base);
+    const head = commitAtOrBefore(share.root, Date.parse(base.next.timestamp), UNCAPPED);
+    const result = openAndWrite(share, base, head);
     if (result === null) continue;
     held.add(share.root);
     if (result !== "held") written.push({ root: share.root, memory: result });
@@ -435,7 +439,7 @@ function writeShares(
  * The store holding `share`, left open; "held", the store closed, when it already held the share; or null when
  * nothing was written and the store is closed.
  */
-function openAndWrite(share: Share, base: ShareBase): Memory | "held" | null {
+function openAndWrite(share: Share, base: ShareBase, head: string | null): Memory | "held" | null {
   let memory: Memory | undefined;
   let kept = false;
   try {
@@ -446,7 +450,7 @@ function openAndWrite(share: Share, base: ShareBase): Memory | "held" | null {
       return null;
     }
     memory = opened.memory;
-    const result = writeShare(memory, share, base);
+    const result = writeShare(memory, share, base, head);
     kept = result === "appended";
     return kept ? memory : result === "held" ? "held" : null;
   } catch (err) {
@@ -466,11 +470,17 @@ function shareSkipped(root: string, reason: string): void {
 }
 
 /** One share as a digest row at cost 0 with an empty summary; "held" when the store already holds `next`. */
-function writeShare(memory: Memory, share: Share, base: ShareBase): "appended" | "held" | "stale" {
+function writeShare(
+  memory: Memory,
+  share: Share,
+  base: ShareBase,
+  head: string | null,
+): "appended" | "held" | "stale" {
   const expected = memory.position(base.session.id);
   if (samePosition(expected, base.next)) return "held";
   return memory.appendDigest({
     ...base,
+    head,
     expected,
     costUsd: 0,
     summary: EMPTY_SUMMARY,

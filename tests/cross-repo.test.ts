@@ -12,7 +12,7 @@ import {
 import { CRANK_DIR, defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
 import { readUntouched } from "../src/hooks/lib/untouched.ts";
-import { localDate, memoryPath } from "../src/hooks/lib/memory.ts";
+import { localDate, memoryPath, readStoreSync } from "../src/hooks/lib/memory.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
 import type { Digest } from "../src/daemon/digest-prompt.ts";
 import { okStream, okStreamOf } from "./fixtures/claude-scenarios.ts";
@@ -21,6 +21,8 @@ import {
   commitLaterChange,
   git,
   gitCommit,
+  gitCommitAt,
+  commitFileAt,
   hookContext,
   makeCrankHome,
   plantMemory,
@@ -660,6 +662,30 @@ describe("cross-repo memory", () => {
       twice.hits(twice.ws.H, "Cross fix"),
       twice.hits(twice.ws.payments, "Cross fix"),
     ]).toEqual([0, 1, 1]);
+  }, 90_000);
+
+  test("a share's head is a commit of the share's own repo, dated at or before the transcript's end", () => {
+    const ws = workspace();
+    const { transcript } = crossTranscript(ws);
+    commitFileAt(ws.H, "src/h.ts", "2026-01-01T12:00:00Z");
+    gitCommitAt(ws.storefront, "before", "2026-01-01T12:00:00Z");
+    const before = git(ws.storefront, "rev-parse", "HEAD").trim();
+    fs.writeFileSync(path.join(ws.storefront, "src/a.ts"), "export const storefront = 2;\n");
+    gitCommitAt(ws.storefront, "after", "2026-01-03T12:00:00Z");
+    const { job } = journey(
+      ws.H,
+      [
+        {
+          lines: okStream(
+            digestOf([observation("Front fix", [path.join(ws.storefront, "src/a.ts")])]),
+          ),
+        },
+      ],
+      { home: ws.home, transcript },
+    );
+    expect(job.status).toBe(0);
+    const read = readStoreSync(ws.storefront, (m) => m.digestHeads());
+    expect(read).toEqual({ status: "open", value: [before] });
   }, 90_000);
 
   test("search --project still gives the current project its line when the named store will not open", () => {
