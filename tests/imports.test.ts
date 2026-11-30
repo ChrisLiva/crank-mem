@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { makeCrankProject, queryCodeDb, runCli } from "./helpers.ts";
+import { git, makeCrankProject, queryCodeDb, runCli } from "./helpers.ts";
 
 const ONE_LINE = "export const v = 1;\n";
 
@@ -502,11 +502,17 @@ test("workspace packages and a src/ Python package produce import edges", () => 
       "package.json": JSON.stringify({ name: "root", workspaces }),
       "libs/ui/package.json": pkg("@fx/ui", { main: "./src/main.ts" }),
       "libs/ui/src/main.ts": ONE_LINE,
-      "app.ts": 'import { u } from "@fx/ui";\n',
+      "libs/credentials/package.json": pkg("@fx/credentials", { exports: "./src/index.ts" }),
+      "libs/credentials/src/index.ts": ONE_LINE,
+      "app.ts": 'import { u } from "@fx/ui";\nimport { c } from "@fx/credentials";\n',
     });
+    git(npm, "init", "-q");
     expect(runCli(npm, ["scan"]).status).toBe(0);
     expect(importedBy(npm, "libs/ui/src/main.ts")).toBe(
       "libs/ui/src/main.ts\nImported by:\napp.ts\n",
+    );
+    expect(importedBy(npm, "libs/credentials/src/index.ts")).toBe(
+      "libs/credentials/src/index.ts\nImported by:\napp.ts\n",
     );
   }
 });

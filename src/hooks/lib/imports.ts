@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isExcluded, isObj, readJsonObject, type CrankConfig } from "./config.ts";
+import { isObj, readJsonObject, type CrankConfig } from "./config.ts";
 import { isProjectFile } from "./hook-io.ts";
 import { isIndexableName, toPosix } from "./indexable.ts";
 import { PARSE_MAX_BYTES } from "./code-db.ts";
@@ -507,7 +507,11 @@ function memberDirs(rootDir: string, patterns: string[]): string[] {
     try {
       for (const rel of fs.globSync(`${memberGlob(pattern)}/package.json`, { cwd: rootDir })) {
         const dir = path.posix.dirname(toPosix(rel));
-        if (dir === "." || isExcluded(dir, ["node_modules"])) continue;
+        if (
+          dir === "." ||
+          dir.split("/").some((part) => part === "node_modules" || part.startsWith("."))
+        )
+          continue;
         if (!removed.some((glob) => path.matchesGlob(dir, glob))) dirs.add(dir);
       }
     } catch {
