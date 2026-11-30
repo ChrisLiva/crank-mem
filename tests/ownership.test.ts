@@ -10,7 +10,12 @@ import {
 import { CRANK_DIR, defaultConfig, readJsonObject, saveConfig } from "../src/hooks/lib/config.ts";
 import { openCodeDb } from "../src/hooks/lib/code-db.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
-import { installedStores, registerProject, rootOfName } from "../src/hooks/lib/registry.ts";
+import {
+  installedStores,
+  registerProject,
+  resolveProject,
+  rootOfName,
+} from "../src/hooks/lib/registry.ts";
 import {
   holdCodeDb,
   hookContext,
@@ -145,6 +150,13 @@ describe("ownership", () => {
       expect(rootOfName("dup")).toBe(a);
       expect(rootOfName("other")).toBe(b);
       expect(rootOfName("missing")).toBeNull();
+
+      const id = "a".repeat(40);
+      saveConfig(path.join(a, CRANK_DIR), { ...defaultConfig(), name: "dup", id });
+      expect(resolveProject({ id, name: "gone" })).toBe(a);
+      expect(resolveProject({ id: "b".repeat(40), name: "other" })).toBe(b);
+      expect(resolveProject({ id: null, name: "other" })).toBe(b);
+      expect(resolveProject({ id: "b".repeat(40), name: "missing" })).toBeNull();
     });
 
     const ws = workspace();

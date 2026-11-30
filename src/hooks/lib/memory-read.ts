@@ -217,11 +217,15 @@ export function contentHashes(db: sqlite.DatabaseSync, ids: number[]): Map<numbe
   return hashes;
 }
 
-export function links(db: sqlite.DatabaseSync): string[] {
+export function links(db: sqlite.DatabaseSync): ReturnType<Memory["links"]> {
   return all(
     db,
-    `SELECT project FROM project_links UNION SELECT project FROM observation_refs ORDER BY project`,
-  ).map((row) => String(row.project));
+    `SELECT project, project_id FROM project_links UNION SELECT project, project_id FROM observation_refs
+       ORDER BY project, project_id`,
+  ).map((row) => ({
+    name: String(row.project),
+    id: row.project_id === null ? null : String(row.project_id),
+  }));
 }
 
 export function pairedPaths(
@@ -231,12 +235,16 @@ export function pairedPaths(
 ): ReturnType<Memory["pairedPaths"]> {
   return all(
     db,
-    `SELECT r.project, r.path FROM observation_refs r JOIN observations o ON o.id = r.observation_id
+    `SELECT r.project, r.project_id, r.path FROM observation_refs r JOIN observations o ON o.id = r.observation_id
        WHERE o.id IN (SELECT observation_id FROM observation_files WHERE path = ?)
-       GROUP BY r.project, r.path ORDER BY MAX(o.created_at) DESC, r.project, r.path LIMIT ?`,
+       GROUP BY r.project, r.project_id, r.path ORDER BY MAX(o.created_at) DESC, r.project, r.path LIMIT ?`,
     relPath,
     limit,
-  ).map((row) => ({ project: String(row.project), path: String(row.path) }));
+  ).map((row) => ({
+    project: String(row.project),
+    projectId: row.project_id === null ? null : String(row.project_id),
+    path: String(row.path),
+  }));
 }
 
 export function stats(

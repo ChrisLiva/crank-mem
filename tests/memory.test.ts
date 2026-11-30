@@ -57,6 +57,7 @@ function digest(
     proposals: [],
     stale: [],
     origin: null,
+    originId: null,
     links: [],
     ...over,
   };
@@ -441,13 +442,15 @@ describe("refs and links", () => {
     expect(memory.links()).toEqual([]);
     memory.appendDigest(
       digest("s", null, P1, {
-        links: ["analytics"],
+        links: [{ name: "analytics", id: "an-1" }],
         observations: [
           obs({
             title: "Pay call",
             narrative: "a calls pay",
             filesRead: ["src/a.ts"],
-            refs: [{ project: "payments-api", path: "src/pay.ts", kind: "read" }],
+            refs: [
+              { project: "payments-api", projectId: "pay-1", path: "src/pay.ts", kind: "read" },
+            ],
           }),
         ],
       }),
@@ -460,25 +463,29 @@ describe("refs and links", () => {
             title: "Store call",
             narrative: "a calls b",
             filesModified: ["src/a.ts"],
-            refs: [{ project: "storefront", path: "src/b.ts", kind: "modified" }],
+            refs: [{ project: "storefront", projectId: null, path: "src/b.ts", kind: "modified" }],
           }),
           obs({
             title: "pay call",
             narrative: "A calls pay",
             filesRead: ["src/a.ts"],
-            refs: [{ project: "zzz-dup", path: "src/dup.ts", kind: "read" }],
+            refs: [{ project: "zzz-dup", projectId: null, path: "src/dup.ts", kind: "read" }],
           }),
         ],
       }),
     );
     const paired = [
-      { project: "storefront", path: "src/b.ts" },
-      { project: "payments-api", path: "src/pay.ts" },
+      { project: "storefront", projectId: null, path: "src/b.ts" },
+      { project: "payments-api", projectId: "pay-1", path: "src/pay.ts" },
     ];
     expect(memory.pairedPaths("src/a.ts", 3)).toEqual(paired);
     expect(memory.pairedPaths("src/a.ts", 1)).toEqual([paired[0]!]);
     expect(memory.pairedPaths("src/none.ts", 3)).toEqual([]);
-    expect(memory.links()).toEqual(["analytics", "payments-api", "storefront"]);
+    expect(memory.links()).toEqual([
+      { name: "analytics", id: "an-1" },
+      { name: "payments-api", id: "pay-1" },
+      { name: "storefront", id: null },
+    ]);
   });
 
   test("share rows are never the latest summary", () => {
@@ -511,7 +518,7 @@ describe("refs and links", () => {
             title: "Pay call",
             narrative: "a calls pay",
             filesRead: ["src/a.ts"],
-            refs: [{ project: "payments-api", path: "src/pay.ts", kind: "read" }],
+            refs: [{ project: "payments-api", projectId: null, path: "src/pay.ts", kind: "read" }],
           }),
         ],
       }),

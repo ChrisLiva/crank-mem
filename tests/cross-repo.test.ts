@@ -9,7 +9,7 @@ import {
   claudePostWrite,
   claudeSessionStart,
 } from "./fixtures/payloads.ts";
-import { CRANK_DIR, defaultConfig, saveConfig } from "../src/hooks/lib/config.ts";
+import { CRANK_DIR, defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
 import { readUntouched } from "../src/hooks/lib/untouched.ts";
 import { localDate, memoryPath } from "../src/hooks/lib/memory.ts";
@@ -18,6 +18,8 @@ import type { Digest } from "../src/daemon/digest-prompt.ts";
 import { okStream, okStreamOf } from "./fixtures/claude-scenarios.ts";
 import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
 import {
+  git,
+  gitCommit,
   hookContext,
   makeCrankHome,
   plantMemory,
@@ -713,6 +715,50 @@ describe("cross-repo memory", () => {
       sessionless(ws),
     );
     expect([get.status, get.stderr]).toEqual([0, warning]);
+  }, 30_000);
+
+  test("a ref resolves by id after its project is renamed", () => {
+    const ws = workspace();
+    gitCommit(ws.storefront, "init");
+    for (const root of [ws.storefront, ws.payments]) {
+      const crankDir = path.join(root, CRANK_DIR);
+      const id = git(root, "rev-list", "--max-parents=0", "--first-parent", "HEAD").trim();
+      saveConfig(crankDir, { ...loadConfig(crankDir), id });
+    }
+    const at = (i: number) => `2026-01-02T00:00:0${i}.000Z`;
+    const files = [path.join(ws.storefront, "src/a.ts"), path.join(ws.payments, "src/a.ts")];
+    const transcript =
+      [
+        userRecord("x-0", at(0), "read these files ".repeat(150)),
+        ...files.map((f, i) => readRecord(`x-${i + 1}`, at(i + 1), f)),
+      ].join("\n") + "\n";
+    const digested = journey(
+      ws.storefront,
+      [{ lines: okStream(digestOf([observation("Cross fix", files)])) }],
+      { home: ws.home, transcript },
+    );
+    expect(digested.job.status).toBe(0);
+    const [payId] = seedMemory(ws.payments, [{ title: "Payments fact", filesRead: ["src/a.ts"] }]);
+
+    const payDir = path.join(ws.payments, CRANK_DIR);
+    saveConfig(payDir, { ...loadConfig(payDir), name: "billing" });
+    const read = runHook(
+      "src/hooks/post-read.ts",
+      JSON.stringify(
+        claudePostRead(ws.storefront, files[0]!, "/u/.claude/projects/-sf/7a0c0003.jsonl"),
+      ),
+      ws.storefront,
+      { CRANK_HOME: ws.home },
+    );
+    expect(read.status).toBe(0);
+    const ctx = hookContext(read);
+    expect(ctx).toContain("\n\nHistory of billing/src/a.ts, paired with src/a.ts:\nbilling#");
+    expect(ctx).not.toContain("payments-api");
+    const handle = `billing#${payId}`;
+    expect(ctx).toContain(`${handle} `);
+    const got = runCli(ws.storefront, ["get", handle], sessionless(ws));
+    expect(got.status).toBe(0);
+    expect(got.stdout).toContain("Payments fact");
   }, 30_000);
 
   test("journey 2: recall from the other side", () => {

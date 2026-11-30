@@ -61,6 +61,8 @@ export type StoreMigration =
   | { status: "migrated"; from: number; to: number; orphans: OrphanedProject[] }
   | { status: "failed"; detail: string };
 
+/** A project as a store names it: its name when written, and its id when it had one. */
+export type ProjectRef = { name: string; id: string | null };
 export type Position = { uuid: string; timestamp: string };
 export type SessionKey = { id: string; agent: "claude"; transcriptPath: string };
 export type DigestSummary = {
@@ -77,8 +79,8 @@ export type NewObservation = {
   facts: string[];
   filesRead: string[];
   filesModified: string[];
-  /** Files of other projects this observation cites, by project name. */
-  refs: { project: string; path: string; kind: "read" | "modified" }[];
+  /** Files of other projects this observation cites, by project name and by the id its config held at write time. */
+  refs: { project: string; projectId: string | null; path: string; kind: "read" | "modified" }[];
 };
 export type DigestInput = {
   session: SessionKey;
@@ -92,8 +94,10 @@ export type DigestInput = {
   stale: { id: number; reason: string }[];
   /** The project whose digest this row shares, null for the store's own digest. */
   origin: string | null;
-  /** Names of the projects this digest's session also worked in. */
-  links: string[];
+  /** The id `origin`'s project held at write time, null when it had none. */
+  originId: string | null;
+  /** The projects this digest's session also worked in. */
+  links: ProjectRef[];
 };
 /** A search result with its fused reciprocal-rank score, above 0. */
 type SearchHit = { line: ObservationLine; score: number };
@@ -165,10 +169,13 @@ export interface Memory {
   fileHistory(relPath: string, limit: number): ObservationLine[];
   /** Each existing id's dedupe key (normalized title and narrative), equal across stores for equal text. */
   contentHashes(ids: number[]): Map<number, string>;
-  /** Distinct project names in the stored links and the observations' refs, sorted. */
-  links(): string[];
+  /** Distinct projects in the stored links and the observations' refs, sorted by name then id. */
+  links(): ProjectRef[];
   /** Other projects' files cited by observations on `relPath`, by the newest citing observation first. */
-  pairedPaths(relPath: string, limit: number): { project: string; path: string }[];
+  pairedPaths(
+    relPath: string,
+    limit: number,
+  ): { project: string; projectId: string | null; path: string }[];
   stats(model: string, sinceMs: number): MemoryStats;
   /** Pending proposals and unreviewed stale rows, oldest first; `limit` caps each list. */
   pending(limit: number): PendingWork;

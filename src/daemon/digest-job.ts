@@ -19,6 +19,7 @@ import { deleteEntry, readSpool, settleEntry, type SpoolEntry } from "../hooks/l
 import { readStopState } from "../hooks/lib/user-state.ts";
 import type { Observation } from "../hooks/lib/wire.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
+import { projectRefOf } from "../hooks/lib/registry.ts";
 import { digestRequest, type Digest, type DigestContext, type Shown } from "./digest-prompt.ts";
 import { route, type EntryShare, type Session, type Share } from "./digest-route.ts";
 import { EMBED_MODEL, embed } from "./embedder.ts";
@@ -109,9 +110,11 @@ async function digest(
   if (r.kind === "rejected") return rejected(memory, session, entry);
   const routed = route(stored(r.output), at, shown, ownerOf);
   const base = { session, next: d.next, model: r.model };
+  const origin = projectRefOf(entry.projectRoot);
   const { written, held } = writeShares(routed.others, {
     ...base,
-    origin: projectName(entry.projectRoot),
+    origin: origin.name,
+    originId: origin.id,
   });
   const own = keptFallbacks(routed.entry, held);
   try {
@@ -189,6 +192,7 @@ function appendEntry(
       proposals,
       stale,
       origin: null,
+      originId: null,
       links,
     }) === "appended"
   );
@@ -309,7 +313,7 @@ async function embedPending(memory: Memory): Promise<void> {
 }
 
 /** The share fields every share of one session carries; each store adds its own position. */
-type ShareBase = Pick<DigestInput, "session" | "next" | "model" | "origin">;
+type ShareBase = Pick<DigestInput, "session" | "next" | "model" | "origin" | "originId">;
 
 const EMPTY_SUMMARY: DigestInput["summary"] = {
   request: "",

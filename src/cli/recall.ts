@@ -13,7 +13,7 @@ import {
 } from "../hooks/lib/memory.ts";
 import { toPosix } from "../hooks/lib/indexable.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
-import { linkedProjects, rootsOfName } from "../hooks/lib/registry.ts";
+import { linkedProjects, projectResolver, rootsOfName } from "../hooks/lib/registry.ts";
 import { relatedFiles } from "../hooks/lib/related-files.ts";
 import { cliActor, recordUsage, type UsageEvent } from "../hooks/lib/usage.ts";
 import {
@@ -179,11 +179,22 @@ function storeHits(
 
 const PAIRED_PATHS = 50;
 
-function pairedSeeds(memory: MemoryReader, seeds: string[], project: string): string[] {
+type Pair = ReturnType<MemoryReader["pairedPaths"]>[number];
+type Resolve = ReturnType<typeof projectResolver>;
+
+const pairsRoot = (pair: Pair, resolve: Resolve): string | null =>
+  resolve({ id: pair.projectId, name: pair.project });
+
+function pairedSeeds(
+  memory: MemoryReader,
+  seeds: string[],
+  root: string,
+  resolve: Resolve,
+): string[] {
   const paths = new Set<string>();
   for (const seed of seeds) {
     for (const pair of memory.pairedPaths(seed, PAIRED_PATHS)) {
-      if (pair.project === project) paths.add(pair.path);
+      if (pairsRoot(pair, resolve) === root) paths.add(pair.path);
     }
   }
   return [...paths];
@@ -240,6 +251,7 @@ function searchTargets(
   current: string,
   only: Target | null,
   text: string,
+  resolve: Resolve,
 ): (Target & { related: SearchQuery["related"] })[] {
   const own = (t: Target) => ({
     ...t,
@@ -254,7 +266,7 @@ function searchTargets(
     .filter((l) => l.root !== current)
     .map((l) => {
       const contract = providers.filter((p) => p.root === l.root).map((p) => p.path);
-      const seeds = [...pairedSeeds(memory, home.related.seeds, l.name), ...contract];
+      const seeds = [...pairedSeeds(memory, home.related.seeds, l.root, resolve), ...contract];
       return { ...l, related: { seeds: [...new Set(seeds)], neighbours: [] } };
     });
   return [home, ...linked];
@@ -265,7 +277,7 @@ async function ownerPairs(
   memory: MemoryReader,
   current: string,
   file: { root: string; rel: string },
-): Promise<{ project: string; path: string }[]> {
+): Promise<Pair[]> {
   if (file.root === current) return memory.pairedPaths(file.rel, PAIRED_PATHS);
   const r = await readStore(file.root, (m) => m.pairedPaths(file.rel, PAIRED_PATHS));
   return r.status === "open" ? r.value : [];
@@ -275,12 +287,12 @@ async function ownerPairs(
 function targetFiles(
   target: Target,
   file: Scope["file"],
-  pairs: { project: string; path: string }[],
+  pairs: Pair[],
+  resolve: Resolve,
 ): string[] | null {
   if (file === null) return null;
   if (target.root === file.root) return [file.rel];
-  const project = projectName(target.root);
-  return pairs.filter((p) => p.project === project).map((p) => p.path);
+  return pairs.filter((p) => pairsRoot(p, resolve) === target.root).map((p) => p.path);
 }
 
 /**
@@ -296,9 +308,10 @@ async function federatedSearch(
   base: Omit<SearchQuery, "files" | "related">,
 ): Promise<StoreHit[]> {
   const pairs = scope.file === null ? [] : await ownerPairs(memory, current, scope.file);
+  const resolve = projectResolver();
   const hits: StoreHit[] = [];
-  for (const target of searchTargets(memory, current, scope.only, base.text)) {
-    const files = targetFiles(target, scope.file, pairs);
+  for (const target of searchTargets(memory, current, scope.only, base.text, resolve)) {
+    const files = targetFiles(target, scope.file, pairs, resolve);
     if (files?.length === 0) continue;
     const query = { ...base, files, related: target.related };
     if (target.root === current) {

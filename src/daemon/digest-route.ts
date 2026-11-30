@@ -5,9 +5,11 @@ import {
   type DigestInput,
   type DigestSummary,
   type NewObservation,
+  type ProjectRef,
 } from "../hooks/lib/memory.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { projectName, type Owner } from "../hooks/lib/owner.ts";
+import { projectRefOf } from "../hooks/lib/registry.ts";
 import type { Digest, Shown } from "./digest-prompt.ts";
 
 // Split one digest across the stores that own its files: each owning project gets a copy of an observation
@@ -21,7 +23,11 @@ export type Share = {
 };
 /** An observation no entry-owned file cites: its copy for the entry store, kept when no `owners` store holds it. */
 type Fallback = { owners: string[]; observation: NewObservation };
-export type EntryShare = Share & { summary: DigestSummary; links: string[]; fallbacks: Fallback[] };
+export type EntryShare = Share & {
+  summary: DigestSummary;
+  links: ProjectRef[];
+  fallbacks: Fallback[];
+};
 
 type Files = { read: Set<string>; modified: Set<string> };
 
@@ -65,22 +71,22 @@ function ownedFiles(
   return byRoot;
 }
 
-/** Every other owner's files of one observation, as refs by project name. */
+/** Every other owner's files of one observation, as refs by project name and id. */
 function refsBeside(
   files: Map<string, Files>,
   owner: string,
-  nameOf: (root: string) => string,
+  refOf: (root: string) => ProjectRef,
 ): NewObservation["refs"] {
   return [...files]
     .filter(([other]) => other !== owner)
-    .flatMap(([other, f]) => [
-      ...[...f.read].map((p) => ({ project: nameOf(other), path: p, kind: "read" as const })),
-      ...[...f.modified].map((p) => ({
-        project: nameOf(other),
-        path: p,
-        kind: "modified" as const,
-      })),
-    ]);
+    .flatMap(([other, f]) => {
+      const { name, id } = refOf(other);
+      const ref = { project: name, projectId: id };
+      return [
+        ...[...f.read].map((p) => ({ ...ref, path: p, kind: "read" as const })),
+        ...[...f.modified].map((p) => ({ ...ref, path: p, kind: "modified" as const })),
+      ];
+    });
 }
 
 /** The store and row id a stale `handle` names when the input showed that row; the entry's own name counts as `#`. */
@@ -96,18 +102,22 @@ function shownRow(
 }
 
 /**
- * Each owning root's observation copies, the entry's first, the names of the other projects an observation
- * modifies, and a fallback for each observation that only other projects' files cite.
+ * Each owning root's observation copies, the entry's first, the other projects an observation modifies, and a
+ * fallback for each observation that only other projects' files cite.
  */
 function copiesByOwner(
   output: Digest,
   entry: Session,
   ownerOf: (p: string) => Owner,
-  nameOf: (root: string) => string,
-): { copies: Map<string, NewObservation[]>; links: Set<string>; fallbacks: Fallback[] } {
+  refOf: (root: string) => ProjectRef,
+): {
+  copies: Map<string, NewObservation[]>;
+  links: Map<string, ProjectRef>;
+  fallbacks: Fallback[];
+} {
   const root = entry.projectRoot;
   const copies = new Map<string, NewObservation[]>([[root, []]]);
-  const links = new Set<string>();
+  const links = new Map<string, ProjectRef>();
   const fallbacks: Fallback[] = [];
   for (const o of output.observations) {
     const base = { type: o.type, title: o.title, narrative: o.narrative, facts: o.facts };
@@ -117,14 +127,14 @@ function copiesByOwner(
     else if (!files.has(root))
       fallbacks.push({
         owners: [...files.keys()],
-        observation: { ...unowned, refs: refsBeside(files, root, nameOf) },
+        observation: { ...unowned, refs: refsBeside(files, root, refOf) },
       });
     for (const [owner, own] of files) {
-      if (owner !== root && own.modified.size > 0) links.add(nameOf(owner));
+      if (owner !== root && own.modified.size > 0) links.set(owner, refOf(owner));
       const copy = { ...base, filesRead: [...own.read], filesModified: [...own.modified] };
       copies.set(owner, [
         ...(copies.get(owner) ?? []),
-        { ...copy, refs: refsBeside(files, owner, nameOf) },
+        { ...copy, refs: refsBeside(files, owner, refOf) },
       ]);
     }
   }
@@ -143,13 +153,14 @@ export function route(
   ownerOf: (p: string) => Owner,
 ): { entry: EntryShare; others: Share[] } {
   const root = entry.projectRoot;
-  const names = new Map<string, string>();
-  const nameOf = (r: string) => {
-    let name = names.get(r);
-    if (name === undefined) names.set(r, (name = projectName(r)));
-    return name;
+  const refs = new Map<string, ProjectRef>();
+  const refOf = (r: string) => {
+    let ref = refs.get(r);
+    if (ref === undefined) refs.set(r, (ref = projectRefOf(r)));
+    return ref;
   };
-  const { copies, links, fallbacks } = copiesByOwner(output, entry, ownerOf, nameOf);
+  const nameOf = (r: string) => refOf(r).name;
+  const { copies, links, fallbacks } = copiesByOwner(output, entry, ownerOf, refOf);
   const shares = new Map<string, Share>();
   const shareOf = (r: string) => {
     let share = shares.get(r);
@@ -165,7 +176,12 @@ export function route(
     if (row !== null) shareOf(row.root).stale.push({ id: row.id, reason: f.reason });
   }
   return {
-    entry: { ...shareOf(root), summary: output.summary, links: [...links].sort(), fallbacks },
+    entry: {
+      ...shareOf(root),
+      summary: output.summary,
+      links: [...links.values()].sort((a, b) => byCodeUnit(a.name, b.name)),
+      fallbacks,
+    },
     others: [...shares.values()]
       .filter((s) => s.root !== root)
       .sort((a, b) => byCodeUnit(nameOf(a.root), nameOf(b.root)) || byCodeUnit(a.root, b.root)),

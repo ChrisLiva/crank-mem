@@ -13,6 +13,7 @@ import {
   type DigestInput,
   type Memory,
   type NewObservation,
+  type ProjectRef,
   type Position,
 } from "../src/hooks/lib/memory.ts";
 import { SCHEMA_VERSION } from "../src/hooks/lib/memory-schema.ts";
@@ -333,17 +334,24 @@ export function readDebugLog(root: string): DebugRecord[] {
 
 let seedCount = 0;
 
-/** Append one digest of `observations` to the project's store and return their ids in input order. */
+type SeedObservation = Omit<Partial<NewObservation>, "refs"> & {
+  refs?: (Omit<NewObservation["refs"][number], "projectId"> & { projectId?: string | null })[];
+};
+
+/**
+ * Append one digest of `observations` to the project's store and return their ids in input order. A ref or
+ * link without an id is stored with none, as a store written before project ids holds it.
+ */
 export function seedMemory(
   root: string,
-  observations: Partial<NewObservation>[],
+  observations: SeedObservation[],
   opts: {
     costUsd?: number;
     nextSteps?: string;
     proposals?: DigestInput["proposals"];
     stale?: DigestInput["stale"];
     request?: string;
-    links?: string[];
+    links?: (string | ProjectRef)[];
     session?: string;
     next?: Position;
   } = {},
@@ -375,12 +383,13 @@ export function seedMemory(
         facts: o.facts ?? [],
         filesRead: o.filesRead ?? [],
         filesModified: o.filesModified ?? [],
-        refs: o.refs ?? [],
+        refs: (o.refs ?? []).map((r) => ({ ...r, projectId: r.projectId ?? null })),
       })),
       proposals: opts.proposals ?? [],
       stale: opts.stale ?? [],
       origin: null,
-      links: opts.links ?? [],
+      originId: null,
+      links: (opts.links ?? []).map((l) => (typeof l === "string" ? { name: l, id: null } : l)),
     });
     const after = memory.stats("seed", 0).observations;
     if (after - before !== observations.length) {

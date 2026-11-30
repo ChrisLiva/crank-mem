@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { CRANK_DIR, loadConfig, readJsonObject } from "./config.ts";
-import type { MemoryReader } from "./memory.ts";
+import { byCodeUnit } from "./indexable.ts";
+import type { MemoryReader, ProjectRef } from "./memory.ts";
 import { isInstalled, projectName, worktreeMain } from "./owner.ts";
 import { crankHome, ensureCrankHome, writeJsonAtomic } from "./user-state.ts";
 
@@ -72,12 +73,17 @@ export function installedStores(): Store[] {
   return [...byDir.values()];
 }
 
+function newestFirst(): string[] {
+  return installedStores()
+    .sort((a, b) => b.addedAtMs - a.addedAtMs)
+    .map((s) => s.root);
+}
+
 function rootsByName(): Map<string, string[]> {
   const byName = new Map<string, string[]>();
-  const newestFirst = installedStores().sort((a, b) => b.addedAtMs - a.addedAtMs);
-  for (const s of newestFirst) {
-    const name = projectName(s.root);
-    byName.set(name, [...(byName.get(name) ?? []), s.root]);
+  for (const root of newestFirst()) {
+    const name = projectName(root);
+    byName.set(name, [...(byName.get(name) ?? []), root]);
   }
   return byName;
 }
@@ -89,6 +95,31 @@ export function rootsOfName(name: string): string[] {
 
 export function rootOfName(name: string): string | null {
   return rootsOfName(name)[0] ?? null;
+}
+
+/** `resolveProject` over one read of the registry and the configs, for many refs. */
+export function projectResolver(): (ref: ProjectRef) => string | null {
+  const roots = newestFirst();
+  const byId = new Map<string, string>();
+  const byName = new Map<string, string>();
+  for (const root of roots) {
+    const { id } = loadConfig(path.join(root, CRANK_DIR));
+    if (id !== "" && !byId.has(id)) byId.set(id, root);
+    const name = projectName(root);
+    if (!byName.has(name)) byName.set(name, root);
+  }
+  return (ref) => (ref.id === null ? undefined : byId.get(ref.id)) ?? byName.get(ref.name) ?? null;
+}
+
+/** The root of the newest installed project whose config holds `ref.id`, else the newest named `ref.name`; null when neither. */
+export function resolveProject(ref: ProjectRef): string | null {
+  return projectResolver()(ref);
+}
+
+/** `root` as a store names it: its current name and the id its config holds, null when it holds none. */
+export function projectRefOf(root: string): ProjectRef {
+  const { id } = loadConfig(path.join(root, CRANK_DIR));
+  return { name: projectName(root), id: id === "" ? null : id };
 }
 
 /** The id of the newest installed project named `name` whose config holds one, null when none does. */
@@ -123,13 +154,20 @@ export function unusedName(root: string): string {
   return `${name}-${n}`;
 }
 
-/** The store's linked projects (`Memory` → `links`, sorted by name) that resolve to an installed root. */
+/**
+ * The store's linked projects (`Memory` → `links`) that resolve to an installed root, each root once, by its
+ * current name, in name order.
+ */
 export function linkedProjects(memory: MemoryReader): { name: string; root: string }[] {
-  const names = memory.links();
-  if (names.length === 0) return [];
-  const roots = rootsByName();
-  return names.flatMap((name) => {
-    const root = roots.get(name)?.[0];
-    return root === undefined ? [] : [{ name, root }];
-  });
+  const refs = memory.links();
+  if (refs.length === 0) return [];
+  const resolve = projectResolver();
+  const found = new Map<string, { name: string; root: string }>();
+  for (const ref of refs) {
+    const root = resolve(ref);
+    if (root !== null && !found.has(root)) found.set(root, { name: projectName(root), root });
+  }
+  return [...found.values()].sort(
+    (a, b) => byCodeUnit(a.name, b.name) || byCodeUnit(a.root, b.root),
+  );
 }

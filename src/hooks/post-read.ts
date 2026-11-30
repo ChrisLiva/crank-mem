@@ -20,7 +20,7 @@ import { LINKED_WAIT_MS, providersOf } from "./lib/contracts.ts";
 import { excerptOf, readCerebrum } from "./lib/injection.ts";
 import { formatLine, memoryPath, readStore, type MemoryReader } from "./lib/memory.ts";
 import { ownerOf, projectName } from "./lib/owner.ts";
-import { rootOfName } from "./lib/registry.ts";
+import { projectResolver } from "./lib/registry.ts";
 import { recordUntouched } from "./lib/untouched.ts";
 import { shellHistoryPaths, shellReadPaths } from "./lib/shell-reads.ts";
 import { transcriptStem } from "./lib/spool.ts";
@@ -92,8 +92,8 @@ function resolveReads(cwd: string, paths: string[], session: string | null): Rea
   return [...reads.values()];
 }
 
-/** `root` is set for a contract pair, whose project the code graph already placed. */
-type Pair = { project: string; path: string; root?: string };
+/** `root` is set for a contract pair, whose project the code graph already placed; a stored pair has `projectId` instead. */
+type Pair = { project: string; projectId?: string | null; path: string; root?: string };
 /** A stored line with its dedupe key. */
 type PairLine = { line: ObservationLine; hash: string | undefined };
 /** A file's lines and the other projects' files they cite. */
@@ -135,27 +135,33 @@ async function fetchHistories(reads: Read[], isSeen: (r: Read) => boolean): Prom
   return out;
 }
 
-/** A paired project's store: its root and its paired files' lines. */
-type PairStore = { root: string; store: string; files: Map<string, PairLine[]> };
+/** A paired project's store: its root, its current name and its paired files' lines. */
+type PairStore = { root: string; name: string; store: string; files: Map<string, PairLine[]> };
 
-/** Each paired project's store that resolves and opens as "open", keyed by project name. */
+const pairKey = (p: Pair): string => `${p.projectId ?? ""}\0${p.project}`;
+
+/** Each paired project's store that resolves (by id, then name) and opens as "open", keyed by `pairKey`. */
 async function fetchPairs(found: Histories): Promise<Map<string, PairStore>> {
   const wanted = new Map<string, { root: string | null; paths: Set<string> }>();
+  let resolve: ReturnType<typeof projectResolver> | undefined;
   for (const history of found.values())
     for (const h of history.values())
       for (const p of h.pairs) {
-        const want = wanted.get(p.project) ?? {
-          root: p.root ?? rootOfName(p.project),
+        const key = pairKey(p);
+        const want = wanted.get(key) ?? {
+          root:
+            p.root ?? (resolve ??= projectResolver())({ id: p.projectId ?? null, name: p.project }),
           paths: new Set(),
         };
-        wanted.set(p.project, { root: want.root, paths: want.paths.add(p.path) });
+        wanted.set(key, { root: want.root, paths: want.paths.add(p.path) });
       }
   const out = new Map<string, PairStore>();
-  for (const [project, { root, paths }] of wanted) {
+  for (const [key, { root, paths }] of wanted) {
     if (root === null) continue;
     const store = memoryPath(root);
     const files = await readStore(root, (m) => new Map([...paths].map((p) => [p, linesOf(m, p)])));
-    if (files.status === "open") out.set(project, { root, store, files: files.value });
+    if (files.status === "open")
+      out.set(key, { root, name: projectName(root), store, files: files.value });
   }
   return out;
 }
@@ -231,16 +237,16 @@ function showPairs(
   let placed = false;
   const shownHashes = new Set(own.lines.map((l) => l.hash));
   for (const pair of own.pairs) {
-    const ps = pairStores.get(pair.project);
+    const ps = pairStores.get(pairKey(pair));
     const fresh = (ps?.files.get(pair.path) ?? []).filter(
       (l) => l.hash === undefined || !shownHashes.has(l.hash),
     );
     if (!ps || fresh.length === 0) continue;
     for (const l of fresh) shownHashes.add(l.hash);
     const lines = fresh.map((l) => l.line);
-    const handle = ps.store === startStore ? "" : pair.project;
+    const handle = ps.store === startStore ? "" : ps.name;
     const body = lines.map((l) => handle + formatLine(l)).join("\n");
-    const text = `History of ${pair.project}/${pair.path}, paired with ${read.rel}:\n${body}`;
+    const text = `History of ${ps.name}/${pair.path}, paired with ${read.rel}:\n${body}`;
     const added = place(
       out,
       tallyFor(out, ps.store, ps.root),

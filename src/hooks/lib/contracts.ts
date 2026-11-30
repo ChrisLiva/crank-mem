@@ -5,6 +5,7 @@ import { pendingCount, readCodeDb } from "./code-db.ts";
 import { storeLinks } from "./citations.ts";
 import { braceNames, resolveTsJs, TS_JS_EXTENSIONS, TS_JS_NAMED } from "./imports.ts";
 import { byCodeUnit, TEST_PATH } from "./indexable.ts";
+import { CRANK_DIR, loadConfig } from "./config.ts";
 import { projectName } from "./owner.ts";
 import { installedStores } from "./registry.ts";
 import { readStoreSync } from "./memory.ts";
@@ -309,8 +310,8 @@ type LinkedRoot = { name: string; root: string };
 const linkedMemo = new Map<string, LinkedRoot[]>();
 
 /**
- * The projects `root` links, plus the installed projects whose store links `root`'s name; each
- * once, by name, the first MAX_LINKED.
+ * The projects `root` links, plus the installed projects whose store links `root` (by id when the link
+ * and `root`'s config both hold one, else by name); each once, by name, the first MAX_LINKED.
  */
 export function linkedRoots(root: string): LinkedRoot[] {
   const known = linkedMemo.get(root);
@@ -318,10 +319,13 @@ export function linkedRoots(root: string): LinkedRoot[] {
   const found = new Map<string, LinkedRoot>();
   for (const linked of storeLinks(root)) found.set(linked.root, linked);
   const name = projectName(root);
+  const { id } = loadConfig(path.join(root, CRANK_DIR));
+  const linksRoot = (link: { name: string; id: string | null }) =>
+    link.id !== null && id !== "" ? link.id === id : link.name === name;
   for (const store of installedStores()) {
     if (found.has(store.root)) continue;
     const links = readStoreSync(store.root, (memory) => memory.links());
-    if (links.status === "open" && links.value.includes(name)) {
+    if (links.status === "open" && links.value.some(linksRoot)) {
       found.set(store.root, { name: projectName(store.root), root: store.root });
     }
   }
