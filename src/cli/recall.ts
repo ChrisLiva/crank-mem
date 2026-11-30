@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
 import { redact } from "../daemon/redact.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
-import { anchorStates, expandPaths } from "../hooks/lib/code-graph.ts";
+import { anchorStates, expandPaths, expandRelated } from "../hooks/lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "../hooks/lib/contracts.ts";
 import {
   formatLine,
@@ -324,8 +324,7 @@ async function federatedSearch(
   for (const target of searchTargets(memory, current, scope.only, base.text, resolve)) {
     const files = targetFiles(target, scope.file, pairs, resolve);
     if (files?.length === 0) continue;
-    const { seeds, neighbours } = target.related;
-    const related = { seeds: expandPaths(target.root, seeds), neighbours };
+    const related = expandRelated(target.root, target.related);
     const query = { ...base, files, related };
     if (target.root === current) {
       hits.push(...storeHits(memory, target.name, target.root, query));

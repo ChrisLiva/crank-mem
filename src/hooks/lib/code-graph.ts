@@ -2,6 +2,7 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { GRAMMARS, readCodeDb } from "./code-db.ts";
 import { byCodeUnit, TEST_PATH } from "./indexable.ts";
+import type { Neighbour } from "./related-files.ts";
 
 // Reads over code.db's symbols, calls and imports: finding a symbol and resolving each call site
 // to the one definition it reaches, when exactly one is provable.
@@ -401,30 +402,59 @@ export function changesWith(
 }
 
 /**
- * `paths` and every name the files behind them held or hold, following the recorded renames both ways
- * through chains; the input comes first, its aliases after it in code-unit order. `UNION` ends a cycle
- * such as a rename back.
+ * Each path in `paths` mapped to the other names the file behind it held or holds, following the recorded
+ * renames both ways through chains, in code-unit order; a path with no other name has no entry. `UNION` ends
+ * a cycle such as a rename back.
  */
-function pathAliases(db: sqlite.DatabaseSync, paths: string[]): string[] {
+function aliasGroups(db: sqlite.DatabaseSync, paths: string[]): Map<string, string[]> {
   const given = [...new Set(paths)];
-  if (given.length === 0) return [];
+  const groups = new Map<string, string[]>();
+  if (given.length === 0) return groups;
   const found = db
     .prepare(
-      `WITH RECURSIVE a(path) AS (
-         VALUES ${given.map(() => "(?)").join(", ")}
+      `WITH RECURSIVE a(origin, path) AS (
+         VALUES ${given.map(() => "(?, ?)").join(", ")}
          UNION
-         SELECT CASE WHEN r.new_path = a.path THEN r.old_path ELSE r.new_path END
+         SELECT a.origin, CASE WHEN r.new_path = a.path THEN r.old_path ELSE r.new_path END
            FROM renames r JOIN a ON r.new_path = a.path OR r.old_path = a.path
-       ) SELECT path FROM a`,
+       ) SELECT origin, path FROM a WHERE origin != path`,
     )
-    .all(...given) as { path: string }[];
-  const aliases = found.map((row) => row.path).filter((p) => !given.includes(p));
-  return [...given, ...aliases.sort(byCodeUnit)];
+    .all(...given.flatMap((p) => [p, p])) as { origin: string; path: string }[];
+  for (const { origin, path: name } of found)
+    groups.set(origin, [...(groups.get(origin) ?? []), name]);
+  for (const names of groups.values()) names.sort(byCodeUnit);
+  return groups;
+}
+
+/** `paths`, then every other name of their files, in code-unit order. */
+function pathAliases(db: sqlite.DatabaseSync, paths: string[]): string[] {
+  const given = [...new Set(paths)];
+  const aliases = new Set([...aliasGroups(db, given).values()].flat());
+  return [...given, ...[...aliases].filter((p) => !given.includes(p)).sort(byCodeUnit)];
 }
 
 /** `pathAliases` over `root`'s code.db, or `paths` as given when it is missing, busy past `busyMs` or unreadable. */
 export function expandPaths(root: string, paths: string[], busyMs?: number): string[] {
   return readCodeDb(root, (db) => (db === null ? paths : pathAliases(db, paths)), busyMs);
+}
+
+/**
+ * `related` with `names` filled: each seed's and neighbour's other names from `root`'s renames, kept apart per
+ * file so the search counts a file once however many names it held. Seeds and neighbours stay as given; `names`
+ * stays empty when code.db is missing, busy past `busyMs` or unreadable.
+ */
+export function expandRelated(
+  root: string,
+  related: { seeds: string[]; neighbours: Neighbour[] },
+  busyMs?: number,
+): { seeds: string[]; neighbours: Neighbour[]; names: Record<string, string[]> } {
+  const paths = [...related.seeds, ...related.neighbours.map((n) => n.path)];
+  const groups = readCodeDb(
+    root,
+    (db) => (db === null ? new Map<string, string[]>() : aliasGroups(db, paths)),
+    busyMs,
+  );
+  return { ...related, names: Object.fromEntries(groups) };
 }
 
 /** A stored symbol anchor as `root`'s code graph reads it now; `resolved` is null when the graph cannot say. */

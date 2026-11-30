@@ -1092,6 +1092,21 @@ describe("search", () => {
     expect(ids(memory.search(query({ text: "nomatch", related })))).toEqual([lone, w3, w2, w1]);
   });
 
+  test("a renamed file's names act as one file: its weight splits over their rows, and other seeds keep theirs", () => {
+    const memory = writable();
+    const [x, y, y2] = seed(memory, [
+      obs({ title: "other seed row", narrative: "plain", filesRead: ["src/b.ts"] }),
+      obs({ title: "old name row", narrative: "plain", filesRead: ["src/a_old.ts"] }),
+      obs({ title: "new name row", narrative: "plain", filesRead: ["src/a.ts"] }),
+    ]) as [number, number, number];
+    const related = {
+      seeds: ["src/a.ts", "src/b.ts"],
+      neighbours: [],
+      names: { "src/a.ts": ["src/a_old.ts"] },
+    };
+    expect(ids(memory.search(query({ text: "nomatch", related })))).toEqual([x, y2, y]);
+  });
+
   test("the graph list honours since and stale", async () => {
     const memory = writable();
     const [a1] = seed(memory, [

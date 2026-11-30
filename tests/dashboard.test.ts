@@ -602,7 +602,11 @@ describe("memory view", () => {
     const body = Array.from({ length: 12 }, (_, i) => `export const line${i} = ${i};`).join("\n");
     const home = makeCrankHome();
     stopDigests(home);
-    const root = registeredCopy(home, { ".gitignore": ".crank/\n", "a.ts": body });
+    const root = registeredCopy(home, {
+      ".gitignore": ".crank/\n",
+      "a.ts": body,
+      "d.ts": 'import { line0 } from "./c";\nexport const d = line0;\n',
+    });
     git(root, "init", "-q", "-b", "main");
     gitCommit(root, "initial");
     const [stored] = seedMemory(root, [{ title: "Gadget under a", filesModified: ["a.ts"] }], {
@@ -624,6 +628,7 @@ describe("memory view", () => {
       ((await memoryJson(dash, root, `observations${query}`)).rows as Line[]).map((l) => l.id);
     expect(await ids("?file=c.ts")).toEqual([stored!]);
     expect(await ids("?q=c.ts")).toEqual([stored!]);
+    expect(await ids("?q=d.ts")).toEqual([stored!]);
   }, 30_000);
 
   test("q searches with the filters, ignores a well-formed before, and names the mode", async () => {

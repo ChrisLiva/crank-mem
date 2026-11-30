@@ -119,8 +119,12 @@ export type SearchQuery = {
   /** Rows linked to any of these paths; null means no file filter. */
   files: string[] | null;
   stale: boolean;
-  /** Files whose linked rows form the graph list, ranked by the weight the files pass on; both empty means no graph list. */
-  related: { seeds: string[]; neighbours: Neighbour[] };
+  /**
+   * Files whose linked rows form the graph list, ranked by the weight the files pass on; both empty means no
+   * graph list. `names` maps a seed or neighbour path to the file's other names, which share its weight;
+   * absent, each file stands for itself.
+   */
+  related: { seeds: string[]; neighbours: Neighbour[]; names?: Record<string, string[]> };
 };
 type MemoryStats = {
   observations: number;

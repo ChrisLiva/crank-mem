@@ -7,7 +7,7 @@ import { CRANK_DIR, loadConfig } from "../hooks/lib/config.ts";
 import { isProjectFile } from "../hooks/lib/hook-io.ts";
 import { memoryPath, type MemoryReader, readStore, storeStatus } from "../hooks/lib/memory.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
-import { expandPaths } from "../hooks/lib/code-graph.ts";
+import { expandPaths, expandRelated } from "../hooks/lib/code-graph.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { relatedFiles } from "../hooks/lib/related-files.ts";
 import { readUsage } from "../hooks/lib/usage.ts";
@@ -178,7 +178,7 @@ async function observations(root: string, params: URLSearchParams): Promise<Answ
         vector,
         sinceMs: null,
         limit: PAGE,
-        related: { ...related, seeds: expandPaths(root, related.seeds) },
+        related: expandRelated(root, related),
       });
       return {
         rows: hits.map((hit) => hit.line),

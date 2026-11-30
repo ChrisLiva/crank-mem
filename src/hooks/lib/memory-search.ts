@@ -88,25 +88,33 @@ export function search(
     });
   };
   // Each related file holds its weight (a seed's 1/seeds, a neighbour's share) and splits it evenly
-  // over the rows linked to it; a row scores the sum its files pass on, so a file linked to many
-  // rows counts for little toward any one of them.
+  // over the rows linked to any of its names; a row scores the sum its files pass on, so a file linked
+  // to many rows counts for little toward each, and a renamed file counts once.
   const walked = (): ObservationLine[] => {
-    const { seeds, neighbours } = query.related;
+    const { seeds, neighbours, names = {} } = query.related;
     const weighted: [string, number][] = [
       ...seeds.map((s): [string, number] => [s, 1 / seeds.length]),
       ...neighbours.map((n): [string, number] => [n.path, n.weight]),
     ];
     if (weighted.length === 0) return [];
+    const known = [...new Set(weighted.map(([file]) => file))].flatMap((file) =>
+      [file, ...(Object.hasOwn(names, file) ? names[file]! : [])].map((path): [string, string] => [
+        path,
+        file,
+      ]),
+    );
     return all(
       db,
-      `WITH w(path, weight) AS (VALUES ${weighted.map(() => "(?, ?)").join(", ")}),
-         links AS (SELECT DISTINCT f.path, f.observation_id FROM observation_files f JOIN w USING (path)),
-         per AS (SELECT path, count(*) AS n FROM links GROUP BY path),
-         s AS (SELECT l.observation_id AS id, sum(w.weight / per.n) AS score
-                 FROM links l JOIN w USING (path) JOIN per USING (path) GROUP BY l.observation_id)
+      `WITH wf(file, weight) AS (VALUES ${weighted.map(() => "(?, ?)").join(", ")}),
+         wn(path, file) AS (VALUES ${known.map(() => "(?, ?)").join(", ")}),
+         links AS (SELECT DISTINCT wn.file, f.observation_id FROM observation_files f JOIN wn USING (path)),
+         per AS (SELECT file, count(*) AS n FROM links GROUP BY file),
+         s AS (SELECT l.observation_id AS id, sum(wf.weight / per.n) AS score
+                 FROM links l JOIN wf USING (file) JOIN per USING (file) GROUP BY l.observation_id)
        SELECT ${LINE_COLUMNS} FROM observations o JOIN s ON s.id = o.id
          WHERE s.score > 0${where} ORDER BY s.score DESC, o.created_at DESC, o.id DESC LIMIT ?`,
       ...weighted.flat(),
+      ...known.flat(),
       ...params,
       LIST_DEPTH,
     ).map(toLine);
