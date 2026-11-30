@@ -148,14 +148,22 @@ describe("search flags", () => {
     );
   });
 
-  test("--file and a file named in the query follow the file's renames", () => {
+  test("--file, a file named in the query and its import neighbour follow the file's renames", () => {
     const body = Array.from({ length: 12 }, (_, i) => `export const line${i} = ${i};`).join("\n");
-    const root = committedProject({ ".gitignore": ".crank/\n", "a.ts": body });
+    const root = committedProject({
+      ".gitignore": ".crank/\n",
+      "a.ts": body,
+      "d.ts": 'import { line0 } from "./c";\nexport const d = line0;\n',
+    });
     const env = { CRANK_HOME: makeCrankHome() };
     stopDigests(env.CRANK_HOME);
-    seedMemory(root, [{ title: "Gadget lives under a", filesModified: ["a.ts"] }], {
-      head: git(root, "rev-parse", "HEAD").trim(),
-    });
+    const [stored] = seedMemory(
+      root,
+      [{ title: "Gadget lives under a", filesModified: ["a.ts"] }],
+      {
+        head: git(root, "rev-parse", "HEAD").trim(),
+      },
+    ) as [number];
     for (const [from, to] of [
       ["a.ts", "b.ts"],
       ["b.ts", "c.ts"],
@@ -174,40 +182,9 @@ describe("search flags", () => {
     const titles = (...args: string[]) => runCli(root, ["search", ...args], env).stdout;
     expect(titles("gadget", "--file", "c.ts")).toMatch(/Gadget lives under a\n$/);
     expect(titles("c.ts")).toMatch(/Gadget lives under a\n$/);
-  }, 30_000);
-
-  test("a query naming a file surfaces observations stored under its import neighbour's old name", () => {
-    const body = Array.from({ length: 12 }, (_, i) => `export const line${i} = ${i};`).join("\n");
-    const root = committedProject({
-      ".gitignore": ".crank/\n",
-      "a.ts": 'import { line0 } from "./b";\nexport const a = line0;\n',
-      "b.ts": body,
-    });
-    const env = { CRANK_HOME: makeCrankHome() };
-    stopDigests(env.CRANK_HOME);
-    const [stored] = seedMemory(
-      root,
-      [{ title: "Gadget lives under b", filesModified: ["b.ts"] }],
-      {
-        head: git(root, "rev-parse", "HEAD").trim(),
-      },
-    ) as [number];
-    git(root, "mv", "b.ts", "n.ts");
-    fs.writeFileSync(
-      path.join(root, "a.ts"),
-      'import { line0 } from "./n";\nexport const a = line0;\n',
-    );
-    gitCommit(root, "b to n");
-    const start = runHook(
-      "src/hooks/session-start.ts",
-      JSON.stringify(claudeSessionStart(root)),
-      root,
-      env,
-    );
-    expect(start.status).toBe(0);
-    expect(runCli(root, ["graph-job", root], env).status).toBe(0);
-    expect(runCli(root, ["search", "a.ts"], env).stdout).toMatch(
-      new RegExp(`^#${stored} \\S+ discovery Gadget lives under b\\n$`),
+    // d.ts stores nothing; its import neighbour c.ts reaches the row stored under c.ts's oldest name.
+    expect(titles("d.ts")).toMatch(
+      new RegExp(`^#${stored} \\S+ discovery Gadget lives under a\\n$`),
     );
   }, 30_000);
 
