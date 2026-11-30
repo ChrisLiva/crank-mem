@@ -92,7 +92,7 @@ Requires bun, or node >= 23.6 (runs TypeScript directly).
 - `crank-mem digest on|off|resume` — turn background digests on or off for this checkout, a switch kept in the gitignored `.crank/config.local.json`; `resume` clears a stop and restarts the daemon; `on` also queues the Claude Code sessions started in the project root in the last 7 days that have no digest yet. `crank-mem init` asks whether to turn digests on (`--digest on|off`; `--yes` leaves them off)
 - `crank-mem search <query>` — search stored memory by meaning or keyword (`--limit`, `--type`, `--since YYYY-MM-DD`, `--file`, `--project <name>` to search only that project's store, and `--stale` to include observations flagged stale, marked `[stale]`); keyword only until `setup` has run
 - `crank-mem timeline <id>` — the observations around one id (`--depth`)
-- `crank-mem get <id...>` — print stored observations in full, with the date and reason of a stale flag
+- `crank-mem get <id...>` — print stored observations in full: who wrote each (`by you`, or `by user <first 8 characters of their id>` for a digest from another user's home), the date and reason of a stale flag, and a `symbols:` block of the symbols the digest named, each marked `(unresolved)` when the file as parsed now no longer declares it
 - `crank-mem outline <file>` — print a source file's symbols as folded source with start-end line ranges, members under their class; a long outline ends with a `--from <line>` command for the next page
 - `crank-mem unfold <file> <symbol|line>` — print one symbol in full with line numbers and its doc comment, by bare or qualified name or by any line inside it; every match prints
 - `crank-mem callers [<file>] <symbol>` — list the call sites of a symbol, grouped by file with the calling symbol and the source line, then the sites that name it with no single definition; a call resolved by name rather than by import is marked `(inferred)`
@@ -101,9 +101,9 @@ Requires bun, or node >= 23.6 (runs TypeScript directly).
 - `crank-mem anatomy [<dir>]` — one entry per indexed file under the directory, in path order, with its description, token count and top-level symbols; a long listing ends with a `--from <path>` command for the next page
 - `crank-mem restore-memory [<file>]` — put a `memory.db` snapshot back: the named file, or the newest one in `.crank/backups/memory/`. It checks the snapshot's integrity and schema version, saves the current store as a snapshot first so the restore can be undone, then migrates the restored store to this version
 - `crank-mem setup` — install crank-mem's packages, build the dashboard into `dashboard/dist/`, and download the local search model into `~/.crank/models`; an installed copy installs only production packages and skips the dashboard build, since its release ships one
-- `crank-mem stats` — code graph report; memory health (cerebrum bullets injected against total, project conventions left out, the oldest bullet left out, cited paths that still exist, days since the last audit); capture health (a status line naming the first problem and the command that fixes it, digest on, off or stopped, daemon, spool waiting and parked, store counts, last digest, the month's cost at list price, pending `proposals`, `stale` rows, the last `consolidation` and its outcome, `last snapshot`, embedder); repos sessions touched that have no crank-mem install (`not installed`); whether Codex threads got the injection and whether its hook trust is current
+- `crank-mem stats` — code graph report; memory health (cerebrum bullets injected against total, project conventions left out, the oldest bullet left out, cited paths that still exist, days since the last audit); capture health (a status line naming the first problem and the command that fixes it, digest on, off or stopped, daemon, spool waiting and parked, `linked projects: N of M resolve` (how many of the store's linked projects are installed here), store counts, last digest, the month's cost at list price, pending `proposals`, `stale` rows, the last `consolidation` and its outcome, `last snapshot`, embedder); repos sessions touched that have no crank-mem install (`not installed`); whether Codex threads got the injection and whether its hook trust is current
 - `crank-mem dashboard` — serve a read-only memory dashboard on `127.0.0.1` until Ctrl-C: a Health board of every registered project (capture status, the command that fixes a stalled one, cost and 30-day digests), then each project's Health, Curation, Usage and Memory views, with per-day charts in Health and Usage. It prints `crank-mem dashboard: http://127.0.0.1:<port>/?token=<token>` and opens that URL in the browser; the token, kept in `~/.crank/dashboard.json`, trades for a session cookie. `--port <n>` picks the port (default `38700` plus your uid mod 100), and `--no-open` skips the browser. It refuses until `setup` has built the dashboard
-- `crank-mem upgrade [--all]` — re-vendor hooks and repair their wiring after an update, and add the project to `~/.crank/projects.json`, the list the dashboard shows; `--all` installs crank-mem's packages once, then repairs every project in that list, skipping a missing root and a project whose repair lock is held. Each repair also brings `.crank/code.db`'s file facts current, starts the daemon on files that await a parse, and deletes the `anatomy.md`, `anatomy-index.json` and `anatomy-index.lock` that earlier releases kept
+- `crank-mem upgrade [--all]` — re-vendor hooks and repair their wiring after an update, and add the project to `~/.crank/projects.json`, the list the dashboard shows; `--all` installs crank-mem's packages once, then repairs every project in that list, skipping a missing root and a project whose repair lock is held. Each repair also brings `.crank/code.db`'s file facts current, starts the daemon on files that await a parse, and deletes the `anatomy.md`, `anatomy-index.json` and `anatomy-index.lock` that earlier releases kept. It writes the project's id into `config.json` when it has none, and prints `project id unavailable: <reason>` when it cannot (a repository with no commit yet), `ignored invalid config.json id "…"` when it replaces an id that is not a root commit or UUID, and `orphaned project <name>: <n> refs resolve to no registered project` for each project name in the store that no registered project answers to; it renames a `## User Preferences` heading in `cerebrum.md` to `## Project Conventions` (backing the file up first) and prints `renamed the User Preferences heading of .crank/cerebrum.md to Project Conventions`
 - `crank-mem self-update [--to vX.Y.Z]` — install the latest release, or the tagged one, as the paragraph above describes; older ones are removed, except the one this process, a live daemon or a live dashboard runs. It refuses in a clone, which updates with `git pull`
 - `crank-mem rollback` — make the previous installed version the current one and repair every registered project with it. It refuses in a clone
 - `crank-mem self-uninstall` — remove the installed crank-mem: stop the daemon, offer to run `crank-mem uninstall` in every registered project (`--yes` accepts), then remove `~/.crank/versions/`, the `current` link, the `crank-mem` link in the bin dir (`--bin-dir <dir>`, default `~/.local/bin`) and the PATH block in your shell rc file. `--purge` also removes the state crank-mem keeps in `~/.crank` (the spool, models, registry, dashboard token and daemon files) and nothing another tool keeps there
@@ -114,7 +114,7 @@ Requires bun, or node >= 23.6 (runs TypeScript directly).
 `code.db` (the code graph, derived data that `crank-mem scan` rebuilds, kept out of git), `cerebrum.md`
 (the cerebrum, kept by consolidation), `cerebrum-archive.md` (bullets
 consolidation removed or replaced, each with its reason; never injected),
-`memory.db` (digested memory, kept out of git), `config.json`, `config.local.json` (the per-checkout digest switch, kept out of git), `hooks/` (vendored), `backups/` (init/upgrade backups,
+`memory.db` (digested memory, kept out of git), `config.json` (with the project's `id`: its first root commit, or a random UUID in a folder outside git), `config.local.json` (the per-checkout digest switch and the clone's `clone_root`, kept out of git), `hooks/` (vendored), `backups/` (init/upgrade backups,
 plus `backups/cerebrum/`: the last 5 copies of cerebrum.md, taken before each
 consolidation edit and before an upgrade replaces the 0.8.1 template preamble, and `backups/memory/`: the daily snapshots of
 `memory.db`), `usage.jsonl` (the always-on usage log, kept out of git: one line
@@ -134,7 +134,7 @@ before replacing it.
 Claude Code fires `SessionStart` only in the main session, so crank-mem wires
 `SubagentStart` too. Each `general-purpose`, `Explore`, `Plan` and
 `workflow-subagent` subagent gets a 2,048-byte cerebrum excerpt, split between
-project conventions and the newest memory bullets, a pointer to `cerebrum.md`, a
+the user's own preferences, project conventions and the newest memory bullets, a pointer to `cerebrum.md`, a
 pointer to `crank-mem outline` and `unfold`, and, when the project has a
 readable `memory.db` or digests are running, a recall pointer to
 `crank-mem search`, `timeline` and `get`; custom and plugin agents get nothing. The parent session does not see it. See ADR 0007.
@@ -192,13 +192,26 @@ the session showed to be wrong or replaced. Search, session start and file
 history leave flagged observations out; `crank-mem search --stale` includes
 them, and `crank-mem get` shows the flag.
 
+Git decides when a cited file has changed, never a file's modification time, so
+a fresh clone reads no citation as modified. At session start a bullet that
+cites a file changed in the working tree or in a commit since the bullet's
+`@sha` (or, with none, the last commit at its date) ends with
+`[cited file modified since this note; check: <path>]`, one that cites a
+renamed file ends with `[cited file moved: <new path>]`, and one that cites a file
+no longer on disk ends with `[cited file missing: <path>]`. A hook asks git
+about at most 8 commits and for at most 300 ms, and a clone too shallow to hold
+the bullet's commit shows no tag. The history `post-read` shows for a file
+ends `[file changed since]` in its header when git shows the file changed or
+renamed since the newest observation listed, and it follows renames, so a file
+shows the history stored under its old path.
+
 After a digest, consolidation runs when the project has a `cerebrum.md` and
 something waits for it, at most once every 2 hours per project. When a digest
 lands inside that window, the daemon stays up and runs the consolidation once
 the window passes, with no further session needed. It reads
 `cerebrum.md`, up to 20 pending proposals, up to 20 stale flags not yet
-reviewed, and the bullets whose cited files changed since the last consolidation
-that succeeded (before one, since the bullet's own date) and, until the first one succeeds,
+reviewed, and the bullets whose cited files git shows changed or moved since the last consolidation
+that succeeded (before one, since the bullet's own commit or date) and, until the first one succeeds,
 those citing a missing file. A second `claude -p` run checks them against the code with
 read-only `Read`, `Grep` and `Glob` tools over the project, under deny rules
 that keep the files crank-mem never indexes out of reach (ADR 0011). It
@@ -207,6 +220,15 @@ accepts or rejects each proposal, confirms or clears each flag, and edits
 lines or 3,000 tokens. Before an edit it copies the file to `.crank/backups/cerebrum/`,
 and it appends each bullet it removes or replaces, with the reason, to
 `cerebrum-archive.md`.
+
+The same run keeps the user's own preferences in `~/.crank/preferences.md`
+(`$CRANK_HOME`), one file for every project in that home: an edit that names the
+`user preferences` heading, or one of that file's bullets, writes there, after a
+copy to `~/.crank/backups/preferences/`, and a bullet it removes or replaces goes with its
+reason to `~/.crank/preferences-archive.md`. Session start and subagent start show
+those bullets first, under `### User Preferences`, ahead of the project's
+`### Project Conventions`. The file never enters a repository, so a second
+machine's home holds none of it until consolidation there writes its own.
 
 Once a day, after a digest, crank-mem snapshots `memory.db` into
 `.crank/backups/memory/` and keeps the newest 7 daily snapshots. `crank-mem

@@ -352,3 +352,68 @@ describe("durable memory anchors, stage 3", () => {
     expect(symbols()).toBe("  src/b.ts → run (unresolved)");
   }, 30_000);
 });
+
+describe("durable memory anchors, stage 4", () => {
+  test("stage 4: a user preference accepted in one project reaches another project in the same home, not a second home, while a project convention travels with the repo", () => {
+    const TERSE = "**Terse**: reply in two sentences";
+    const TABS = "**Tabs**: this project indents with tabs";
+    const root = digestProject();
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
+    fs.writeFileSync(
+      path.join(root, ".crank/cerebrum.md"),
+      `# Cerebrum\n\n## Project Conventions\n\n- ${TABS} (2026-11-01)\n\n## Memory\n`,
+    );
+    git(root, "init", "-q", "-b", "main");
+    fs.appendFileSync(path.join(root, ".git/info/exclude"), ".crank/\n");
+    gitCommit(root, "initial");
+
+    // Project A's consolidation accepts a user_preference proposal and writes it under the home's preferences.md.
+    seedMemory(root, [{ title: "Reply style", filesRead: ["src/a.ts"] }], {
+      proposals: [{ kind: "user_preference", bullet: TERSE }],
+    });
+    const ran = journey(
+      root,
+      [
+        { lines: okStream(digestWith("Reply style observed")) },
+        {
+          lines: okStreamOf({
+            edits: [{ op: "add", heading: "user preferences", bullet: TERSE, proposal: 1 }],
+            proposals: [{ id: 1, verdict: "accepted", reason: "the user said so" }],
+            stale: [],
+          }),
+        },
+      ],
+      { hooks: true },
+    );
+    expect(ran.job.status).toBe(0);
+
+    const start = (dir: string, home: string) =>
+      hookContext(
+        runHook("src/hooks/session-start.ts", JSON.stringify(claudeSessionStart(dir)), dir, {
+          CRANK_HOME: home,
+        }),
+      );
+
+    // Project B in the same home: its own cerebrum, and the user's preference ahead of it.
+    const other = digestProject();
+    fs.appendFileSync(
+      path.join(other, ".crank/cerebrum.md"),
+      `- ${TABS.replace("Tabs", "Other")}\n`,
+    );
+    const inOther = start(other, ran.home);
+    expect(inOther).toContain("### User Preferences");
+    expect(inOther).toContain(TERSE);
+    expect(inOther).not.toContain(TABS);
+
+    // A second home holds none of the preference, and the project's own convention reaches it with the repo.
+    const clone = secondClone(root);
+    stopDigests(clone.home);
+    fs.appendFileSync(path.join(clone.root, ".git/info/exclude"), ".crank/\n");
+    const elsewhere = start(clone.root, clone.home);
+    expect(elsewhere).not.toContain("### User Preferences");
+    expect(elsewhere).not.toContain(TERSE);
+    expect(elsewhere).toContain("### Project Conventions");
+    expect(elsewhere).toContain(TABS);
+  }, 30_000);
+});

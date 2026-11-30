@@ -165,11 +165,11 @@ A bullet that is neither a user preference nor a project convention: a fact abou
 _Avoid_: Memory (unqualified), fact, note
 
 **Excerpt**:
-The part of the cerebrum that an injection carries when the whole does not fit.
+The part of the cerebrum, after the user's own preferences, that an injection carries when the whole does not fit.
 _Avoid_: Summary, slice
 
 **Citation**:
-A file path or basename in backticks inside a bullet, which the excerpts, consolidation and `stats` check on disk; the code graph only places a cited basename or partial path.
+A file path or basename in backticks inside a bullet. The excerpts, consolidation and `stats` check that it exists on disk, and git decides whether it was modified or moved since the bullet's commit; the code graph only places a cited basename or partial path.
 _Avoid_: Reference, file link
 
 **Cerebrum archive**:
