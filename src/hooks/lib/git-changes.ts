@@ -7,7 +7,7 @@ import { insideGitRepo, isCommit } from "./identity.ts";
 /** The one slice of wall time and the number of distinct commits a run may ask git about. */
 export type GitBudget = { deadlineMs: number; commitsLeft: number };
 
-export type Change = { kind: "modified" | "moved" | "missing"; to?: string };
+export type Change = { kind: "modified" } | { kind: "moved"; to: string };
 
 const HOOK_GIT_BUDGET_MS = 300;
 const HOOK_GIT_COMMITS = 8;
@@ -67,7 +67,7 @@ function parseNameStatus(out: string): Map<string, Change> {
       if (to !== undefined) changes.set(fields[i + 1]!, { kind: "moved", to });
       i += 3;
     } else {
-      changes.set(fields[i + 1]!, { kind: status === "D" ? "missing" : "modified" });
+      changes.set(fields[i + 1]!, { kind: "modified" });
       i += status.startsWith("C") ? 3 : 2;
     }
   }

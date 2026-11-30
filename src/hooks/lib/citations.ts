@@ -134,8 +134,7 @@ export function citationCheck(
         if (!found) continue;
         const change = changesIn(found.at.root);
         const verdict = change instanceof Map ? change.get(found.file) : undefined;
-        if (verdict?.kind === "moved" && verdict.to !== undefined)
-          moved.set(rel, found.prefix + verdict.to);
+        if (verdict?.kind === "moved") moved.set(rel, found.prefix + verdict.to);
         else if (!fs.existsSync(path.join(found.at.root, found.file))) missing.add(rel);
         else if (verdict?.kind === "modified") modified.add(rel);
       }

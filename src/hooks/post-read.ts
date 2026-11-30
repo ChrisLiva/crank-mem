@@ -190,9 +190,7 @@ function changedSince(read: Read, names: string[], head: string | null, git: Git
   if (changes === null || changes === "unknown") return false;
   return (
     names.some((n) => changes.has(n)) ||
-    [...changes.values()].some(
-      (c) => c.kind === "moved" && c.to !== undefined && names.includes(c.to),
-    )
+    [...changes.values()].some((c) => c.kind === "moved" && names.includes(c.to))
   );
 }
 

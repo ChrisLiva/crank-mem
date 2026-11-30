@@ -60,16 +60,16 @@ describe("git changes", () => {
       {
         "a.ts": { kind: "modified" },
         "b.ts": { kind: "modified" },
-        "gone.ts": { kind: "missing" },
+        "gone.ts": { kind: "modified" },
         "mv.ts": { kind: "moved", to: "moved.ts" },
         [hostile]: { kind: "modified" },
       },
     ]);
 
-    // A rename git cannot see on both sides, a plain `mv`, shows as the old path gone.
+    // A rename git cannot see on both sides, a plain `mv`, shows as the old path changed.
     fs.renameSync(path.join(root, "plain.ts"), path.join(root, "plain2.ts"));
     expect((changes(root, base)[0] as Record<string, unknown>)["plain.ts"]).toEqual({
-      kind: "missing",
+      kind: "modified",
     });
 
     const unknown = "0".repeat(40);
