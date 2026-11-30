@@ -40,7 +40,7 @@ export interface Consumer {
   name: string | null;
 }
 
-const PROTO_PACKAGE = /^\s*package\s+([\w.]+)\s*;/m;
+const PROTO_PACKAGE = /^[ \t]*package\s+([\w.]+)\s*;/m;
 const PROTO_SERVICE = /^\s*service\s+(\w+)/;
 const PROTO_RPC = /^\s*rpc\s+(\w+)\s*\(/;
 const GO_PROCEDURE = /\b\w+Procedure\s*=\s*"\/([\w.]+\/\w+)"/;
