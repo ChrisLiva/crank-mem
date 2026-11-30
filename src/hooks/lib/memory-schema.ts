@@ -3,7 +3,7 @@ import { transaction } from "./transaction.ts";
 
 // memory.db's schema: one forward step per version, applied by `migrate`.
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const SCHEMA_V1 = `
 CREATE TABLE sessions (
@@ -67,8 +67,50 @@ CREATE INDEX observation_refs_project_path ON observation_refs(project, path);
 CREATE TABLE project_links (project TEXT PRIMARY KEY, last_ms INTEGER NOT NULL);
 `;
 
+/** What a step may ask of the world outside the store; `memory.ts` builds it from the registry and `user.json`. */
+export type StepContext = {
+  /** The id of the newest installed project named `name`, null when none has one. */
+  idOf(name: string): string | null;
+  /** The local user's id, null when `user.json` cannot be read or created. */
+  userId: string | null;
+};
+
+type Step = string | ((db: sqlite.DatabaseSync, ctx: StepContext) => void);
+
+/** Each id column and the name column it is filled from, with the rows that name a project. */
+const ID_COLUMNS = [
+  { table: "observation_refs", name: "project", id: "project_id", rows: "1" },
+  { table: "project_links", name: "project", id: "project_id", rows: "1" },
+  { table: "digests", name: "origin", id: "origin_id", rows: "origin IS NOT NULL" },
+] as const;
+
+/** Fills each null id column whose stored name `idOf` now answers; a name it cannot answer stays null. */
+export function reresolveIds(db: sqlite.DatabaseSync, idOf: (name: string) => string | null): void {
+  for (const { table, name, id, rows } of ID_COLUMNS) {
+    const names = db
+      .prepare(`SELECT DISTINCT ${name} AS name FROM ${table} WHERE ${id} IS NULL AND ${rows}`)
+      .all() as { name: string }[];
+    const fill = db.prepare(`UPDATE ${table} SET ${id} = ? WHERE ${name} = ? AND ${id} IS NULL`);
+    for (const row of names) {
+      const found = idOf(row.name);
+      if (found !== null) fill.run(found, row.name);
+    }
+  }
+}
+
+function addIdColumns(db: sqlite.DatabaseSync, ctx: StepContext): void {
+  db.exec(`
+    ALTER TABLE observation_refs ADD COLUMN project_id TEXT;
+    ALTER TABLE project_links ADD COLUMN project_id TEXT;
+    ALTER TABLE digests ADD COLUMN origin_id TEXT;
+    ALTER TABLE sessions ADD COLUMN user_id TEXT;
+  `);
+  reresolveIds(db, ctx.idOf);
+  db.prepare("UPDATE sessions SET user_id = ?").run(ctx.userId);
+}
+
 /** STEPS[v] migrates a store at user_version v to v + 1. */
-const STEPS: readonly string[] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
+const STEPS: readonly Step[] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, addIdColumns];
 
 export function userVersion(db: sqlite.DatabaseSync): number {
   return Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -79,11 +121,15 @@ export function userVersion(db: sqlite.DatabaseSync): number {
  * applied a step, null when another process had already migrated the store, and
  * "newer" when another process moved it past this version.
  */
-export function migrate(db: sqlite.DatabaseSync): number | null | "newer" {
+export function migrate(db: sqlite.DatabaseSync, ctx: StepContext): number | null | "newer" {
   return transaction(db, () => {
     const v = userVersion(db);
     if (v >= SCHEMA_VERSION) return v > SCHEMA_VERSION ? "newer" : null;
-    for (let step = v; step < SCHEMA_VERSION; step++) db.exec(STEPS[step]!);
+    for (let step = v; step < SCHEMA_VERSION; step++) {
+      const run = STEPS[step]!;
+      if (typeof run === "string") db.exec(run);
+      else run(db, ctx);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return v;
   });

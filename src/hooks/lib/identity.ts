@@ -1,10 +1,12 @@
 import * as crypto from "node:crypto";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { readChurn, runGit } from "./activity.ts";
 import { readCodeDb } from "./code-db.ts";
-import { CRANK_DIR, isProjectId, loadConfig, type CrankConfig } from "./config.ts";
+import { CRANK_DIR, isProjectId, loadConfig, readJsonObject, type CrankConfig } from "./config.ts";
 import { gitEntry } from "./owner.ts";
+import { crankHome, ensureCrankHome } from "./user-state.ts";
 
 // A project's id: the first-parent root commit of its repository, so every clone of one repo
 // shares it, plus the install's path under the repo top for a nested install.
@@ -84,4 +86,36 @@ export function recordIdentityHead(db: sqlite.DatabaseSync): void {
   const head = readChurn(db)?.head;
   if (head === undefined) return;
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(IDENTITY_HEAD, head);
+}
+
+const USER_FILE = "user.json";
+
+function readUserId(file: string): string | null {
+  const id = readJsonObject(file)?.id;
+  return isProjectId(id) ? id : null;
+}
+
+/**
+ * This user's id, kept in `<crank home>/user.json`. A missing file is created by writing a temp
+ * file and hard-linking it into place, so racing callers all read back the one id that won. Null
+ * when the file cannot be read or created: an id is never worth failing the caller for.
+ */
+export function localUserId(): string | null {
+  try {
+    const file = path.join(ensureCrankHome(), USER_FILE);
+    const found = readUserId(file);
+    if (found !== null) return found;
+    const temp = path.join(crankHome(), `${USER_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temp, JSON.stringify({ id: crypto.randomUUID() }), { flag: "wx" });
+      fs.linkSync(temp, file);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") return null;
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
+    return readUserId(file);
+  } catch {
+    return null;
+  }
 }

@@ -1,7 +1,7 @@
 import * as path from "node:path";
-import { readJsonObject } from "./config.ts";
-import { memoryPath, type MemoryReader } from "./memory.ts";
-import { isInstalled, projectName } from "./owner.ts";
+import { CRANK_DIR, loadConfig, readJsonObject } from "./config.ts";
+import type { MemoryReader } from "./memory.ts";
+import { isInstalled, projectName, worktreeMain } from "./owner.ts";
 import { crankHome, ensureCrankHome, writeJsonAtomic } from "./user-state.ts";
 
 // The per-user list of project roots, kept at <crank home>/projects.json.
@@ -64,7 +64,7 @@ type Store = { root: string; storeDir: string; addedAtMs: number };
 export function installedStores(): Store[] {
   const byDir = new Map<string, Store>();
   for (const e of readEntries().filter((e) => isInstalled(e.root))) {
-    const storeDir = path.dirname(memoryPath(e.root));
+    const storeDir = path.join(worktreeMain(e.root) ?? e.root, CRANK_DIR);
     const seen = byDir.get(storeDir);
     const addedAtMs = Math.max(e.addedAtMs, seen?.addedAtMs ?? -Infinity);
     byDir.set(storeDir, { root: path.dirname(storeDir), storeDir, addedAtMs });
@@ -89,6 +89,27 @@ export function rootsOfName(name: string): string[] {
 
 export function rootOfName(name: string): string | null {
   return rootsOfName(name)[0] ?? null;
+}
+
+/** The id of the newest installed project named `name` whose config holds one, null when none does. */
+export function idOfName(name: string): string | null {
+  for (const root of rootsOfName(name)) {
+    const { id } = loadConfig(path.join(root, CRANK_DIR));
+    if (id !== "") return id;
+  }
+  return null;
+}
+
+/**
+ * A check of whether a stored ref, by name and by id (null when none was stored), reaches an
+ * installed project: its name is an installed project's, or its id is held by one's config.
+ */
+export function refResolver(): (name: string, id: string | null) => boolean {
+  const byName = rootsByName();
+  const ids = new Set<string>();
+  for (const roots of byName.values())
+    for (const root of roots) ids.add(loadConfig(path.join(root, CRANK_DIR)).id);
+  return (name, id) => byName.has(name) || (id !== null && ids.has(id));
 }
 
 /** `root`'s name (`owner.ts` → `projectName`), or the first `<name>-2`, `<name>-3`, … no other installed store has. */

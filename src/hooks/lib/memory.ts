@@ -2,13 +2,22 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { CRANK_DIR, errorMessage } from "./config.ts";
+import { localUserId } from "./identity.ts";
 import * as queries from "./memory-read.ts";
-import { worktreeMain } from "./owner.ts";
-import { migrate, SCHEMA_VERSION, userVersion } from "./memory-schema.ts";
+import { isInstalled, worktreeMain } from "./owner.ts";
+import {
+  migrate,
+  reresolveIds,
+  SCHEMA_VERSION,
+  userVersion,
+  type StepContext,
+} from "./memory-schema.ts";
 import * as searching from "./memory-search.ts";
 import * as writes from "./memory-write.ts";
+import { idOfName, refResolver } from "./registry.ts";
 import type { Neighbour } from "./related-files.ts";
 import { saveCurrentStore, snapshotBeforeMigration } from "./store-upkeep.ts";
+import { transaction } from "./transaction.ts";
 import type {
   ConsolidationOutcome,
   ConsolidationRow,
@@ -44,9 +53,12 @@ export type MemoryWrite =
   | { status: "unmigrated"; detail: string };
 /** A read's result: `fn`'s answer over an open store, or the `StoreStatus` it read as. */
 export type StoreRead<T> = { status: "open"; value: T } | { status: Exclude<StoreStatus, "open"> };
+/** A stored project name whose refs reach no installed project, with the count of refs and links that name it. */
+type OrphanedProject = { name: string; refs: number };
 export type StoreMigration =
-  | { status: "absent" | "current" | "newer" }
-  | { status: "migrated"; from: number; to: number }
+  | { status: "absent" | "newer" }
+  | { status: "current"; orphans: OrphanedProject[] }
+  | { status: "migrated"; from: number; to: number; orphans: OrphanedProject[] }
   | { status: "failed"; detail: string };
 
 export type Position = { uuid: string; timestamp: string };
@@ -238,6 +250,16 @@ function readerAt(db: sqlite.DatabaseSync, file: string, v: number): MemoryRead 
   return { status: "open", memory: createMemory(db, file) };
 }
 
+/** The registry's id for a project name; a store beside no `.crank/config.json` resolves none. */
+function idResolver(file: string): (name: string) => string | null {
+  return isInstalled(path.dirname(path.dirname(file))) ? idOfName : () => null;
+}
+
+/** What a migration step may ask of the registry and `user.json`; a fresh store holds no session to stamp. */
+function stepContext(file: string, fresh: boolean): StepContext {
+  return { idOf: idResolver(file), userId: fresh ? null : localUserId() };
+}
+
 /** The writer over `db` at user_version `v`, at most SCHEMA_VERSION, migrated first when older. */
 function writerAt(db: sqlite.DatabaseSync, file: string, v: number): MemoryWrite {
   if (v === SCHEMA_VERSION)
@@ -253,7 +275,7 @@ function writerAt(db: sqlite.DatabaseSync, file: string, v: number): MemoryWrite
       return { status: "unmigrated", detail: errorMessage(err) };
     }
   }
-  const from = migrate(db);
+  const from = migrate(db, stepContext(file, v === 0));
   if (from === "newer") {
     db.close();
     return { status: "newer" };
@@ -332,7 +354,40 @@ export function openStoreForWrite(root: string): MemoryWrite {
   return openMemory(memoryPath(root), "write");
 }
 
-/** Brings an existing store to the current schema (snapshotting a version-n store first); never creates a store. */
+/**
+ * Fills the null project ids `idOf` now answers, and lists each stored name whose refs and links
+ * reach no installed project (`registry.ts` → `refResolver`), with its row count.
+ */
+function settleRefs(storeFile: string, idOf: (name: string) => string | null): OrphanedProject[] {
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
+  if (!mod) throw new Error("node:sqlite is unavailable");
+  const db = new mod.DatabaseSync(storeFile, { timeout: 10000 });
+  try {
+    return transaction(db, () => {
+      reresolveIds(db, idOf);
+      const resolves = refResolver();
+      const rows = db
+        .prepare(
+          `SELECT name, id, SUM(n) AS n FROM (
+             SELECT project AS name, project_id AS id, COUNT(*) AS n FROM observation_refs GROUP BY 1, 2
+             UNION ALL SELECT project, project_id, COUNT(*) FROM project_links GROUP BY 1, 2)
+           GROUP BY name, id ORDER BY name`,
+        )
+        .all() as { name: string; id: string | null; n: number }[];
+      const byName = new Map<string, number>();
+      for (const r of rows)
+        if (!resolves(r.name, r.id)) byName.set(r.name, (byName.get(r.name) ?? 0) + Number(r.n));
+      return [...byName].map(([name, refs]) => ({ name, refs }));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Brings an existing store to the current schema (snapshotting a version-n store first) and fills
+ * the project ids that registrations since the last call now answer; never creates a store.
+ */
 export function migrateStore(root: string): StoreMigration {
   const storeFile = memoryPath(root);
   if (!fs.existsSync(storeFile)) return { status: "absent" };
@@ -341,9 +396,15 @@ export function migrateStore(root: string): StoreMigration {
     case "open": {
       opened.memory.close();
       const from = opened.migratedFrom;
+      let orphans: OrphanedProject[];
+      try {
+        orphans = settleRefs(storeFile, idResolver(storeFile));
+      } catch (err) {
+        return { status: "failed", detail: errorMessage(err) };
+      }
       return from === null
-        ? { status: "current" }
-        : { status: "migrated", from, to: SCHEMA_VERSION };
+        ? { status: "current", orphans }
+        : { status: "migrated", from, to: SCHEMA_VERSION, orphans };
     }
     case "newer":
       return { status: "newer" };

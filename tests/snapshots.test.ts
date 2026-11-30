@@ -6,7 +6,7 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { digestRequest } from "../src/daemon/digest-prompt.ts";
 import { EMBED_MODEL } from "../src/daemon/embedder.ts";
-import { LOCAL_CONFIG_FILE } from "../src/hooks/lib/config.ts";
+import { CRANK_DIR, LOCAL_CONFIG_FILE, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { RECALL_BULLET } from "../src/hooks/lib/injection.ts";
 import { memoryPath } from "../src/hooks/lib/memory.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
@@ -18,10 +18,12 @@ import {
   hookContext,
   makeCrankHome,
   makeCrankProject,
+  committedProject,
   plantMemory,
   runCli,
   runHook,
   seedMemory,
+  stopDigests,
   temps,
   tempDir,
 } from "./helpers.ts";
@@ -31,11 +33,12 @@ import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
 import { claudePostRead, claudeSessionStart, claudeSubagentStart } from "./fixtures/payloads.ts";
 import { V1_DDL } from "./fixtures/schema-v1.ts";
 import { V2_DDL } from "./fixtures/schema-v2.ts";
+import { V3_DDL } from "./fixtures/schema-v3.ts";
 
 afterEach(cleanup);
 
 const UTC = { TZ: "UTC" };
-const MIGRATED_LINE = "  migrated memory.db v1 → v3";
+const MIGRATED_LINE = "  migrated memory.db v1 → v4";
 /** `get 1 2` on the two rows writeV1Store seeds. */
 const V1_GET =
   "#1 2026-01-02 discovery Lock retry is two seconds\n" +
@@ -72,6 +75,24 @@ function writeV1Store(root: string): void {
 /** Writes .crank/memory.db at version 2, with two observations. */
 function writeV2Store(root: string): void {
   writeOldStore(root, [V1_DDL, V2_DDL], 2);
+}
+
+/** Writes .crank/memory.db at version 3, with two observations citing `payments` and `ghost` files. */
+function writeV3Store(root: string): void {
+  writeOldStore(root, [V1_DDL, V2_DDL, V3_DDL], 3);
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(memoryPath(root));
+  const ref = db.prepare(
+    "INSERT INTO observation_refs (observation_id, project, path, kind) VALUES (?, ?, ?, ?)",
+  );
+  ref.run(1, "payments", "src/ledger.ts", "read");
+  ref.run(1, "ghost", "src/vault.ts", "read");
+  ref.run(2, "ghost", "src/door.ts", "modified");
+  const link = db.prepare("INSERT INTO project_links (project, last_ms) VALUES (?, 1767441600000)");
+  link.run("payments");
+  link.run("ghost");
+  db.exec("UPDATE digests SET origin = 'payments' WHERE id = 1");
+  db.close();
 }
 
 /** Writes .crank/memory.db from frozen schema steps, in WAL mode, with two observations. */
@@ -378,7 +399,7 @@ describe("restore-memory", () => {
 
     for (const [file, ending] of [
       [text, "file is not a database\n"],
-      [memoryPath(newer), "user_version 4 is not 1 to 3\n"],
+      [memoryPath(newer), "user_version 5 is not 1 to 4\n"],
       [half, "\n"],
     ] as const) {
       const run = runCli(root, ["restore-memory", file]);
@@ -502,7 +523,7 @@ db.close();
     writeV2Store(root);
     const up = runCli(root, ["upgrade"]);
     expect(up.status).toBe(0);
-    expect(up.stdout.split("\n")).toContain("  migrated memory.db v2 → v3");
+    expect(up.stdout.split("\n")).toContain("  migrated memory.db v2 → v4");
     expect(runCli(root, ["get", "1", "2"], UTC).stdout).toBe(V1_GET);
     const v2 = snapshots(root);
     expect(v2).toHaveLength(1);
@@ -510,10 +531,41 @@ db.close();
 
     const run = runCli(root, ["restore-memory", `.crank/backups/memory/${v2[0]}`]);
     expect(run.status).toBe(0);
-    expect(run.stdout.endsWith("  migrated memory.db v2 → v3\n")).toBe(true);
+    expect(run.stdout.endsWith("  migrated memory.db v2 → v4\n")).toBe(true);
     expect(runCli(root, ["search", "symlinks"], UTC).stdout).toBe(
       "#2 2026-01-03 bugfix Scanner skips symlinks\n",
     );
+  });
+
+  test("a version-3 store migrates to v4 with every row, names its registered projects by id, and keeps an unregistered name", () => {
+    const home = makeCrankHome();
+    stopDigests(home);
+    const env = { CRANK_HOME: home };
+    const registered = (name: string) => {
+      const repo = committedProject();
+      temps.push(repo);
+      const crankDir = path.join(repo, CRANK_DIR);
+      saveConfig(crankDir, { ...loadConfig(crankDir), name });
+      expect(runCli(repo, ["upgrade"], env).status).toBe(0);
+      return repo;
+    };
+    registered("payments");
+    const root = project();
+    writeV3Store(root);
+
+    const up = runCli(root, ["upgrade"], env);
+    expect(up.status).toBe(0);
+    expect(up.stdout.split("\n")).toContain("  migrated memory.db v3 → v4");
+    expect(runCli(root, ["get", "1", "2"], { ...env, ...UTC }).stdout).toBe(V1_GET);
+    const v3 = snapshots(root);
+    expect(v3).toHaveLength(1);
+    expect(v3[0]).toMatch(/-v3\.db$/);
+
+    registered("ghost");
+    const again = runCli(root, ["upgrade"], env);
+    expect(again.status).toBe(0);
+    expect(again.stdout).not.toContain("migrated memory.db");
+    expect(runCli(root, ["get", "1", "2"], { ...env, ...UTC }).stdout).toBe(V1_GET);
   });
 
   test("a damaged store is moved aside, then restored over", () => {
