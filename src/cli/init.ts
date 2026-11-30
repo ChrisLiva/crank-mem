@@ -17,6 +17,7 @@ import {
   type CodexChoice,
   type CrankConfig,
 } from "../hooks/lib/config.ts";
+import { computeProjectId } from "../hooks/lib/identity.ts";
 import { isInstalled } from "../hooks/lib/owner.ts";
 import { unusedName } from "../hooks/lib/registry.ts";
 import { startParsing, writeFileFacts } from "./scan.ts";
@@ -161,8 +162,10 @@ export async function run(args: string[]): Promise<number> {
   const { gitMode, codexMode, codexTrust, digest } = await askChoices(flags, yes, root);
   const adrPath = typeof flags.adr === "string" ? flags.adr : "docs/adr";
 
+  const identity = computeProjectId(root);
   const config: CrankConfig & { codex: CodexChoice } = {
     ...defaultConfig(),
+    ...("id" in identity ? { id: identity.id, local_only: identity.localOnly } : {}),
     adr_path: adrPath,
     git: gitMode,
     runtime,

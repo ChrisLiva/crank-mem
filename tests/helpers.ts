@@ -119,20 +119,37 @@ export function git(root: string, ...args: string[]): string {
   return result.stdout;
 }
 
-export function gitCommit(root: string, message: string): void {
+export function gitCommit(root: string, message: string, env?: Record<string, string>): void {
   git(root, "add", "-A");
-  git(
-    root,
-    "-c",
-    "user.name=t",
-    "-c",
-    "user.email=t@t",
-    "-c",
-    "commit.gpgsign=false",
-    "commit",
-    "-qm",
-    message,
+  const result = spawnSync(
+    "git",
+    [
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      message,
+    ],
+    { cwd: root, encoding: "utf-8", env: { ...process.env, ...env } },
   );
+  if (result.status !== 0) throw new Error(`git commit: ${result.stderr}`);
+}
+
+/** `gitCommit` with the author and committer dates set to `iso`. */
+export function gitCommitAt(root: string, message: string, iso: string): void {
+  gitCommit(root, message, { GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso });
+}
+
+/** A crank project holding `files`, as a git repo on `main` with one commit. */
+export function committedProject(files: Record<string, string> = {}): string {
+  const root = makeCrankProject(files);
+  git(root, "init", "-q", "-b", "main");
+  gitCommit(root, "initial");
+  return root;
 }
 
 export interface HookRun {

@@ -21,7 +21,7 @@ export function isInstalled(dir: string): boolean {
   return fs.existsSync(path.join(dir, CRANK_DIR, CONFIG_FILE));
 }
 
-function gitEntry(dir: string): "dir" | { file: string } | null {
+export function gitEntry(dir: string): "dir" | { file: string } | null {
   const dotGit = path.join(dir, ".git");
   try {
     if (fs.statSync(dotGit).isDirectory()) return "dir";

@@ -44,6 +44,10 @@ _Avoid_: Assistant, model, LLM
 One conversation between a user and an agent in a project.
 _Avoid_: Thread, conversation, chat
 
+**User**:
+A person whose sessions crank-mem digests, known by a user id that crank-mem generates once per person.
+_Avoid_: Developer, author, account
+
 **Subagent**:
 An agent that a session starts to do part of its work in a separate context.
 _Avoid_: Child agent, worker
@@ -148,12 +152,16 @@ _Avoid_: Semantic memory, notes, knowledge base
 One fact in the cerebrum.
 _Avoid_: Entry, item, line
 
-**Preference**:
-A bullet that records something the user asked for or corrected.
-_Avoid_: Setting, rule
+**User preference**:
+Something a user asked for or corrected about how they like to work, which follows that user into every project.
+_Avoid_: Preference (unqualified), setting
+
+**Project convention**:
+A bullet that records how a project's code or workflow is done, shared by every user of the project.
+_Avoid_: Preference, rule
 
 **Memory bullet**:
-A bullet that is not a preference: a fact about the project that a session learned.
+A bullet that is neither a user preference nor a project convention: a fact about the project that a session learned.
 _Avoid_: Memory (unqualified), fact, note
 
 **Excerpt**:
@@ -269,6 +277,10 @@ _Avoid_: Retrieval, lookup, query
 **Timeline**:
 The observations that surround one observation in time.
 _Avoid_: History, context
+
+**Anchor**:
+A stored link from an observation, bullet or proposal to a project, file or symbol, held in a form that still resolves after a rename and in any checkout.
+_Avoid_: Reference, pointer, link
 
 **File history**:
 The observations stored about one file, shown to an agent when it reads that file or asks git about its past.

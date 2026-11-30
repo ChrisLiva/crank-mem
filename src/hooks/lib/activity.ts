@@ -36,10 +36,10 @@ const GIT_TIMEOUT_MS = 500;
 const GIT_LISTING_CAP_MS = 30_000;
 
 /** Run git in rootDir; on failure, the error code or exit status instead of stdout. Never throws. */
-function runGit(
+export function runGit(
   rootDir: string,
   args: string[],
-  timeoutMs: number,
+  timeoutMs: number = GIT_TIMEOUT_MS,
 ): { stdout: string } | { error: string } {
   const res = spawnSync("git", ["--no-optional-locks", ...args], {
     cwd: rootDir,

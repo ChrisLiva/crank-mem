@@ -77,6 +77,12 @@ export interface CrankConfig {
    * cannot turn digests on for every checkout.
    */
   digest: boolean;
+  /** The project's id (`identity.ts`); "" on an install that has none. */
+  id: string;
+  /** The id is a random UUID because the project is in no git repo. */
+  local_only: boolean;
+  /** The `id` text `loadConfig` dropped for failing `isProjectId`; never saved. */
+  invalidId?: string;
 }
 
 export function defaultConfig(): CrankConfig {
@@ -94,6 +100,8 @@ export function defaultConfig(): CrankConfig {
     name: null,
     debug: false,
     digest: false,
+    id: "",
+    local_only: false,
   };
 }
 
@@ -121,12 +129,29 @@ export function loadConfig(crankDir: string): CrankConfig {
   for (const key of Object.keys(config) as (keyof CrankConfig)[]) {
     const value = raw[key];
     if (value === undefined || key === "digest" || key === "codex" || key === "name") continue;
+    if (key === "id") continue;
     if (acceptedValue(key, value, config)) Object.assign(config, { [key]: value });
   }
   config.codex = codexChoice(raw);
   if (typeof raw.name === "string") config.name = raw.name;
+  loadId(config, raw);
   carryUnknown(config, raw);
   return config;
+}
+
+const SHA_ID = /^[0-9a-f]{40}(:[^:]+)?$/;
+const UUID_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WORD_ID = /^[A-Za-z0-9._-]{1,64}$/;
+/** A root-commit id (with an optional `:path`), a UUID, or a hand-written word. */
+export function isProjectId(s: unknown): s is string {
+  return typeof s === "string" && (SHA_ID.test(s) || UUID_ID.test(s) || WORD_ID.test(s));
+}
+
+/** Takes a valid `id`; a present one that fails `isProjectId` is recorded on `invalidId` instead. */
+function loadId(config: CrankConfig, raw: Record<string, unknown>): void {
+  if (raw.id === undefined || raw.id === "") return;
+  if (isProjectId(raw.id)) config.id = raw.id;
+  else config.invalidId = String(raw.id);
 }
 
 /** Whether a known field's raw value has the shape the field expects. */
@@ -161,8 +186,11 @@ function loadDigest(crankDir: string): boolean {
 export function saveConfig(crankDir: string, config: CrankConfig): void {
   const { digest, ...rest } = config;
   const shared: Record<string, unknown> = { ...rest };
+  delete shared.invalidId;
   if (shared.codex === null) delete shared.codex;
   if (shared.name === null) delete shared.name;
+  if (shared.id === "") delete shared.id;
+  if (shared.local_only === false) delete shared.local_only;
   fs.writeFileSync(path.join(crankDir, CONFIG_FILE), JSON.stringify(shared, null, 2) + "\n");
   const local = path.join(crankDir, LOCAL_CONFIG_FILE);
   if (digest) fs.writeFileSync(local, JSON.stringify({ digest: true }, null, 2) + "\n");

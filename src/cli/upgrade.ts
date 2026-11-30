@@ -17,6 +17,7 @@ import {
   saveConfig,
 } from "../hooks/lib/config.ts";
 import { CLI_LOCK_BUDGET_MS, withLock } from "../hooks/lib/lock.ts";
+import { computeProjectId } from "../hooks/lib/identity.ts";
 import { migrateStore } from "../hooks/lib/memory.ts";
 import { projectName } from "../hooks/lib/owner.ts";
 import { registeredRoots } from "../hooks/lib/registry.ts";
@@ -170,8 +171,21 @@ function repairSync(root: string, crankDir: string): boolean {
   // A config from before `codex` and `name` existed records the choice its wiring
   // implies and the default name; a name already written stays, valid or not.
   if (!("name" in raw)) config.name = projectName(root);
+  // An id is written once and never replaced; an invalid one is dropped and replaced here.
+  const idLines: string[] = [];
+  if (config.invalidId !== undefined)
+    idLines.push(`  ignored invalid config.json id "${config.invalidId.slice(0, 64)}"`);
+  let idWritten = false;
+  if (config.id === "") {
+    const computed = computeProjectId(root);
+    if ("id" in computed) {
+      config.id = computed.id;
+      config.local_only = computed.localOnly;
+      idWritten = true;
+    } else idLines.push(`  project id unavailable: ${computed.unavailable}`);
+  }
   const stamped = { ...config, codex: resolveCodex(root, config) };
-  if (!("codex" in raw && "name" in raw)) saveConfig(crankDir, stamped);
+  if (idWritten || !("codex" in raw && "name" in raw)) saveConfig(crankDir, stamped);
 
   // Created on first use, so an upgrade that changes nothing leaves no backup.
   let backupDir: string | null = null;
@@ -181,6 +195,7 @@ function repairSync(root: string, crankDir: string): boolean {
   const repaired = repairInstall({ root, crankDir, config: stamped, backupDir: ensureBackupDir });
   printReport(repaired);
 
+  for (const line of idLines) console.log(line);
   reportMigration(migrateStore(root));
 
   if (prev === current) console.log(`crank-mem: already at ${current} — nothing else to do.`);

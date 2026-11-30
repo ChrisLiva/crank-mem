@@ -231,7 +231,10 @@ for (const git of ["commit", "ignore", "exclude"] as const) {
     const backupsBefore = fs.readdirSync(backups);
     const up = cli(root, codexHome, home, "upgrade");
     expect(up.status).toBe(0);
-    expect(up.stdout.split("\n").filter((l) => l.startsWith("  "))).toEqual([]);
+    // The project has no commits, so every upgrade says its id is unavailable.
+    expect(up.stdout.split("\n").filter((l) => l.startsWith("  "))).toEqual([
+      "  project id unavailable: no commits yet",
+    ]);
     expect(fs.readdirSync(backups)).toEqual(backupsBefore);
     const registered = registry(home);
     expect(registered.version).toBe(1);
