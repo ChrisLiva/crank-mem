@@ -16,6 +16,8 @@ import {
   digestProject,
   git,
   gitCommit,
+  gitCommitAt,
+  hookContext,
   makeCrankHome,
   makeCrankProject,
   plantMemory,
@@ -41,7 +43,7 @@ import {
   stopState,
 } from "./fake-claude.ts";
 import { makeModelHome } from "./release-fixtures.ts";
-import { claudeStop } from "./fixtures/payloads.ts";
+import { claudePostRead, claudeStop } from "./fixtures/payloads.ts";
 import {
   AUTH_API_KEY,
   AUTH_LOGGED_OUT,
@@ -382,7 +384,7 @@ describe("digest job (black-box)", () => {
     for (const j of [stopped, junk, gone]) expect(j.fake.calls()).toEqual([]);
   });
 
-  test("a Stop and a SessionEnd record the session's head in its spool entry, in a linked worktree its own", () => {
+  test("a Stop and a SessionEnd record the session's head in its spool entry, in a linked worktree its own, and a digest anchors to it or to the commit before its transcript ended", () => {
     const entryOf = (home: string): Record<string, unknown> =>
       JSON.parse(fs.readFileSync(path.join(home, "spool/s1.json"), "utf8"));
 
@@ -414,7 +416,56 @@ describe("digest job (black-box)", () => {
       runHook("src/hooks/stop.ts", JSON.stringify(payload), tree, { CRANK_HOME: home }).status,
     ).toBe(0);
     expect(entryOf(home).head).toBe(own);
-  }, 30_000);
+
+    // The fixture transcript ends at 2026-01-02T03:04:30Z. Post-read tags src/a.ts only when the digest's
+    // head, which an entry holds ("HEAD" here) or the commit before that time supplies, lacks a later change to it.
+    const tagged = (entryHead: string | undefined, dates: string[], dirty = false) => {
+      const repo = digestProject({}, temps);
+      git(repo, "init", "-q", "-b", "main");
+      fs.writeFileSync(path.join(repo, ".git/info/exclude"), ".crank/\n");
+      fs.mkdirSync(path.join(repo, "src"));
+      dates.forEach((iso, i) => {
+        fs.writeFileSync(path.join(repo, "src/a.ts"), `export const a = ${i};\n`);
+        gitCommitAt(repo, `commit ${i}`, iso);
+      });
+      if (dirty) fs.appendFileSync(path.join(repo, "src/a.ts"), "// edit\n");
+      const j = journey(repo, [{ lines: okStream(SAMPLE_DIGEST) }], { skipJob: true });
+      if (entryHead !== undefined) {
+        const file = path.join(j.home, "spool/s1.json");
+        fs.writeFileSync(
+          file,
+          JSON.stringify({
+            ...JSON.parse(fs.readFileSync(file, "utf8")),
+            head: entryHead === "HEAD" ? git(repo, "rev-parse", "HEAD").trim() : entryHead,
+          }),
+        );
+      }
+      expect(rerun(j).status).toBe(0);
+      const ctx = hookContext(
+        runHook(
+          "src/hooks/post-read.ts",
+          JSON.stringify(
+            claudePostRead(
+              repo,
+              path.join(repo, "src/a.ts"),
+              "/u/.claude/projects/-proj/551be959.jsonl",
+            ),
+          ),
+          repo,
+          { CRANK_HOME: makeCrankHome() },
+        ),
+        "PostToolUse",
+      );
+      expect(fs.existsSync(path.join(repo, "x"))).toBe(false);
+      return ctx.split("\n")[0]!.endsWith(" [file changed since]");
+    };
+    const A = "2026-01-02T03:00:00Z";
+    const B = "2026-01-02T05:00:00Z";
+    expect(tagged(undefined, [A, B])).toBe(true);
+    expect(tagged("HEAD", [A, B])).toBe(false);
+    expect(tagged("--output=x", [A, B])).toBe(true);
+    expect(tagged(undefined, [B], true)).toBe(false);
+  }, 60_000);
 });
 
 describe("digest job user attribution (black-box)", () => {

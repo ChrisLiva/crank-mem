@@ -23,7 +23,8 @@ import type {
 
 type Row = Record<string, unknown>;
 
-export const LINE_COLUMNS = "o.id, o.created_at, o.type, o.title, o.stale_at";
+export const LINE_COLUMNS =
+  "o.id, o.created_at, o.type, o.title, o.stale_at, (SELECT head FROM digests WHERE id = o.digest_id) AS head";
 const NEWEST_FIRST = "ORDER BY o.created_at DESC, o.id DESC";
 const UNEMBEDDED =
   "NOT EXISTS (SELECT 1 FROM observation_vectors v WHERE v.observation_id = o.id AND v.model = ?)";
@@ -35,6 +36,7 @@ export function toLine(row: Row): ObservationLine {
     type: row.type as ObservationType,
     title: String(row.title),
     stale: row.stale_at !== null,
+    head: row.head === null || row.head === undefined ? null : String(row.head),
   };
 }
 

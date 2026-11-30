@@ -18,6 +18,7 @@ import {
   plantMemory,
   runCli,
   runHook,
+  secondClone,
   seedMemory,
   setMtime,
   stopDigests,
@@ -35,21 +36,18 @@ import { CODE_BULLET } from "../src/hooks/lib/injection.ts";
 
 const HOOK = "src/hooks/post-read.ts";
 const TRANSCRIPT = "/u/.claude/projects/-proj/551be959.jsonl";
-const HOUR = 3_600_000;
 
-/** A project whose src/a.ts has `rows` observations, its mtime an hour before the seed. */
-function seeded(rows = 7, title = (i: number) => `Read a ${i}`): { root: string; seedMs: number } {
+/** A project whose src/a.ts has `rows` observations. */
+function seeded(rows = 7, title = (i: number) => `Read a ${i}`): { root: string } {
   const root = makeCrankProject({
     "src/a.ts": "export const a = 1;\n",
     "src/b.ts": "export const b = 1;\n",
   });
-  const seedMs = Date.now();
   seedMemory(
     root,
     Array.from({ length: rows }, (_, i) => ({ title: title(i), filesRead: ["src/a.ts"] })),
   );
-  setMtime(path.join(root, "src/a.ts"), seedMs - HOUR);
-  return { root, seedMs };
+  return { root };
 }
 
 function run(root: string, payload: object, env: Record<string, string> = {}): HookRun {
@@ -231,13 +229,11 @@ describe("post-read after a compaction", () => {
 describe("post-read stale rows", () => {
   test("a file's history leaves out a stale row", () => {
     const root = makeCrankProject({ "src/a.ts": "export const a = 1;\n" });
-    const seedMs = Date.now();
     const [a] = seedMemory(root, [
       { title: "Lock retry is two seconds", filesRead: ["src/a.ts"] },
       { title: "Lock files live in .crank", filesRead: ["src/a.ts"] },
     ]) as [number];
     seedMemory(root, [], { stale: [{ id: a, reason: "retry is 5 s now" }] });
-    setMtime(path.join(root, "src/a.ts"), seedMs - HOUR);
     const ctx = hookContext(
       run(root, claudePostRead(root, path.join(root, "src/a.ts"), TRANSCRIPT)),
       "PostToolUse",
@@ -300,20 +296,54 @@ describe("post-read once per agent per session", () => {
 });
 
 describe("post-read change tag", () => {
-  test("a file written after its newest observation is tagged, an older one is not, and a deleted one shows no history", () => {
-    const { root, seedMs } = seeded();
-    const file = path.join(root, "src/a.ts");
-    setMtime(file, seedMs + HOUR);
-    expect(
-      hookContext(run(root, claudePostRead(root, file, TRANSCRIPT)), "PostToolUse"),
-    ).toStartWith("History of src/a.ts (open one: `crank-mem get <id>`): [file changed since]\n#");
-    setMtime(file, seedMs - HOUR);
-    expect(
-      hookContext(run(root, claudePostRead(root, file, TRANSCRIPT)), "PostToolUse"),
-    ).toStartWith("History of src/a.ts (open one: `crank-mem get <id>`):\n#");
+  const TAG = "[file changed since]";
+  const header = (ctx: string) => ctx.split("\n")[0]!;
+
+  test("a commit after the digest's head tags the history, an untouched file, a fresh clone, an unknown head and a missing one do not, and a deleted file shows no history", () => {
+    const root = committedProject({
+      ".gitignore": ".crank/\n",
+      "src/a.ts": "export const a = 1;\n",
+      "src/b.ts": "export const b = 1;\n",
+      "src/c.ts": "export const c = 1;\n",
+      "src/d.ts": "export const d = 1;\n",
+      "src/moved.ts": "export const moved = 1;\n",
+    });
+    const head = git(root, "rev-parse", "HEAD").trim();
+    const heads: Record<string, string | undefined> = {
+      "src/a.ts": head,
+      "src/b.ts": head,
+      "src/moved.ts": head,
+      "src/c.ts": undefined,
+      "src/d.ts": "a".repeat(40),
+    };
+    for (const [file, at] of Object.entries(heads))
+      seedMemory(root, [{ title: `Read ${file}`, filesRead: [file] }], { head: at });
+    const ctxOf = (at: string, rel: string, env: Record<string, string> = {}) =>
+      hookContext(run(at, claudePostRead(at, path.join(at, rel), TRANSCRIPT), env), "PostToolUse");
+    const plain = (rel: string) => `History of ${rel} (open one: \`crank-mem get <id>\`):`;
+    expect(ctxOf(root, "src/a.ts")).toStartWith(`${plain("src/a.ts")}\n#`);
+
+    const clone = secondClone(root);
+    const cloneEnv = { CRANK_HOME: clone.home };
+
+    for (const rel of ["src/a.ts", "src/c.ts", "src/d.ts"])
+      fs.appendFileSync(path.join(root, rel), "// edit\n");
+    git(root, "mv", "src/moved.ts", "src/new-name.ts");
+    gitCommit(root, "edit a, c, d and rename moved");
+    fs.appendFileSync(path.join(root, "src/b.ts"), "// uncommitted\n");
+
+    for (const rel of ["src/a.ts", "src/b.ts"])
+      expect(header(ctxOf(root, rel))).toBe(`${plain(rel)} ${TAG}`);
+    for (const rel of ["src/c.ts", "src/d.ts"]) expect(header(ctxOf(root, rel))).toBe(plain(rel));
+    for (const rel of ["src/a.ts", "src/b.ts"])
+      expect(header(ctxOf(clone.root, rel, cloneEnv))).toBe(plain(rel));
+
+    seedMemory(root, [{ title: "Renamed", filesRead: ["src/new-name.ts"] }], { head });
+    expect(header(ctxOf(root, "src/new-name.ts"))).toEndWith(TAG);
+
     seedMemory(root, [{ title: "Gone", filesRead: ["src/gone.ts"] }]);
     expect(run(root, claudePostBash(root, "cat src/gone.ts", TRANSCRIPT)).stdout).toBe("");
-  });
+  }, 60_000);
 });
 
 describe("post-read stays silent", () => {
@@ -382,12 +412,12 @@ function usedBy(ctx: string): string | null {
 }
 
 /**
- * A project of `files` with its graph built and `src/lib.ts` carrying `rows` observations, its
- * mtime an hour before them. The graph is built after the mtime is set, so the parse stamp matches.
+ * A project of `files` with its graph built and `src/lib.ts` carrying `rows` observations. The
+ * graph is built after `setMtime` gives `src/lib.ts` a whole-millisecond mtime, so a test that
+ * sets it back to the parse stamp restores it exactly.
  */
 function graphed(files: Record<string, string>, rows = 0): string {
   const root = makeCrankProject({ "src/lib.ts": LIB, ...files });
-  const seedMs = Date.now();
   if (rows > 0)
     seedMemory(
       root,
@@ -396,7 +426,7 @@ function graphed(files: Record<string, string>, rows = 0): string {
         filesRead: ["src/lib.ts"],
       })),
     );
-  setMtime(path.join(root, "src/lib.ts"), seedMs - HOUR);
+  setMtime(path.join(root, "src/lib.ts"), Date.now());
   buildGraph(root);
   return root;
 }
@@ -494,7 +524,6 @@ describe("post-read Used by", () => {
         filesRead: ["src/lib.ts"],
       })),
     );
-    setMtime(lib, Date.now() - HOUR);
     buildGraph(ws.payments);
     const read = () =>
       run(ws.H, claudePostRead(ws.H, lib, TRANSCRIPT), { CRANK_HOME: makeCrankHome() });
@@ -532,7 +561,6 @@ describe("post-read Used by", () => {
       fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
       fs.writeFileSync(path.join(root, rel), text);
     }
-    setMtime(lib, Date.now() - HOUR);
     buildGraph(ws.payments);
     buildGraph(ws.H);
     const env = { CRANK_HOME: makeCrankHome() };
@@ -547,8 +575,6 @@ describe("post-read Used by", () => {
     expect(answer.stdout).not.toContain("onlyHere");
 
     const own = path.join(ws.H, "src/lib.ts");
-    setMtime(own, Date.now() - HOUR);
-    buildGraph(ws.H);
     fs.writeFileSync(path.join(ws.H, "src/user.ts"), caller(["onlyHere"]));
     buildGraph(ws.H);
     const mine = usedBy(

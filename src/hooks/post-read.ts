@@ -14,7 +14,7 @@ import { CEREBRUM_FILE } from "./lib/cerebrum-files.ts";
 import { CRANK_DIR } from "./lib/config.ts";
 import { debugEvent, safePath } from "./lib/debug.ts";
 import { citationCheck } from "./lib/citations.ts";
-import { hookBudget, type GitBudget } from "./lib/git-changes.ts";
+import { changesSince, hookBudget, type GitBudget } from "./lib/git-changes.ts";
 import { readCodeDb } from "./lib/code-db.ts";
 import { callerFiles, expandPaths, parsedAt } from "./lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "./lib/contracts.ts";
@@ -57,14 +57,6 @@ function readPaths(payload: HookPayload): string[] {
   return [];
 }
 
-function changedSince(file: string, ms: number): boolean {
-  try {
-    return fs.statSync(file).mtimeMs > ms;
-  } catch {
-    return false;
-  }
-}
-
 /** A read path its owner holds: the owner-relative path, the tree it sits in, and the store it reads. */
 type Read = { abs: string; rel: string; tree: string; owner: string; store: string };
 
@@ -97,8 +89,8 @@ function resolveReads(cwd: string, paths: string[], session: string | null): Rea
 type Pair = { project: string; projectId?: string | null; path: string; root?: string };
 /** A stored line with its dedupe key. */
 type PairLine = { line: ObservationLine; hash: string | undefined };
-/** A file's lines and the other projects' files they cite. */
-type History = { lines: PairLine[]; pairs: Pair[] };
+/** A file's lines, every name it held, and the other projects' files the lines cite. */
+type History = { lines: PairLine[]; names: string[]; pairs: Pair[] };
 type Histories = Map<string, Map<string, History>>;
 
 function linesOf(m: MemoryReader, names: string[]): PairLine[] {
@@ -114,7 +106,7 @@ function historyOf(m: MemoryReader, names: string[], contract: Pair[]): History 
   const extra = contract.filter(
     (c) => !stored.some((p) => p.project === c.project && p.path === c.path),
   );
-  return { lines, pairs: [...stored, ...extra] };
+  return { lines, names, pairs: [...stored, ...extra] };
 }
 
 /** The provider files, in linked projects, of the tables `read`'s queries read. */
@@ -190,11 +182,28 @@ const tallyOf = (owner: string): Tally => ({
   cut: [],
 });
 
+/** True when git lists the file, under any of `names` or as the target of a rename, as changed since the newest line's commit. */
+function changedSince(read: Read, names: string[], head: string | null, git: GitBudget): boolean {
+  if (head === null) return false;
+  const changes = changesSince(read.tree, head, git);
+  if (changes === null || changes === "unknown") return false;
+  return (
+    names.some((n) => changes.has(n)) ||
+    [...changes.values()].some(
+      (c) => c.kind === "moved" && c.to !== undefined && names.includes(c.to),
+    )
+  );
+}
+
 /** `handle` is "" for the start project's store, else the owner's name, so ids print as `<name>#<id>`. */
-function section(read: Read, lines: ObservationLine[], handle: string): string {
-  const tag = changedSince(path.join(read.tree, read.rel), lines[0]!.createdAtMs)
-    ? " [file changed since]"
-    : "";
+function section(
+  read: Read,
+  own: History,
+  lines: ObservationLine[],
+  handle: string,
+  git: GitBudget,
+): string {
+  const tag = changedSince(read, own.names, lines[0]!.head, git) ? " [file changed since]" : "";
   const body = lines.map((l) => handle + formatLine(l));
   return `History of ${read.rel} (open one: \`crank-mem get <id>\`):${tag}\n${body.join("\n")}`;
 }
@@ -227,9 +236,18 @@ function place(out: Assembled, tally: Tally, rel: string, text: string, ids: num
   return true;
 }
 
-function show(out: Assembled, tally: Tally, read: Read, lines: ObservationLine[], handle: string) {
+function show(
+  out: Assembled,
+  tally: Tally,
+  read: Read,
+  own: History,
+  handle: string,
+  git: GitBudget,
+) {
+  const lines = own.lines.map((l) => l.line);
   const ids = lines.map((l) => l.id);
-  if (place(out, tally, read.rel, section(read, lines, handle), ids)) out.marked.push(read);
+  if (place(out, tally, read.rel, section(read, own, lines, handle, git), ids))
+    out.marked.push(read);
 }
 
 /** `read`'s paired files' sections, leaving out lines that repeat one already shown for `read`; true when one was placed. */
@@ -273,6 +291,7 @@ function assembleRead(
   found: Histories,
   pairStores: Map<string, PairStore>,
   isSeen: (r: Read) => boolean,
+  git: GitBudget,
 ): void {
   const history = found.get(read.owner);
   if (!history) return;
@@ -284,14 +303,7 @@ function assembleRead(
   }
   if (out.full) tally.cut.push(read.rel);
   else if (own.lines.length === 0) tally.empty.push(read.rel);
-  else
-    show(
-      out,
-      tally,
-      read,
-      own.lines.map((l) => l.line),
-      read.store === startStore ? "" : projectName(read.owner),
-    );
+  else show(out, tally, read, own, read.store === startStore ? "" : projectName(read.owner), git);
   if (showPairs(out, startStore, read, own, pairStores) && !out.marked.includes(read)) {
     out.marked.push(read);
   }
@@ -304,6 +316,7 @@ function assemble(
   found: Histories,
   pairStores: Map<string, PairStore>,
   isSeen: (r: Read) => boolean,
+  git: GitBudget,
 ): Assembled {
   const out: Assembled = {
     sections: [],
@@ -313,7 +326,7 @@ function assemble(
     ends: new Map(),
   };
   for (const read of reads) {
-    assembleRead(out, startStore, read, found, pairStores, isSeen);
+    assembleRead(out, startStore, read, found, pairStores, isSeen, git);
     out.ends.set(read.abs, out.sections.length);
   }
   return out;
@@ -453,10 +466,11 @@ async function main(): Promise<void> {
 
   const startStore = memoryPath(ctx.root);
   const pairStores = await fetchPairs(found);
-  const assembled = assemble(startStore, reads, found, pairStores, isSeen);
+  const git = hookBudget();
+  const assembled = assemble(startStore, reads, found, pairStores, isSeen, git);
   const { tallies, marked } = assembled;
   const used = withUsedBy(ctx.root, reads, assembled, seen);
-  const block = excerptBlock(ctx.root, reads, seen, used.sections, hookBudget());
+  const block = excerptBlock(ctx.root, reads, seen, used.sections, git);
   const shown = block ? [...used.sections, block.text] : used.sections;
   if (shown.length > 0) {
     markSeen(marks, [...marked.map((r) => r.abs), ...used.marks, ...(block ? [block.mark] : [])]);

@@ -549,6 +549,7 @@ describe("memory view", () => {
           type: "discovery",
           title: `Line ${ids.indexOf(id)}`,
           stale: false,
+          head: null,
         })),
       next: `${created}:${ids[10]}`,
     });
@@ -563,6 +564,7 @@ describe("memory view", () => {
           type: "discovery",
           title: `Line ${ids.indexOf(id)}`,
           stale: false,
+          head: null,
         })),
       next: null,
     });
@@ -670,6 +672,7 @@ describe("memory view", () => {
       id,
       createdAtMs: expect.any(Number),
       stale: true,
+      head: null,
       sessionId: expect.stringMatching(/^seed-\d+$/),
       userId: null,
       staleFlag: { atMs: expect.any(Number), reason: "retry is 6 s now" },

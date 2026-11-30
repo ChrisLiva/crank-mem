@@ -43,6 +43,8 @@ export type ObservationLine = {
   type: ObservationType;
   title: string;
   stale: boolean;
+  /** The commit its digest was anchored to; null when the digest recorded none. */
+  head: string | null;
 };
 export type Observation = ObservationLine & {
   sessionId: string;
