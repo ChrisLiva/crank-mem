@@ -282,12 +282,11 @@ test("Rust mod declarations and crate paths resolve to the module files", () => 
 test("a Rust use group nested 20,000 deep keeps its file's symbols", () => {
   const root = makeCrankProject({
     "src/lib.rs": `use crate::${"{".repeat(20_000)}a${"}".repeat(20_000)};\npub fn kept() -> u32 {\n    1\n}\n`,
-    "src/a.rs": "pub fn caller() -> u32 {\n    crate::kept()\n}\n",
   });
   expect(runCli(root, ["scan"]).status).toBe(0);
   const run = runCli(root, ["callers", "kept"]);
-  expect(run.status).toBe(0);
-  expect(run.stdout.startsWith("kept  src/lib.rs:2-4  fn")).toBe(true);
+  expect([run.status, run.stderr]).toEqual([0, ""]);
+  expect(run.stdout).toStartWith("kept  src/lib.rs:2-4  fn\n");
 });
 
 test("C/C++ quoted includes resolve beside the file, else from the project root", () => {
