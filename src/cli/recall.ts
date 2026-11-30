@@ -324,7 +324,8 @@ async function federatedSearch(
   for (const target of searchTargets(memory, current, scope.only, base.text, resolve)) {
     const files = targetFiles(target, scope.file, pairs, resolve);
     if (files?.length === 0) continue;
-    const related = expandRelated(target.root, target.related);
+    const wait = target.root === current ? undefined : LINKED_WAIT_MS;
+    const related = expandRelated(target.root, target.related, wait);
     const query = { ...base, files, related };
     if (target.root === current) {
       hits.push(...storeHits(memory, target.name, target.root, query));

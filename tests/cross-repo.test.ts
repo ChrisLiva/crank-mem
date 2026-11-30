@@ -24,6 +24,7 @@ import {
   gitCommitAt,
   commitFileAt,
   hookContext,
+  holdCodeDb,
   makeCrankHome,
   plantMemory,
   readRecord,
@@ -1314,6 +1315,24 @@ describe("cross-repo memory", () => {
     expect(ctx).toContain("project payments-api's memory");
     expect(ctx).not.toContain("Always answer in French");
     expect(ctx).not.toContain("### User Preferences");
+  });
+
+  test("search waits at most the linked wait on a linked project's busy code.db", () => {
+    const ws = workspace();
+    seedMemory(ws.H, [], { links: ["payments-api"] });
+    sessionStart(ws, ws.payments);
+    const timed = () => {
+      const t = performance.now();
+      expect(runCli(ws.H, ["search", "src/a.ts"], sessionless(ws)).status).toBe(0);
+      return performance.now() - t;
+    };
+    const unheld = timed();
+    const release = holdCodeDb(ws.payments, { exclusive: true });
+    try {
+      expect(timed() - unheld).toBeLessThan(600);
+    } finally {
+      release();
+    }
   });
 
   test("stats counts cited paths as the excerpt tags them, with and without the store", () => {
