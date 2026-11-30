@@ -344,7 +344,7 @@ function prepareWriter(db: sqlite.DatabaseSync): Writer {
   };
 }
 
-/** Saves the churn HEAD this run's id attempt saw; a store that stays busy keeps the project due for the next run. */
+/** Saves the repository HEAD this run's id attempt saw; a store that stays busy keeps the project due for the next run. */
 function noteIdentityHead(root: string): void {
   const opened = openCodeDb(root, "write", DEFAULT_BUSY_MS);
   if (opened.status !== "open" || !opened.db) return;

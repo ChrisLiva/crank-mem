@@ -4,7 +4,7 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { spawnSync } from "node:child_process";
 import { openCodeDb, refreshFileFacts } from "../src/hooks/lib/code-db.ts";
-import { loadConfig } from "../src/hooks/lib/config.ts";
+import { defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import {
   childEnv,
   committedProject,
@@ -1082,5 +1082,27 @@ describe("renames", () => {
     const bc = move(root, "b.ts", "c.ts");
     fill(root, env);
     expect(rows(root)).toEqual([{ commit_sha: bc, old_path: "b.ts", new_path: "c.ts" }]);
+  }, 30_000);
+
+  test("a nested install records its renames under project-relative paths", () => {
+    const top = tempDir("crank-nested-");
+    git(top, "init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(top, ".gitignore"), ".crank/\n");
+    fs.writeFileSync(path.join(top, "outside.ts"), BODY);
+    const root = path.join(top, "packages", "api");
+    fs.mkdirSync(path.join(root, ".crank"), { recursive: true });
+    saveConfig(path.join(root, ".crank"), defaultConfig());
+    fs.writeFileSync(path.join(root, "a.ts"), BODY);
+    gitCommit(top, "initial");
+    const env = stoppedHome();
+    anchored(root, head(top));
+
+    git(top, "mv", "packages/api/a.ts", "packages/api/b.ts");
+    git(top, "mv", "outside.ts", "moved.ts");
+    gitCommit(top, "renames");
+    fill(root, env);
+
+    expect(rows(root)).toEqual([{ commit_sha: head(top), old_path: "a.ts", new_path: "b.ts" }]);
+    expect(meta(root, "renames.head")).toBe(head(top));
   }, 30_000);
 });

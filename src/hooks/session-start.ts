@@ -13,6 +13,7 @@ import { openCodeDb, pendingCount, refreshFileFacts } from "./lib/code-db.ts";
 import { identityDue } from "./lib/identity.ts";
 import { renamesDue } from "./lib/renames.ts";
 import { writeActivity } from "./lib/activity.ts";
+import { recordRepoHead } from "./lib/git-changes.ts";
 import { ensureDaemon, transcriptStem } from "./lib/spool.ts";
 import { MAIN_AGENT, readStopState, seenFile } from "./lib/user-state.ts";
 import { sessionStartInjection } from "./lib/injection.ts";
@@ -54,6 +55,7 @@ function writeGraph(root: string, config: CrankConfig, deadlineMs: number): stri
     try {
       const refresh = refreshFileFacts(root, config, opened.db, deadlineMs);
       writeActivity(opened.db, root, config);
+      recordRepoHead(opened.db, root);
       debugEvent("graph-refresh", { ...refresh });
       const due = pendingCount(opened.db) > 0 || identityDue(root, config) || renamesDue(root);
       if (due && readStopState() === null) ensureDaemon(config);

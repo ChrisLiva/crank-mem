@@ -790,6 +790,28 @@ describe("digest context", () => {
   }, 30_000);
 });
 
+describe("digest context across renames", () => {
+  test("[EXISTING OBSERVATIONS] holds a renamed file's history stored under its old name", () => {
+    const root = digestProject({}, temps);
+    const [id] = seedMemory(root, [
+      { title: "Old name row", narrative: "About the old name.", filesRead: ["src/old.ts"] },
+    ]);
+    const opened = openCodeDb(root, "write");
+    opened
+      .db!.prepare("INSERT INTO renames (commit_sha, old_path, new_path) VALUES (?, ?, ?)")
+      .run("a".repeat(40), "src/old.ts", "src/new.ts");
+    opened.db!.close();
+
+    const { fake, job } = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }], {
+      transcript: readingTranscript([path.join(root, "src/new.ts")]),
+    });
+    expect(job.status).toBe(0);
+    expect(fake.calls()[0]!.stdin).toContain(
+      `[EXISTING OBSERVATIONS]\n#${id} discovery Old name row: About the old name.\n`,
+    );
+  }, 30_000);
+});
+
 /** A transcript past MIN_DELTA_CHARS that reads each of `files`, built as the digest-context exemplar builds its own. */
 /** A transcript record as written while the session was in `cwd`. */
 function at(line: string, cwd: string): string {

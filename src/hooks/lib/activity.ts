@@ -176,6 +176,20 @@ function churnFor(
 }
 
 const CHURN_META = "churn";
+const REPO_HEAD_META = "repo.head";
+
+/** The commit session start last recorded for the repository at or above the project root; undefined when none. */
+export function readRepoHead(db: sqlite.DatabaseSync): string | undefined {
+  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(REPO_HEAD_META) as
+    | { value: string }
+    | undefined;
+  return row?.value;
+}
+
+/** Stores `head` as the repository's current commit, apart from the churn list. */
+export function writeRepoHead(db: sqlite.DatabaseSync, head: string): void {
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(REPO_HEAD_META, head);
+}
 
 /** The churn list `writeActivity` last stored in `meta`; undefined when none is stored or it does not parse. */
 export function readChurn(db: sqlite.DatabaseSync): Churn | undefined {

@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import { readChurn, runGit } from "./activity.ts";
+import { readRepoHead, runGit } from "./activity.ts";
 import { readCodeDb } from "./code-db.ts";
 import { CRANK_DIR, isProjectId, loadConfig, readJsonObject, type CrankConfig } from "./config.ts";
 import { gitEntry } from "./owner.ts";
@@ -27,7 +27,8 @@ export function isCommit(s: unknown): s is string {
   return typeof s === "string" && COMMIT.test(s);
 }
 
-function insideGitRepo(root: string): boolean {
+/** True when `root` or a directory above it holds a `.git` entry. */
+export function insideGitRepo(root: string): boolean {
   for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
     if (gitEntry(dir) !== null) return true;
     if (path.dirname(dir) === dir) return false;
@@ -61,7 +62,7 @@ export function computeProjectId(
 const IDENTITY_HEAD = "identity.head";
 
 /**
- * True when the project has no id, `code.db` holds a churn HEAD, and that HEAD is not the one the
+ * True when the project has no id, `code.db` holds a repository HEAD, and that HEAD is not the one the
  * last id attempt saw: a commit has landed since, so computing the id may now succeed. Reads only,
  * so the daemon can ask it without spawning git.
  */
@@ -69,7 +70,7 @@ export function identityDue(root: string, config?: CrankConfig): boolean {
   if ((config ?? loadConfig(path.join(root, CRANK_DIR))).id !== "") return false;
   return readCodeDb(root, (db) => {
     if (!db) return false;
-    const head = readChurn(db)?.head;
+    const head = readRepoHead(db);
     return head !== undefined && head !== identityHead(db);
   });
 }
@@ -81,9 +82,9 @@ function identityHead(db: sqlite.DatabaseSync): string | undefined {
   return row?.value;
 }
 
-/** Records the churn HEAD an id attempt ran at, so `identityDue` waits for the next commit. */
+/** Records the repository HEAD an id attempt ran at, so `identityDue` waits for the next commit. */
 export function recordIdentityHead(db: sqlite.DatabaseSync): void {
-  const head = readChurn(db)?.head;
+  const head = readRepoHead(db);
   if (head === undefined) return;
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(IDENTITY_HEAD, head);
 }

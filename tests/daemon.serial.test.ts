@@ -1144,6 +1144,42 @@ describe("daemon graph jobs", () => {
     );
   }, 30_000);
 
+  test("a nested install inited before its first commit gets its id from the daemon after a commit", async () => {
+    const e = setup();
+    stopDigests(e.home);
+    const top = fs.realpathSync(tempDir("crank-nested-id-"));
+    git(top, "init", "-q", "-b", "main");
+    const root = path.join(top, "packages", "api");
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, "app.ts"), "/** The app. */\nexport const app = 1;\n");
+    const codexHome = tempDir("crank-codexhome-");
+    fs.writeFileSync(path.join(codexHome, "config.toml"), 'model = "gpt-5.6"\n');
+    const init = runCli(root, ["init", "--yes", "--git", "exclude", "--codex", "skip"], {
+      ...e.env,
+      CODEX_HOME: codexHome,
+    });
+    expect(init.status).toBe(0);
+    const configId = (): unknown =>
+      JSON.parse(fs.readFileSync(path.join(root, ".crank/config.json"), "utf-8")).id;
+    expect(configId()).toBeUndefined();
+    buildGraph(root);
+    expect(pending(root)).toBe(0);
+
+    gitCommit(top, "initial");
+    const start = runHook(
+      "src/hooks/session-start.ts",
+      JSON.stringify(claudeSessionStart(root)),
+      root,
+      e.env,
+    );
+    expect(start.status).toBe(0);
+    fs.rmSync(path.join(e.home, STOP_FILE));
+    const d = daemon(GRAPH_IDLE, e);
+    expect(await within(d.exited, 10_000)).toBe(0);
+    const rootSha = git(top, "rev-list", "--max-parents=0", "--first-parent", "HEAD").trim();
+    expect(configId()).toBe(`${rootSha}:packages/api`);
+  }, 30_000);
+
   test("a git that fails its log leaves graph-job and the daemon finishing, and a later commit retries", async () => {
     const e = setup();
     stopDigests(e.home);

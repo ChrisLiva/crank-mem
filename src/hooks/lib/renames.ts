@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import { readChurn, runGit } from "./activity.ts";
+import { readRepoHead, runGit } from "./activity.ts";
 import { isBusy, openCodeDb, readCodeDb } from "./code-db.ts";
 import { isCommit } from "./identity.ts";
 import { readStoreSync } from "./memory.ts";
@@ -27,13 +27,13 @@ function metaValue(db: sqlite.DatabaseSync, key: string): string | undefined {
 }
 
 /**
- * True when the churn HEAD is neither the commit the last fill reached nor the one the last failed
+ * True when the repository HEAD is neither the commit the last fill reached nor the one the last failed
  * fill tried: a commit has landed since. Reads only, so the daemon can ask it without spawning git.
  */
 export function renamesDue(root: string): boolean {
   return readCodeDb(root, (db) => {
     if (!db) return false;
-    const head = readChurn(db)?.head;
+    const head = readRepoHead(db);
     return (
       head !== undefined && head !== metaValue(db, HEAD_KEY) && head !== metaValue(db, TRIED_KEY)
     );
@@ -158,13 +158,13 @@ function collect(
 
 /**
  * Records the renames since the last fill, or since the oldest anchor on a first fill, up to the
- * churn HEAD, and then `renames.head` as that HEAD, all in one transaction. A fill that git fails
+ * repository HEAD, and then `renames.head` as that HEAD, all in one transaction. A fill that git fails
  * or outlasts `deadlineMs` records the HEAD it tried instead, so only a later HEAD retries. Does
- * nothing when the churn HEAD is already filled or the deadline has passed.
+ * nothing when the repository HEAD is already filled or the deadline has passed.
  */
 export function fillRenames(root: string, deadlineMs: number): void {
   const state = readCodeDb(root, (db) =>
-    db ? { target: readChurn(db)?.head, last: metaValue(db, HEAD_KEY) } : null,
+    db ? { target: readRepoHead(db), last: metaValue(db, HEAD_KEY) } : null,
   );
   const target = state?.target;
   if (!state || target === undefined || !isCommit(target) || target === state.last) return;

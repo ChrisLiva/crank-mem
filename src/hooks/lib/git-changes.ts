@@ -1,5 +1,6 @@
-import { runGit } from "./activity.ts";
-import { isCommit } from "./identity.ts";
+import type * as sqlite from "node:sqlite";
+import { runGit, writeRepoHead } from "./activity.ts";
+import { insideGitRepo, isCommit } from "./identity.ts";
 
 // What changed in a project since a commit, under one budget shared by every call of a hook run.
 
@@ -20,6 +21,17 @@ export function headCommit(dir: string): string | null {
   if ("error" in run) return null;
   const sha = run.stdout.trim();
   return isCommit(sha) ? sha : null;
+}
+
+/**
+ * Records the commit checked out at `root` in code.db, whenever a repository sits at or above it, so
+ * a nested install has a HEAD too. Leaves the record as it is outside git, before the first commit
+ * and when git fails.
+ */
+export function recordRepoHead(db: sqlite.DatabaseSync, root: string): void {
+  if (!insideGitRepo(root)) return;
+  const head = headCommit(root);
+  if (head !== null) writeRepoHead(db, head);
 }
 
 export function hookBudget(): GitBudget {
