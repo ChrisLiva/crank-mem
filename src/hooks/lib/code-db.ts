@@ -278,14 +278,14 @@ const DERIVED_TABLES: [table: string, column: string][] = [
   ["contracts", "path"],
 ];
 
-/** Deletes a path's `symbols`, `imports`, `namespaces`, `calls` and `contracts` rows; the caller holds the transaction. */
+/** Deletes a path's DERIVED_TABLES rows; the caller holds the transaction. */
 export function clearDerivedFacts(db: sqlite.DatabaseSync, rel: string): void {
   for (const [table, column] of DERIVED_TABLES) {
     db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(rel);
   }
 }
 
-/** Deletes each path's `files` row, its `symbols`, `imports`, `namespaces`, `calls` and `contracts` rows; the caller holds the transaction. */
+/** Deletes each path's `files` row and its DERIVED_TABLES rows; the caller holds the transaction. */
 export function deletePaths(db: sqlite.DatabaseSync, paths: string[]): void {
   for (const rel of paths) clearDerivedFacts(db, rel);
   const del = db.prepare("DELETE FROM files WHERE path = ?");

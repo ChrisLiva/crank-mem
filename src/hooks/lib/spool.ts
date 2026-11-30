@@ -44,7 +44,6 @@ function parkedDir(): string {
   return path.join(spoolDir(), PARKED);
 }
 
-/** `s` when it is a plain file stem (word characters, dots, hyphens), else null. */
 export function safeStem(s: string | null): string | null {
   return s !== null && /^[\w.-]+$/.test(s) ? s : null;
 }

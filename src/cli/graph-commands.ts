@@ -322,8 +322,12 @@ function pendingLine(db: sqlite.DatabaseSync): string {
   return pending > 0 ? `(${pending} file(s) still pending parse)\n` : "";
 }
 
+/** One line per linked project with files to parse; a project several symbols reach prints once. */
 function linkedPendingLines(linked: LinkedPending[] = []): string {
-  return linked.map((l) => `(${l.project}: ${l.count} file(s) still pending parse)\n`).join("");
+  const counts = new Map(linked.map((l) => [l.project, l.count]));
+  return [...counts]
+    .map(([project, count]) => `(${project}: ${count} file(s) still pending parse)\n`)
+    .join("");
 }
 
 const GUTTER_MIN = 6;
@@ -386,11 +390,9 @@ function setConsumers(
   set: SymbolRow[],
 ): { consumers: Consumer[]; pending: LinkedPending[] } {
   const found = set.map((row) => consumersOf(db, root, row, GRAPH_READ_BUSY_MS));
-  const pending = new Map<string, number>();
-  for (const { project, count } of found.flatMap((f) => f.pending)) pending.set(project, count);
   return {
     consumers: found.flatMap((f) => f.consumers),
-    pending: [...pending].map(([project, count]) => ({ project, count })),
+    pending: found.flatMap((f) => f.pending),
   };
 }
 
@@ -546,16 +548,13 @@ function fileImpact(
   depth: number,
 ): Answer {
   const sets = symbolSets(symbolsInFile(db, file));
-  const linked = new Map<string, LinkedPending>();
-  const roots = impactOf(db, sets, depth)
-    .map((root, i) => {
-      const { consumers, pending } = setConsumers(db, projectRoot, sets[i]!);
-      for (const p of pending) linked.set(p.project, p);
-      return { root, consumers };
-    })
-    .filter(
-      ({ root, consumers }) => root.children.length > 0 || root.shown || consumers.length > 0,
-    );
+  const found = impactOf(db, sets, depth).map((root, i) => ({
+    root,
+    ...setConsumers(db, projectRoot, sets[i]!),
+  }));
+  const roots = found.filter(
+    ({ root, consumers }) => root.children.length > 0 || root.shown || consumers.length > 0,
+  );
   const importers = importersOf(db, file);
   const partners = changesWith(db, file);
   const text =
@@ -568,7 +567,8 @@ function fileImpact(
     (sum, { root, consumers }) => sum + callerCount(root) + consumers.length,
     0,
   );
-  return { text, matches, capped: false, outcome: "ok", linked: [...linked.values()] };
+  const linked = found.flatMap((f) => f.pending);
+  return { text, matches, capped: false, outcome: "ok", linked };
 }
 
 /** The callers below `node`, at every depth. */

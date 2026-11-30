@@ -160,7 +160,6 @@ export function UsageView({
 
 const STAT_GRID = "grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7";
 
-/** The usage tiles. */
 function Shares({ metrics: m }: { metrics: UsageMetrics }) {
   return (
     <div className="grid gap-3">

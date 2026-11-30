@@ -80,8 +80,6 @@ checkout that has the committed settings file but no `.crank/hooks/` exits 0
 instead of reporting a hook error. Codex hashes each hook command for its
 trust check, so the first upgrade that rewrites the Codex commands makes
 Codex ask once for a hooks review: open codex in the project and accept it.
-The `PreToolUse` entry for the edit push (see Edit push) is one of those
-commands, so an install that gains it gets the same review.
 An install made with `--codex-trust write` skips that, because upgrade
 recomputes the trusted hashes.
 
@@ -145,7 +143,8 @@ readable `memory.db` or digests are running, a recall pointer to
 
 Before a Claude `Edit` or `Write` or a Codex `apply_patch` changes a function,
 method or class that the code graph knows, the `PreToolUse` hook `pre-edit.ts`
-shows the agent the symbol's callers and the test files that cover it. It shows
+shows the agent the symbol's callers, the test files that cover it and, for an
+rpc or table provider, the lines that consume it. It shows
 each symbol once per agent per session, at most 3 symbols per tool call and 1,024 bytes each,
 and stays silent for a new file, a file the graph has not parsed yet or a graph
 that stays locked past 200 ms. Half the symbols, chosen by a hash of the

@@ -84,18 +84,12 @@ const CHURN_COMMITS = 300;
 // work happens, and a few of them can make most of a repo's file touches.
 const CHURN_BULK_FILES = 50;
 const CHURN_KEEP = 100;
-/** Each file keeps this many Co-change partners. */
 const COCHANGE_PARTNERS = 5;
-/** A pair needs this many shared commits to count as Co-change. */
 const COCHANGE_MIN_SHARED = 2;
 /** Written files kept pinned; the rest lose their write count. */
 const MAX_PINS = 100;
 
-/**
- * Each file's Co-change partners: the files that shared at least COCHANGE_MIN_SHARED of the given
- * commits (newest first), COCHANGE_PARTNERS per file, ordered by shared commits, then the newest
- * shared commit, then path.
- */
+/** Each file's top Co-change partners from `commits`' file lists, newest commit first. */
 function cochangeRows(commits: string[][]): CochangeRow[] {
   const pairs = new Map<string, { a: string; b: string; shared: number; newest: number }>();
   for (const [index, files] of commits.entries()) {

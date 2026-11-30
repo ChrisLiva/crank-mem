@@ -418,9 +418,7 @@ function resolveAlias(rootDir: string, importer: string, specifier: string): str
     : resolveTsJsPath(rootDir, path.posix.join(aliases.baseUrl, specifier));
 }
 
-// Workspace packages: `pnpm-workspace.yaml` `packages` and `package.json` `workspaces` list member
-// directories, and a bare specifier naming a member resolves through its `exports`, `main` or
-// `src/index`. The member list is read once per set of manifest mtimes and sizes, a failed read
+// The workspace member list is read once per set of manifest mtimes and sizes, a failed read
 // included.
 type Member = { dir: string; name: string; manifest: Record<string, unknown> };
 const workspaceMemo = new Map<string, { stamp: string; manifests: string[]; members: Member[] }>();
@@ -508,7 +506,6 @@ function manifestStamp(rootDir: string, rel: string): string {
   }
 }
 
-/** The named workspace members of `rootDir`. */
 function workspaceMembers(rootDir: string): Member[] {
   const memo = workspaceMemo.get(rootDir);
   const stampOf = (manifests: string[]) =>
@@ -781,18 +778,18 @@ function tsJsImports(rootDir: string, importer: string, content: string): string
   );
 }
 
+function pythonImports(rootDir: string, importer: string, content: string): string[] {
+  return pythonSpecifiers(rootDir, importer, content).flatMap((s) => s.targets);
+}
+
+function goImports(rootDir: string, importer: string, content: string): string[] {
+  return goSpecifiers(rootDir, importer, content).flatMap((s) => s.targets);
+}
+
 const EXTRACTORS = new Map<string, ImportExtractor>([
   ...TS_JS_EXTENSIONS.map((ext): [string, ImportExtractor] => [ext, tsJsImports]),
-  [
-    ".py",
-    (rootDir, importer, content) =>
-      pythonSpecifiers(rootDir, importer, content).flatMap((s) => s.targets),
-  ],
-  [
-    ".go",
-    (rootDir, importer, content) =>
-      goSpecifiers(rootDir, importer, content).flatMap((s) => s.targets),
-  ],
+  [".py", pythonImports],
+  [".go", goImports],
   [".rs", rustImports],
   ...C_EXTENSIONS.map((ext): [string, ImportExtractor] => [ext, cImports]),
 ]);

@@ -146,7 +146,6 @@ interface FileStamp {
   mtimeMs: number;
 }
 
-/** A file's parsed rows: its symbols and call sites, its links and contracts, and the text its symbols were measured on. */
 interface Extracted {
   text: string;
   facts: { symbols: CodeSymbol[]; calls: CallSite[] };

@@ -218,12 +218,7 @@ function sqlContracts(rel: string, lines: string[]): ContractRow[] {
   });
 }
 
-/**
- * The contract rows of one file's text: a `.proto` file's rpcs, a Go file's procedure constants, a
- * generated TS client's services and the lines that use one, a non-test Python class's
- * `__table__` and the tables a SQL file's queries name. `symbols` are the file's own symbols,
- * flattened. `[]` when nothing matches.
- */
+/** The contract rows of one file's text; `symbols` are the file's own symbols, flattened. */
 export function fileContracts(
   rootDir: string,
   relPath: string,
@@ -245,7 +240,6 @@ export function fileContracts(
 
 type Candidate = { path: string; from: string; id: number; name: string; line: number };
 
-/** The method that serves an rpc: its symbol id, file and start line. */
 interface RpcProvider {
   id: number;
   path: string;
@@ -307,7 +301,6 @@ function consumersOfRpc(db: sqlite.DatabaseSync, rpc: string): Consumer[] {
 /** How long a pairing waits on a writer of each linked project's `code.db`. */
 export const LINKED_WAIT_MS = 100;
 
-/** The most linked projects a pairing reads. */
 const MAX_LINKED = 3;
 
 type LinkedRoot = { name: string; root: string };
@@ -438,12 +431,9 @@ const byPathLine = (a: Consumer, b: Consumer): number =>
   byCodeUnit(a.path, b.path) || a.line - b.line;
 
 /**
- * The lines that consume `symbol`. For the provider of a declared rpc (the one non-test method, in
- * a file that imports the rpc's Go procedure constant from another package, named for the rpc),
- * the lines that call it. For a class providing a table, the SQL queries that name the table, in
- * this project and in its linked projects: those come after, by project, path and line. `busyMs`
- * is how long a linked `code.db` read waits on a writer. `pending` lists the linked projects whose
- * `code.db` still has files to parse. Empty for any other symbol.
+ * The lines that consume `symbol`: its rpc's callers or its table's queries, then the linked
+ * projects' queries. `pending` lists the linked projects whose `code.db` still has files to parse.
+ * Empty for any other symbol.
  */
 export function consumersOf(
   db: sqlite.DatabaseSync,
@@ -479,8 +469,7 @@ export interface ProviderTable extends ProviderFile {
 
 /**
  * One entry per table the queries of `rel` read and a linked project's file provides and pairs
- * with `rel`, by project, path, then table. `busyMs` is how long each `code.db` read waits on a
- * writer.
+ * with `rel`, by project, path, then table.
  */
 export function providerTables(root: string, rel: string, busyMs: number): ProviderTable[] {
   const names = readCodeDb(

@@ -295,7 +295,7 @@ The share of observations surfaced to a Claude session that the session later op
 _Avoid_: Follow-through, open rate
 
 **Edit push**:
-The callers and covering tests of a symbol, shown to an agent when its edit touches that symbol.
+The callers and covering tests of a symbol, and for an rpc or table provider its consumers, shown to an agent when its edit touches that symbol.
 _Avoid_: Impact hint, pre-edit nudge
 
 **Edit follow-through**:

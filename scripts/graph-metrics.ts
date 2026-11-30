@@ -1,10 +1,5 @@
-// `bun scripts/graph-metrics.ts`: print each registered project's code-graph figures:
-// its file and import-edge counts, how many import specifiers that name a repo file resolve,
-// how many named-in-project call sites resolve, how many declared rpcs pair a provider with a
-// consumer and, with a hand-checked list, how many pairs match it, how many of its queries' reads of
-// a table a linked project provides pair with a provider file and, with a hand-checked list, how
-// many of those pairs match it, then one pooled line for the edit push.
-// A dev script: it reads every `code.db` and writes nothing.
+// `bun scripts/graph-metrics.ts`: print each registered project's code-graph figures (CLAUDE.md
+// lists them). A dev script: it reads every `code.db` and writes nothing.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -123,7 +118,6 @@ interface TablePair {
   provider: string | null;
 }
 
-/** Each table a project `root` pairs with provides, by name. */
 function linkedTables(root: string): Set<string> {
   const provided = new Set<string>();
   for (const linked of linkedRoots(root)) {
@@ -182,7 +176,7 @@ function tableLineMatches(raw: string, pairs: TablePair[]): boolean {
   }
 }
 
-/** One line per figure; a later figure appends its line here. */
+/** One line per figure. */
 function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
   const { resolved, named } = resolvedCalls(db);
   const specifiers = importSpecifiers(db, root);
@@ -205,10 +199,10 @@ function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
   ];
 }
 
-/** The pooled edit-push line, and the keep rule once each arm holds this many symbols. */
 const KEEP_MIN_SYMBOLS = 100;
 const KEEP_MIN_POINTS = 10;
 
+/** The pooled edit-push line, and the keep rule once each arm holds KEEP_MIN_SYMBOLS symbols. */
 function editPushLines(lines: UsageLine[]): string[] {
   const { shown, silent } = editFollowThrough(lines);
   const arm = (a: { symbols: number; followed: number }) =>

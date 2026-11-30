@@ -149,7 +149,7 @@ function adjacency(graph: Map<string, Node>): Map<string, Set<string>> {
 /** A file one hop from a seed and the share of the seeds' weight it receives. */
 export type Neighbour = { path: string; weight: number };
 
-/** Every edge a file holds: imports and C# usings both ways, the files its resolved calls reach or come from, and the files it shares a contract with. */
+/** Every file linked to `file` by import, C# using, resolved call or contract, in both directions. */
 function fileEdges(
   db: sqlite.DatabaseSync,
   near: Map<string, Set<string>>,

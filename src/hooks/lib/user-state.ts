@@ -24,14 +24,12 @@ export function seenFile(stem: string, agent: string): string {
   return path.join(crankHome(), SEEN_DIR, `${stem}-${agent}.seen`);
 }
 
-/** The agent a payload comes from: its subagent id, else the session's main agent. */
 export function agentOf(payload: HookPayload): string {
   return typeof payload.agent_id === "string" && /^[\w-]+$/.test(payload.agent_id)
     ? payload.agent_id
     : MAIN_AGENT;
 }
 
-/** The marks a seen file holds, one per line; a missing file holds none. */
 export function readSeen(file: string): string[] {
   try {
     return fs.readFileSync(file, "utf-8").split("\n").filter(Boolean);

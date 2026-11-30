@@ -101,23 +101,15 @@ function touchedSymbols(rows: SymbolRow[], lines: number[]): SymbolRow[] {
   return rows.filter((row) => hit.has(row.id));
 }
 
-const touchOld =
-  (old: string, all: boolean): Touch =>
-  (text, rows) =>
-    old === "" || !text.includes(old)
-      ? "no-old-text"
-      : touchedSymbols(rows, touchedLines(text, old, all));
-
-const touchHunks =
-  (hunks: string[][]): Touch =>
+const touchBlocks =
+  (blocks: string[], all: boolean): Touch =>
   (text, rows) => {
-    const blocks = hunks.map((hunk) => hunk.join("\n"));
     if (blocks.length === 0 || blocks.some((block) => block === "" || !text.includes(block))) {
       return "no-old-text";
     }
     return touchedSymbols(
       rows,
-      blocks.flatMap((block) => touchedLines(text, block, false)),
+      blocks.flatMap((block) => touchedLines(text, block, all)),
     );
   };
 
@@ -253,7 +245,6 @@ function planSymbols(
   });
 }
 
-/** The stat of `file`, or null when it cannot be read. */
 function statOf(file: string): fs.Stats | null {
   try {
     return fs.statSync(file);
@@ -272,8 +263,8 @@ function textOf(file: string): string | null {
 
 /**
  * The file's text once the graph describes it: its own parse stamp matches, or, in a linked worktree
- * checkout, the main checkout's file is parsed and holds the same bytes. A string `skip` is the reason
- * it does not, and null means a file cannot be read.
+ * checkout, the main checkout's file is parsed and holds the same bytes. A `Plan` carries the `skip`
+ * reason when it does not, and null means a file cannot be read.
  */
 function parsedText(db: sqlite.DatabaseSync, edit: Edit, stat: fs.Stats): string | null | Plan {
   if (parsedAt(db, edit.rel, stat)) return textOf(edit.abs);
@@ -324,7 +315,7 @@ function place(payload: HookPayload, cwd: string, file: string, touch: Touch): E
 function claudeTouch(payload: HookPayload): Touch | null {
   const { old_string, replace_all, content } = payload.tool_input ?? {};
   if (payload.tool_name === "Edit") {
-    return touchOld(typeof old_string === "string" ? old_string : "", replace_all === true);
+    return touchBlocks([typeof old_string === "string" ? old_string : ""], replace_all === true);
   }
   if (payload.tool_name === "Write" && typeof content === "string") return touchWrite(content);
   return null;
@@ -337,7 +328,18 @@ function editsOf(payload: HookPayload, cwd: string): Edit[] {
     if (typeof input.command !== "string") return [];
     return parseApplyPatch(input.command)
       .filter((op) => op.kind === "update" || op.kind === "move")
-      .flatMap((op) => place(payload, cwd, op.path, touchHunks(op.hunks)) ?? []);
+      .flatMap(
+        (op) =>
+          place(
+            payload,
+            cwd,
+            op.path,
+            touchBlocks(
+              op.hunks.map((hunk) => hunk.join("\n")),
+              false,
+            ),
+          ) ?? [],
+      );
   }
   const touch = claudeTouch(payload);
   if (touch === null || typeof input.file_path !== "string") return [];
