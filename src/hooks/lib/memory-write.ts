@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import type * as sqlite from "node:sqlite";
 import { ISO_DATE } from "./bullets.ts";
-import type { DigestInput, Memory, Position, SessionKey } from "./memory.ts";
+import type { DigestInput, Memory, NewObservation, Position, SessionKey } from "./memory.ts";
 import { one, position } from "./memory-read.ts";
 import { transaction } from "./transaction.ts";
 import { dailyUpkeep } from "./store-upkeep.ts";
@@ -36,6 +36,14 @@ function bulletHash(bullet: string): string {
 
 export function samePosition(a: Position | null, b: Position | null): boolean {
   return a === null || b === null ? a === b : a.uuid === b.uuid && a.timestamp === b.timestamp;
+}
+
+function insertSymbols(
+  insert: sqlite.StatementSync,
+  observationId: number | bigint,
+  symbols: NonNullable<NewObservation["symbols"]>,
+): void {
+  for (const s of symbols) insert.run(observationId, s.projectId, s.path, s.qualified);
 }
 
 export function appendDigest(db: sqlite.DatabaseSync, input: DigestInput): "appended" | "stale" {
@@ -88,6 +96,9 @@ export function appendDigest(db: sqlite.DatabaseSync, input: DigestInput): "appe
     const insertRef = db.prepare(
       "INSERT OR IGNORE INTO observation_refs (observation_id, project, project_id, path, kind) VALUES (?, ?, ?, ?, ?)",
     );
+    const insertSymbol = db.prepare(
+      "INSERT OR IGNORE INTO observation_symbols (observation_id, project_id, path, qualified_name) VALUES (?, ?, ?, ?)",
+    );
     for (const o of input.observations) {
       const inserted = insertObservation.run(
         digestId,
@@ -104,6 +115,7 @@ export function appendDigest(db: sqlite.DatabaseSync, input: DigestInput): "appe
         insertFile.run(file, inserted.lastInsertRowid, "modified");
       for (const r of o.refs)
         insertRef.run(inserted.lastInsertRowid, r.project, r.projectId, r.path, r.kind);
+      insertSymbols(insertSymbol, inserted.lastInsertRowid, o.symbols ?? []);
     }
     const insertProposal = db.prepare(
       `INSERT INTO proposals (digest_id, kind, bullet, bullet_hash, created_at)
@@ -198,6 +210,9 @@ export function maintain(
       const expired = "SELECT id FROM observations WHERE stale_at IS NOT NULL AND stale_at < ?";
       db.prepare(`DELETE FROM observation_files WHERE observation_id IN (${expired})`).run(cutoff);
       db.prepare(`DELETE FROM observation_refs WHERE observation_id IN (${expired})`).run(cutoff);
+      db.prepare(`DELETE FROM observation_symbols WHERE observation_id IN (${expired})`).run(
+        cutoff,
+      );
       db.prepare(`DELETE FROM observation_vectors WHERE observation_id IN (${expired})`).run(
         cutoff,
       );

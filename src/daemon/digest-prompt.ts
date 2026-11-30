@@ -15,6 +15,7 @@ export type Digest = {
     facts: string[];
     files_read: string[];
     files_modified: string[];
+    symbols?: { file: string; name: string }[];
   }[];
   summary: DigestSummary;
   proposals: { kind: ProposalKind; bullet: string; project: string }[];
@@ -58,6 +59,7 @@ Field rules:
 - narrative: two to four sentences on what is true now and why it matters.
 - facts: short self-contained statements with no pronouns, one piece of information each, naming the file, function, flag or value.
 - files_read, files_modified: paths the transcript shows, with no guesses. Use an empty array when there are none.
+- symbols: up to 8 functions, methods or classes the observation is about, each as the file path (one of files_read or files_modified) and the name as the source spells it. Leave it out when none is central.
 - summary: request is what the user wanted. investigated, learned and completed state outcomes, not process. next_steps is work left open at the end; write "none" if nothing is open.
 
 A session with no durable signal gets an empty observations array, with the summary still filled in from what the transcript shows. Quality beats count: most sessions yield one to ten observations.
@@ -70,11 +72,15 @@ proposals: facts every future session on this project should start with and [CER
 
 stale: each [EXISTING OBSERVATIONS] handle (#12 or name#12, as shown) this transcript shows to be wrong or replaced, with a one-line reason. Flag nothing the transcript does not contradict.`;
 
+/** Symbols one observation may name; `matchesSchema` ignores `maxItems`, so the job caps the list. */
+export const MAX_SYMBOLS = 8;
+
 const SUMMARY_KEYS = ["request", "investigated", "learned", "completed", "next_steps"] as const;
 
 // The ADR 0008 digest probe's schema.json plus the proposals and stale arrays
 // its 2026-11-04 amendment ran live, with the string handles and proposal
-// `project` its 2026-11-12 amendment ran; re-probe per ADR 0008 before changing it.
+// `project` its 2026-11-12 amendment ran, and the optional `symbols` array its 2026-11-30 amendment
+// ran; re-probe per ADR 0008 before changing it.
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -93,6 +99,16 @@ const SCHEMA = {
           facts: { type: "array", items: { type: "string" } },
           files_read: { type: "array", items: { type: "string" } },
           files_modified: { type: "array", items: { type: "string" } },
+          symbols: {
+            type: "array",
+            maxItems: MAX_SYMBOLS,
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["file", "name"],
+              properties: { file: { type: "string" }, name: { type: "string" } },
+            },
+          },
         },
       },
     },

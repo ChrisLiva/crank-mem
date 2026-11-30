@@ -129,6 +129,17 @@ export function similarSymbols(
     .all(text, file, file) as unknown as SymbolRow[];
 }
 
+/**
+ * The qualified name of the one symbol `name` stands for in `file`: the one set whose qualified name it is,
+ * else the one set whose bare name it is; null when none or several match.
+ */
+export function anchoredSymbol(db: sqlite.DatabaseSync, file: string, name: string): string | null {
+  const sets = symbolSets(findSymbols(db, { file, symbol: name }));
+  const exact = sets.filter((set) => set[0]!.qualified === name);
+  const named = exact.length > 0 ? exact : sets.filter((set) => set[0]!.name === name);
+  return named.length === 1 ? named[0]![0]!.qualified : null;
+}
+
 /** The rows grouped by `(path, qualified)`: an overload set is one symbol. */
 export function symbolSets(rows: SymbolRow[]): SymbolRow[][] {
   const sets = new Map<string, SymbolRow[]>();

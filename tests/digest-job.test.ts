@@ -5,8 +5,9 @@ import { digestRequest, type Digest } from "../src/daemon/digest-prompt.ts";
 import { matchesSchema } from "../src/daemon/gateway.ts";
 import { EMBED_MODEL } from "../src/daemon/embedder.ts";
 import { redact } from "../src/daemon/redact.ts";
-import { CRANK_DIR, defaultConfig, saveConfig } from "../src/hooks/lib/config.ts";
-import { parseHandle, readStoreSync, type Position } from "../src/hooks/lib/memory.ts";
+import { CRANK_DIR, defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
+import { openCodeDb, refreshFileFacts } from "../src/hooks/lib/code-db.ts";
+import { memoryPath, parseHandle, readStoreSync, type Position } from "../src/hooks/lib/memory.ts";
 import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import {
   REPO_ROOT,
@@ -323,6 +324,56 @@ describe("digest job (black-box)", () => {
     expect(git(root, "status", "--short")).toBe("");
     expect(search(root, "EEXIST").trim().split("\n").length).toBe(1);
     expect(search(root, "Deploy").trim().split("\n").length).toBe(1);
+  });
+
+  test("a digest keeps the symbols it names in a listed file and drops the rest", () => {
+    const root = digestProject({}, temps);
+    const many = Array.from({ length: 10 }, (_, i) => `export function f${i}() {}\n`).join("");
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(
+      path.join(root, "src/a.ts"),
+      "export function run() {}\n" +
+        "export class Box {\n  open() {}\n  close() {}\n}\n" +
+        "export class Lid {\n  close() {}\n}\n",
+    );
+    fs.writeFileSync(path.join(root, "src/many.ts"), many);
+    // Record the files without parsing them: the digest job parses the ones it needs.
+    const opened = openCodeDb(root, "write");
+    refreshFileFacts(root, loadConfig(path.join(root, CRANK_DIR)), opened.db!, Infinity);
+    opened.db!.close();
+
+    const scripted = structuredClone(SAMPLE_DIGEST);
+    const [first, second] = scripted.observations;
+    first!.files_read = ["src/many.ts"];
+    first!.symbols = Array.from({ length: 10 }, (_, i) => ({ file: "src/many.ts", name: `f${i}` }));
+    second!.symbols = [
+      { file: "src/a.ts", name: "run" },
+      { file: "src/a.ts", name: "gone" },
+      { file: "src/z.ts", name: "run" },
+      { file: "src/many.ts", name: "f9" },
+      { file: "src/a.ts", name: "open" },
+      { file: "src/a.ts", name: "close" },
+      { file: "src/a.ts", name: "Lid.close" },
+    ];
+    expect(journey(root, [{ lines: okStream(scripted) }]).job.status).toBe(0);
+
+    const mod = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+    const db = new mod.DatabaseSync(memoryPath(root));
+    const rows = db
+      .prepare(
+        `SELECT o.title AS title, s.path AS path, s.qualified_name AS name FROM observation_symbols s
+         JOIN observations o ON o.id = s.observation_id ORDER BY o.id, s.path, s.qualified_name`,
+      )
+      .all() as { title: string; path: string; name: string }[];
+    db.close();
+    const scanner = rows.filter((r) => r.title.startsWith("Scanner"));
+    expect(scanner.map((r) => `${r.path} → ${r.name}`)).toEqual([
+      "src/a.ts → Box.open",
+      "src/a.ts → Lid.close",
+      "src/a.ts → run",
+    ]);
+    const lock = rows.filter((r) => r.title.startsWith("Lock"));
+    expect(lock.map((r) => r.name)).toEqual(["f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7"]);
   });
 
   test("early exits settle the entry without calling claude", () => {

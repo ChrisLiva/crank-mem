@@ -113,6 +113,38 @@ export async function refreshGraph(
   }
 }
 
+/**
+ * Parses the named files of `rels` that are pending, leaving the rest of the store as it is. `open` means every
+ * named file the store lists is current; any other status means some may not be.
+ */
+export async function parseNamed(
+  root: string,
+  config: CrankConfig,
+  rels: readonly string[],
+  opts: { busyMs: number },
+): Promise<GraphRefresh["status"]> {
+  const opened = openForRefresh(root, opts.busyMs);
+  const db = opened.db;
+  if (opened.status === "busy") return "busy";
+  if (opened.status !== "open" || db === undefined)
+    return opened.status === "readonly" ? "readonly" : "unreadable";
+  try {
+    const named = new Set(rels);
+    const writer = prepareWriter(db);
+    for (const { path: rel } of pendingFiles(db)) {
+      if (!named.has(rel)) continue;
+      const outcome = await parseFile(root, rel, config, writer);
+      if (outcome === "no-parser" || outcome === "busy") return outcome;
+    }
+    return "open";
+  } catch (err) {
+    if (!isBusy(err)) throw err;
+    return "busy";
+  } finally {
+    db.close();
+  }
+}
+
 /** Most written first, then the churn list, then first-party source before the rest. */
 function parseOrder(a: PendingFile, b: PendingFile): number {
   return (

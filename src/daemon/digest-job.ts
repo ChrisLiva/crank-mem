@@ -4,7 +4,9 @@ import { parseArgs, positive } from "../cli/args.ts";
 import { COMMANDS } from "../cli/commands.ts";
 import { splitPreamble } from "../hooks/lib/cerebrum-files.ts";
 import { runGit } from "../hooks/lib/activity.ts";
-import { expandPaths } from "../hooks/lib/code-graph.ts";
+import { parseNamed } from "../cli/code-parse.ts";
+import { anchoredSymbol, expandPaths } from "../hooks/lib/code-graph.ts";
+import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
 import { ownedPaths } from "../hooks/lib/hook-io.ts";
 import { isCommit, localUserId } from "../hooks/lib/identity.ts";
@@ -23,7 +25,13 @@ import { readStopState } from "../hooks/lib/user-state.ts";
 import type { Observation } from "../hooks/lib/wire.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
 import { projectRefOf } from "../hooks/lib/registry.ts";
-import { digestRequest, type Digest, type DigestContext, type Shown } from "./digest-prompt.ts";
+import {
+  MAX_SYMBOLS,
+  digestRequest,
+  type Digest,
+  type DigestContext,
+  type Shown,
+} from "./digest-prompt.ts";
 import { route, type EntryShare, type Session, type Share } from "./digest-route.ts";
 import { EMBED_MODEL, embed } from "./embedder.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
@@ -53,6 +61,9 @@ const EMBED_BATCH = 200;
 /** Earlier rows shown per touched file, and in all, under [EXISTING OBSERVATIONS]. */
 const HISTORY_PER_FILE = 5;
 const HISTORY_TOTAL = 30;
+
+/** How long the symbol check waits on another process's write lock to code.db. */
+const CODE_DB_BUSY_MS = 2000;
 
 /** Rejections before an entry parks: a session the model will not digest must not cost a run every hour. */
 const REJECTION_LIMIT = 3;
@@ -111,7 +122,7 @@ async function digest(
   if (r.kind === "stopped") return 0;
   const session: SessionKey = { id: stem, agent: "claude", transcriptPath: entry.transcriptPath };
   if (r.kind === "rejected") return rejected(memory, session, entry);
-  const routed = route(stored(r.output), at, shown, ownerOf);
+  const routed = await anchored(route(stored(r.output), at, shown, ownerOf));
   const base = {
     session,
     next: d.next,
@@ -136,6 +147,48 @@ async function digest(
     for (const store of written) if (store.memory !== memory) store.memory.close();
   }
   return 0;
+}
+
+/** The routed shares with each share's symbols reduced to the ones its project's `code.db` resolves. */
+async function anchored(routed: {
+  entry: EntryShare;
+  others: Share[];
+}): Promise<{ entry: EntryShare; others: Share[] }> {
+  const entry = await anchorShare(routed.entry);
+  const others: Share[] = [];
+  for (const share of routed.others) others.push(await anchorShare(share));
+  return { entry, others };
+}
+
+/**
+ * The share with each named symbol replaced by its qualified name in `code.db`, after the named files are parsed.
+ * A symbol that resolves to none or several is dropped, and a store that is busy, has no parser or cannot be read
+ * keeps none.
+ */
+async function anchorShare<S extends Share>(share: S): Promise<S> {
+  const paths = [
+    ...new Set(share.observations.flatMap((o) => (o.symbols ?? []).map((s) => s.path))),
+  ];
+  if (paths.length === 0) return share;
+  const config = loadConfig(path.join(share.root, CRANK_DIR));
+  const status = await parseNamed(share.root, config, paths, { busyMs: CODE_DB_BUSY_MS });
+  const resolved =
+    status !== "open"
+      ? null
+      : readCodeDb(share.root, (db) =>
+          db === null
+            ? null
+            : share.observations.map((o) =>
+                (o.symbols ?? []).flatMap((s) => {
+                  const qualified = anchoredSymbol(db, s.path, s.qualified);
+                  return qualified === null ? [] : [{ ...s, qualified }];
+                }),
+              ),
+        );
+  return {
+    ...share,
+    observations: share.observations.map((o, i) => ({ ...o, symbols: resolved?.[i] ?? [] })),
+  };
 }
 
 /**
@@ -440,6 +493,12 @@ function writeShare(memory: Memory, share: Share, base: ShareBase): "appended" |
   });
 }
 
+/** The observation's first `MAX_SYMBOLS` symbols whose file is one of the observation's two file lists. */
+function namedIn(o: Digest["observations"][number]): NonNullable<typeof o.symbols> {
+  const listed = new Set([...o.files_read, ...o.files_modified]);
+  return (o.symbols ?? []).filter((s) => listed.has(s.file)).slice(0, MAX_SYMBOLS);
+}
+
 /** The model's output with every string redacted and only the proposals with a non-blank bullet. */
 function stored(output: Digest): Digest {
   const s = output.summary;
@@ -458,6 +517,7 @@ function stored(output: Digest): Digest {
       facts: o.facts.map(redact),
       files_read: o.files_read.map(redact),
       files_modified: o.files_modified.map(redact),
+      symbols: namedIn(o).map((s) => ({ file: redact(s.file), name: redact(s.name) })),
     })),
     proposals: output.proposals
       .map((p) => ({ kind: p.kind, bullet: redact(p.bullet).trim(), project: p.project }))
