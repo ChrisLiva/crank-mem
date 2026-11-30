@@ -98,8 +98,8 @@ const SUMMARY_KEYS = ["request", "investigated", "learned", "completed", "next_s
 
 // The ADR 0008 digest probe's schema.json plus the proposals and stale arrays
 // its 2026-11-04 amendment ran live, with the string handles and proposal
-// `project` its 2026-11-12 amendment ran; the optional `symbols` array still awaits its ADR 0008
-// re-probe. Re-probe per ADR 0008 before changing it.
+// `project` its 2026-11-12 amendment ran, and the optional `symbols` array its 2026-11-30
+// amendment ran. Re-probe per ADR 0008 before changing it.
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
