@@ -224,7 +224,7 @@ describe("pre-edit push", () => {
     ).toEqual(["first"]);
   }, 30_000);
 
-  test("a push stops at 1,024 bytes per symbol and three symbols per edit", () => {
+  test("a push stops at 1,024 bytes per symbol and three symbols per call", () => {
     const dir = "x".repeat(100);
     const files: Record<string, string> = {
       "src/core.ts": "export function core() {\n  return 1;\n}\n",
@@ -253,7 +253,8 @@ describe("pre-edit push", () => {
 
     const four = graphProject({
       "src/four.ts": [1, 2, 3, 4].map((n) => `export function f${n}() { return ${n}; }\n`).join(""),
-      "src/use.ts": `import { f1, f2, f3, f4 } from "./four";\nexport function use() {\n  f1();\n  f2();\n  f3();\n  f4();\n}\n`,
+      "src/five.ts": [5, 6].map((n) => `export function f${n}() { return ${n}; }\n`).join(""),
+      "src/use.ts": `import { f1, f2, f3, f4 } from "./four";\nimport { f5, f6 } from "./five";\nexport function use() {\n  f1();\n  f2();\n  f3();\n  f4();\n  f5();\n  f6();\n}\n`,
     });
     const home = makeCrankHome();
     const old = fs.readFileSync(path.join(four, "src/four.ts"), "utf-8");
@@ -273,6 +274,33 @@ describe("pre-edit push", () => {
     expect(pushes(four).at(-1)!.symbols[0].arm).not.toBeNull();
     edit(four, home, "src/four.ts", "return 1;");
     expect(pushes(four).at(-1)!.symbols).toMatchObject([{ name: "f1", arm: null, skip: "seen" }]);
+
+    // One call's cap spans its files: f1 and f2 of four.ts leave one arm for five.ts.
+    const hunk = (n: number) =>
+      `@@\n-export function f${n}() { return ${n}; }\n+export function f${n}() { return ${n}${n}; }`;
+    const before = pushes(four).length;
+    const call = patch(
+      four,
+      makeCrankHome(),
+      `*** Begin Patch\n*** Update File: src/four.ts\n${hunk(1)}\n${hunk(2)}\n*** Update File: src/five.ts\n${hunk(5)}\n${hunk(6)}\n*** End Patch`,
+    );
+    expect(call.status).toBe(0);
+    const across = pushes(four)
+      .slice(before)
+      .flatMap((l) =>
+        l.symbols.map((s: { name: string; arm: string | null; skip: string | null }) => [
+          l.path,
+          s.name,
+          s.arm !== null,
+          s.skip,
+        ]),
+      );
+    expect(across).toEqual([
+      ["src/four.ts", "f1", true, null],
+      ["src/four.ts", "f2", true, null],
+      ["src/five.ts", "f5", true, null],
+      ["src/five.ts", "f6", false, "over-cap"],
+    ]);
   }, 60_000);
 
   test("a provider method with no callers is pushed with the lines that consume its rpc", () => {

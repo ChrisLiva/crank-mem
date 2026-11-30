@@ -146,7 +146,7 @@ readable `memory.db` or digests are running, a recall pointer to
 Before a Claude `Edit` or `Write` or a Codex `apply_patch` changes a function,
 method or class that the code graph knows, the `PreToolUse` hook `pre-edit.ts`
 shows the agent the symbol's callers and the test files that cover it. It shows
-each symbol once per agent per session, at most 3 symbols and 1,024 bytes each,
+each symbol once per agent per session, at most 3 symbols per tool call and 1,024 bytes each,
 and stays silent for a new file, a file the graph has not parsed yet or a graph
 that stays locked past 200 ms. Half the symbols, chosen by a hash of the
 session, stay silent so the dashboard's Usage view can compare what agents do

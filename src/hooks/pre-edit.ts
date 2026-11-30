@@ -226,12 +226,13 @@ function armOf(session: string, rel: string, qualified: string): "shown" | "sile
   return (digest[0]! & 1) === 0 ? "shown" : "silent";
 }
 
-/** Each touched symbol's decision; the first MAX_SYMBOLS with something to show take an arm, the rest are over the cap. */
+/** Each touched symbol's decision; the first `room` with something to show take an arm, the rest are over the cap. `room` is what MAX_SYMBOLS leaves for the whole hook call. */
 function planSymbols(
   db: sqlite.DatabaseSync,
   edit: Edit,
   rows: SymbolRow[],
   seen: string[],
+  room: number,
 ): Planned[] {
   let reached = 0;
   return rows.map((row) => {
@@ -240,7 +241,7 @@ function planSymbols(
     if (seen.includes(key)) return { ...none, skip: "seen" };
     const push = pushOf(db, edit.root, row, edit.rel);
     if (push === null) return { ...none, skip: "no-callers" };
-    if (++reached > MAX_SYMBOLS) return { ...none, skip: "over-cap" };
+    if (++reached > room) return { ...none, skip: "over-cap" };
     const arm = armOf(edit.session, edit.rel, row.qualified);
     return {
       ...none,
@@ -286,7 +287,7 @@ function parsedText(db: sqlite.DatabaseSync, edit: Edit, stat: fs.Stats): string
 }
 
 /** Reads the file only once its parse stamp matches, so a big or changed file costs no read. */
-function planEdit(db: sqlite.DatabaseSync, edit: Edit, seen: string[]): Plan | null {
+function planEdit(db: sqlite.DatabaseSync, edit: Edit, seen: string[], room: number): Plan | null {
   if (!isIndexedFile(db, edit.rel)) return null;
   const stat = statOf(edit.abs);
   if (stat === null) return null;
@@ -297,7 +298,7 @@ function planEdit(db: sqlite.DatabaseSync, edit: Edit, seen: string[]): Plan | n
   const touched = edit.touch(parsed, rows);
   if (typeof touched === "string") return skipped(touched);
   if (touched.length === 0) return skipped("outside-symbol");
-  return { skip: null, symbols: planSymbols(db, edit, touched, seen) };
+  return { skip: null, symbols: planSymbols(db, edit, touched, seen, room) };
 }
 
 /** `file` placed under the project that owns it; null when no project owns it or no session names it. */
@@ -346,20 +347,25 @@ function editsOf(payload: HookPayload, cwd: string): Edit[] {
   return edit ? [edit] : [];
 }
 
-/** One file's push: the texts the arm shows and the usage line to record once they are emitted. */
-type Push = { root: string; texts: string[]; usage: UsageEvent };
+/** One file's push: the texts the arm shows, how many symbols took an arm, and the usage line to record once they are emitted. */
+type Push = { root: string; armed: number; texts: string[]; usage: UsageEvent };
 
 /** Marks one file's symbols seen and returns its push; null when the file has no plan. */
-function pushFor(edit: Edit, payload: HookPayload): Push | null {
+function pushFor(edit: Edit, payload: HookPayload, room: number): Push | null {
   const marks = seenFile(edit.stem, agentOf(payload));
   const seen = readSeen(marks);
-  const plan = readCodeDb(edit.root, (db) => (db ? planEdit(db, edit, seen) : null), GRAPH_WAIT_MS);
+  const plan = readCodeDb(
+    edit.root,
+    (db) => (db ? planEdit(db, edit, seen, room) : null),
+    GRAPH_WAIT_MS,
+  );
   if (plan === null) return null;
 
   const marked = plan.symbols.filter((s) => s.arm !== null).map((s) => s.key);
   if (marked.length > 0) markSeen(marks, marked);
   return {
     root: edit.root,
+    armed: marked.length,
     texts: plan.symbols.flatMap((s) => (s.text === null ? [] : [s.text])),
     usage: {
       channel: "edit-push",
@@ -375,7 +381,14 @@ async function main(): Promise<void> {
   if (!payload) return;
   const ctx = projectContext(payload);
   if (!ctx) return;
-  const pushes = editsOf(payload, ctx.cwd).flatMap((edit) => pushFor(edit, payload) ?? []);
+  const pushes: Push[] = [];
+  let room = MAX_SYMBOLS;
+  for (const edit of editsOf(payload, ctx.cwd)) {
+    const push = pushFor(edit, payload, room);
+    if (push === null) continue;
+    pushes.push(push);
+    room -= push.armed;
+  }
   const shown = pushes.flatMap((push) => push.texts);
   if (shown.length > 0) emitAdditionalContext("PreToolUse", shown.join(SEP));
   for (const push of pushes) recordUsage(push.root, hookActor(payload), push.usage);
