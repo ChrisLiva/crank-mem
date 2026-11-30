@@ -685,17 +685,19 @@ export function tempDir(prefix: string): string {
  * nested `opts.depth` (2) directories deeper, with `root`'s `.crank/config.json`, digest setting,
  * `cerebrum.md` and a closed copy of `memory.db`, registered in that home through `upgrade`. Every file
  * in it is newer than any note `root` holds. A test that renames the clone runs `upgrade` in the new
- * folder with the same home, so the registry lists the new path.
+ * folder with the same home, so the registry lists the new path. `shallow` clones one commit deep, so
+ * every older commit is beyond the boundary.
  */
 export function secondClone(
   root: string,
-  opts: { depth?: number; home?: string } = {},
+  opts: { depth?: number; home?: string; shallow?: boolean } = {},
 ): { root: string; home: string } {
   const levels = Array.from({ length: opts.depth ?? 2 }, (_, i) => `d${i}`);
   const parent = fs.realpathSync(tempDir("crank-clone-"));
   const clone = path.join(parent, ...levels, path.basename(root));
   fs.mkdirSync(path.dirname(clone), { recursive: true });
-  git(parent, "clone", "-q", root, clone);
+  if (opts.shallow) git(parent, "clone", "-q", "--depth", "1", `file://${root}`, clone);
+  else git(parent, "clone", "-q", root, clone);
 
   const from = path.join(root, CRANK_DIR);
   const crankDir = path.join(clone, CRANK_DIR);

@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { spawnSync } from "node:child_process";
 import { claudePostRead, claudeSessionStart } from "./fixtures/payloads.ts";
 import { CRANK_DIR, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import type { Digest } from "../src/daemon/digest-prompt.ts";
 import { okStream, okStreamOf } from "./fixtures/claude-scenarios.ts";
 import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
 import {
+  digestProject,
   git,
   gitCommit,
   hookContext,
@@ -15,6 +17,7 @@ import {
   runHook,
   secondClone,
   seedMemory,
+  stopDigests,
 } from "./helpers.ts";
 import { journey, search } from "./fake-claude.ts";
 import { workspace } from "./workspace.ts";
@@ -154,5 +157,141 @@ describe("durable memory anchors, stage 1", () => {
     const userId = JSON.parse(fs.readFileSync(path.join(front.home, "user.json"), "utf8")).id;
     const theirs = runCli(front.root, ["get", id!], { CRANK_HOME: ws.home });
     expect(theirs.stdout).toContain(`\nby user ${userId.slice(0, 8)}\n`);
+  }, 30_000);
+});
+
+describe("durable memory anchors, stage 2", () => {
+  test("stage 2: a second clone reads no citation as modified, follows a rename, and tolerates an anchor it lacks", () => {
+    const body = Array.from({ length: 12 }, (_, i) => `export const line${i} = ${i};\n`).join("");
+    const root = digestProject();
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/a.ts"), body);
+    git(root, "init", "-q", "-b", "main");
+    const keepCrankOut = (dir: string) =>
+      fs.appendFileSync(path.join(dir, ".git/info/exclude"), ".crank/\n");
+    keepCrankOut(root);
+    gitCommit(root, "initial");
+    const anchor = git(root, "rev-parse", "HEAD").trim();
+
+    // A digest of a session on that commit, then a consolidation that adds a bullet citing its file.
+    const bullet = "**Ledger**: `src/a.ts` holds the ledger.";
+    const observed = digestWith("Ledger observed", {
+      proposals: [{ kind: "memory", bullet, project: path.basename(root) }],
+    });
+    observed.observations[0]!.files_read = ["src/a.ts"];
+    observed.observations[0]!.files_modified = [];
+    const first = journey(
+      root,
+      [
+        { lines: okStream(observed) },
+        {
+          lines: okStreamOf({
+            edits: [{ op: "add", heading: "Memory", bullet, proposal: 1 }],
+            proposals: [{ id: 1, verdict: "accepted", reason: "the code holds it" }],
+            stale: [],
+          }),
+        },
+      ],
+      { hooks: true },
+    );
+    expect(first.job.status).toBe(0);
+    const cerebrum = fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8");
+    const stamp = /holds the ledger\. \((\d{4}-\d\d-\d\d) @([0-9a-f]{12})\)/.exec(cerebrum);
+    expect(stamp?.[2]).toBe(anchor.slice(0, 12));
+
+    // Another commit, so a depth-1 clone's boundary lies after the bullet's anchor.
+    fs.writeFileSync(path.join(root, "src/other.ts"), "export const other = 1;\n");
+    gitCommit(root, "add other");
+
+    const start = (dir: string, home: string) =>
+      runHook("src/hooks/session-start.ts", JSON.stringify(claudeSessionStart(dir)), dir, {
+        CRANK_HOME: home,
+      });
+    let sessions = 0;
+    const reading = (dir: string, home: string, rel: string) =>
+      hookContext(
+        runHook(
+          "src/hooks/post-read.ts",
+          JSON.stringify(
+            claudePostRead(
+              dir,
+              path.join(dir, rel),
+              `/u/.claude/projects/-sf/9a00000${++sessions}.jsonl`,
+            ),
+          ),
+          dir,
+          { CRANK_HOME: home },
+        ),
+      );
+    /** A commit, then one hook run to write the churn head, then the graph job that fills the renames from it. */
+    const renameAndFill = (clone: { root: string; home: string }) => {
+      git(clone.root, "mv", "src/a.ts", "src/b.ts");
+      gitCommit(clone.root, "rename a to b");
+      expect(start(clone.root, clone.home).status).toBe(0);
+      const job = runCli(clone.root, ["graph-job", clone.root], { CRANK_HOME: clone.home });
+      expect(job.status).toBe(0);
+    };
+    const cleanClone = (opts: { shallow?: boolean } = {}) => {
+      const made = secondClone(root, opts);
+      stopDigests(made.home);
+      fs.appendFileSync(path.join(made.root, ".git/info/exclude"), ".crank/\n");
+      return made;
+    };
+
+    // A fresh clone: every file is newer than the note, and no citation reads modified.
+    const clone = cleanClone();
+    const fresh = start(clone.root, clone.home);
+    expect(hookContext(fresh)).toContain("`src/a.ts`");
+    expect(hookContext(fresh)).not.toContain("[cited file");
+
+    // An uncommitted edit of the cited file reads modified; undoing it clears the tag.
+    fs.appendFileSync(path.join(clone.root, "src/a.ts"), "export const edited = 1;\n");
+    expect(hookContext(start(clone.root, clone.home))).toContain(
+      "[cited file modified since this note; check: src/a.ts]",
+    );
+    git(clone.root, "checkout", "--", "src/a.ts");
+    expect(hookContext(start(clone.root, clone.home))).not.toContain("[cited file");
+
+    // A rename and a commit: the new path shows the old path's history, and the bullet reads moved.
+    renameAndFill(clone);
+    expect(reading(clone.root, clone.home, "src/b.ts")).toMatch(
+      /^History of src\/b\.ts .*\n#\d+ \S+ bugfix Ledger observed/,
+    );
+    expect(hookContext(start(clone.root, clone.home))).toContain(
+      `holds the ledger. (${stamp![1]} @${stamp![2]}) [cited file moved: src/b.ts]`,
+    );
+
+    // A bullet a consolidation stamped at the rename commit and citing the new path reads modified
+    // once the file has an uncommitted edit.
+    const renamed = git(clone.root, "rev-parse", "HEAD").trim().slice(0, 12);
+    fs.appendFileSync(
+      path.join(clone.root, ".crank/cerebrum.md"),
+      `- **Ledger moved**: \`src/b.ts\` now holds it. (2026-11-30 @${renamed})\n`,
+    );
+    expect(hookContext(start(clone.root, clone.home))).not.toContain("modified");
+    fs.appendFileSync(path.join(clone.root, "src/b.ts"), "export const edited = 1;\n");
+    expect(hookContext(start(clone.root, clone.home))).toContain(
+      `now holds it. (2026-11-30 @${renamed}) [cited file modified since this note; check: src/b.ts]`,
+    );
+
+    // A depth-1 clone lacks the bullet's anchor commit: no tag, and nothing on stderr beyond a clean run.
+    const shallow = cleanClone({ shallow: true });
+    expect(git(shallow.root, "rev-parse", "--is-shallow-repository").trim()).toBe("true");
+    expect(
+      spawnSync("git", ["cat-file", "-e", `${anchor}^{commit}`], { cwd: shallow.root }).status,
+    ).not.toBe(0);
+    const lacking = start(shallow.root, shallow.home);
+    expect(hookContext(lacking)).toContain("`src/a.ts`");
+    expect(hookContext(lacking)).not.toContain("[cited file");
+    expect(lacking.stderr).toBe(fresh.stderr);
+
+    // Its first rename fill starts at the shallow boundary, so the history stored under the old path follows the rename.
+    renameAndFill(shallow);
+    expect(reading(shallow.root, shallow.home, "src/b.ts")).toMatch(
+      /^History of src\/b\.ts .*\n#\d+ \S+ bugfix Ledger observed/,
+    );
+    const after = start(shallow.root, shallow.home);
+    expect(hookContext(after)).not.toMatch(/\[cited file (modified|moved)/);
+    expect(after.stderr).toBe(fresh.stderr);
   }, 30_000);
 });
