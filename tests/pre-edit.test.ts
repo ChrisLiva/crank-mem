@@ -537,6 +537,38 @@ describe("pre-edit push", () => {
     });
   }, 60_000);
 
+  test("a Codex patch touches only the lines it changes, and a hunk of added lines alone silences nothing", () => {
+    const root = graphProject({
+      "src/p.ts":
+        "export function alpha(): number {\n  return 1;\n}\nexport function beta(): number {\n  return 2;\n}\n",
+      "src/q.ts": "export function gamma(): number {\r\n  return 3;\r\n}\r\n",
+      "src/use.ts": `import { alpha, beta } from "./p";\nimport { gamma } from "./q";\nexport function use() {\n  alpha();\n  beta();\n  gamma();\n}\n`,
+    });
+    const beta =
+      "Editing beta (src/p.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/use.ts:5 use";
+    const wrap = (...parts: string[]) => `*** Begin Patch\n${parts.join("\n")}\n*** End Patch`;
+    const betaHunk = "@@\n }\n export function beta(): number {\n-  return 2;\n+  return 22;\n }";
+
+    const context = patch(root, makeCrankHome(), wrap(`*** Update File: src/p.ts\n${betaHunk}`));
+    expect(hookContext(context, "PreToolUse")).toBe(beta);
+    expect(pushes(root).at(-1)).toMatchObject({
+      symbols: [{ name: "beta", arm: "shown", skip: null }],
+    });
+
+    const insert = patch(
+      root,
+      makeCrankHome(),
+      wrap(`*** Update File: src/p.ts\n@@ export function alpha\n+// note\n${betaHunk}`),
+    );
+    expect(hookContext(insert, "PreToolUse")).toBe(beta);
+
+    const gammaHunk = "@@\n export function gamma(): number {\n-  return 3;\n+  return 33;\n }";
+    const crlf = patch(root, makeCrankHome(), wrap(`*** Update File: src/q.ts\n${gammaHunk}`));
+    expect(hookContext(crlf, "PreToolUse")).toBe(
+      "Editing gamma (src/q.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/use.ts:6 use",
+    );
+  }, 30_000);
+
   test("a subagent gets its own push, and a compaction lets the main agent see it again", () => {
     const root = graphProject({
       "src/target.ts": TARGET,

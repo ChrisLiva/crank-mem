@@ -7,7 +7,16 @@ export interface PatchOp {
   path: string;
   kind: "add" | "update" | "delete" | "move";
   /** An update's old-text blocks: each `@@` hunk's context and `-` lines, prefix removed. */
-  hunks: string[][];
+  hunks: Hunk[];
+}
+
+/**
+ * `lines` is the hunk's old text; `changed` indexes the lines it changes: each `-` line, and for
+ * a `+` run with no `-` line, the old line it follows (or, at the hunk's start, precedes).
+ */
+interface Hunk {
+  lines: string[];
+  changed: number[];
 }
 
 const HEADER = /^\*\*\* (Add|Update|Delete) File: (.+)$/;
@@ -15,30 +24,40 @@ const MOVE = /^\*\*\* Move to: (.+)$/;
 const END_OF_FILE = "*** End of File";
 const END_PATCH = "*** End Patch";
 
+/** An open hunk and whether the next old line takes a `+` run's mark. */
+type Open = { hunk: Hunk; markNext: boolean } | null;
+
 /** Adds a patch body line to `update`'s hunks and returns the hunk left open. */
-function addBodyLine(update: PatchOp, open: string[] | null, line: string): string[] | null {
+function addBodyLine(update: PatchOp, open: Open, line: string): Open {
   if (line === END_OF_FILE) return null;
-  if (line === "") {
-    open?.push("");
-    return open;
-  }
   const opens = line.startsWith("@@");
-  const text = line.startsWith(" ") || line.startsWith("-");
-  if (!opens && !text) return open;
-  let hunk = opens ? null : open;
-  if (!hunk) {
-    hunk = [];
-    update.hunks.push(hunk);
+  const kind = line === "" ? " " : line[0];
+  if (!opens && kind !== " " && kind !== "-" && kind !== "+") return open;
+  if (line === "" && open === null) return open;
+  let at = opens ? null : open;
+  if (!at) {
+    at = { hunk: { lines: [], changed: [] }, markNext: false };
+    update.hunks.push(at.hunk);
   }
-  if (text) hunk.push(line.slice(1));
-  return hunk;
+  if (opens) return at;
+  const { hunk } = at;
+  if (kind === "+") {
+    const last = hunk.lines.length - 1;
+    if (last < 0) at.markNext = true;
+    else if (!hunk.changed.includes(last)) hunk.changed.push(last);
+    return at;
+  }
+  if (kind === "-" || at.markNext) hunk.changed.push(hunk.lines.length);
+  at.markNext = false;
+  hunk.lines.push(line.slice(1));
+  return at;
 }
 
 /** Parse apply_patch text: Add/Update ⇒ reindex, Delete ⇒ drop, Move to ⇒ both. */
 export function parseApplyPatch(patchText: string): PatchOp[] {
   const ops: PatchOp[] = [];
   let update: PatchOp | null = null;
-  let hunk: string[] | null = null;
+  let hunk: Open = null;
   const lines = patchText.split("\n");
   if (lines.at(-1) === "") lines.pop();
   for (const line of lines) {

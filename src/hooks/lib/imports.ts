@@ -574,6 +574,10 @@ function resolveWorkspace(rootDir: string, specifier: string): string | null {
   }
   if (member === null) return null;
   const subpath = specifier === member.name ? "." : `./${specifier.slice(member.name.length + 1)}`;
+  // Without `exports`, every subpath of the package is importable as a path under its directory.
+  if (subpath !== "." && member.manifest.exports === undefined) {
+    return resolveTsJsPath(rootDir, path.posix.join(member.dir, subpath));
+  }
   const viaExports = resolveExports(rootDir, member, subpath);
   if (viaExports !== null || subpath !== ".") return viaExports;
   const { main } = member.manifest;

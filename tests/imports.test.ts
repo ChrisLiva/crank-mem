@@ -518,9 +518,11 @@ test("workspace packages and a src/ Python package produce import edges", () => 
       "package.json": JSON.stringify({ name: "root", workspaces }),
       "libs/ui/package.json": pkg("@fx/ui", { main: "./src/main.ts" }),
       "libs/ui/src/main.ts": ONE_LINE,
+      "libs/ui/src/button.ts": ONE_LINE,
       "libs/credentials/package.json": pkg("@fx/credentials", { exports: "./src/index.ts" }),
       "libs/credentials/src/index.ts": ONE_LINE,
-      "app.ts": 'import { u } from "@fx/ui";\nimport { c } from "@fx/credentials";\n',
+      "app.ts":
+        'import { u } from "@fx/ui";\nimport { c } from "@fx/credentials";\nimport { b } from "@fx/ui/src/button";\n',
     });
     git(npm, "init", "-q");
     expect(runCli(npm, ["scan"]).status).toBe(0);
@@ -529,6 +531,9 @@ test("workspace packages and a src/ Python package produce import edges", () => 
     );
     expect(importedBy(npm, "libs/credentials/src/index.ts")).toBe(
       "libs/credentials/src/index.ts\nImported by:\napp.ts\n",
+    );
+    expect(importedBy(npm, "libs/ui/src/button.ts")).toBe(
+      "libs/ui/src/button.ts\nImported by:\napp.ts\n",
     );
   }
 });

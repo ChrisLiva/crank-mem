@@ -71,24 +71,34 @@ type Plan = { skip: string | null; symbols: Planned[] };
 
 const skipped = (skip: string): Plan => ({ skip, symbols: [] });
 
-/** The lines `old` occupies at its first occurrence, or at every occurrence with `all`. */
-function touchedLines(text: string, old: string, all: boolean): number[] {
+/** The first line of each occurrence of `old` from offset `from` (only the first without `all`), and where the last one ends. */
+function occurrences(
+  text: string,
+  old: string,
+  all: boolean,
+  from: number,
+): { lines: number[]; end: number } {
   const lines: number[] = [];
-  const height = old.replace(/\n$/, "").split("\n").length - 1;
-  let first = 1;
+  let line = 1;
   let counted = 0;
-  for (let at = text.indexOf(old); at !== -1; at = all ? text.indexOf(old, at + old.length) : -1) {
+  let end = from;
+  for (
+    let at = text.indexOf(old, from);
+    at !== -1;
+    at = all ? text.indexOf(old, at + old.length) : -1
+  ) {
     for (
       let nl = text.indexOf("\n", counted);
       nl !== -1 && nl < at;
       nl = text.indexOf("\n", nl + 1)
     ) {
-      first++;
+      line++;
     }
     counted = at;
-    for (let line = first; line <= first + height; line++) lines.push(line);
+    lines.push(line);
+    end = at + old.length;
   }
-  return lines;
+  return { lines, end };
 }
 
 /** The deepest of `rows` on each line, each once, in file order. */
@@ -101,16 +111,29 @@ function touchedSymbols(rows: SymbolRow[], lines: number[]): SymbolRow[] {
   return rows.filter((row) => hit.has(row.id));
 }
 
+/** An old-text block and the offsets of the lines it changes; null changes every line. */
+type Block = { text: string; changed: number[] | null };
+
+const crlf = (text: string) => text.replaceAll("\r\n", "\n");
+
+/** Each block is found after the one before it, as a patch applies its hunks in order. */
 const touchBlocks =
-  (blocks: string[], all: boolean): Touch =>
+  (blocks: Block[], all: boolean): Touch =>
   (text, rows) => {
-    if (blocks.length === 0 || blocks.some((block) => block === "" || !text.includes(block))) {
-      return "no-old-text";
+    if (blocks.length === 0) return "no-old-text";
+    const doc = crlf(text);
+    const lines: number[] = [];
+    let from = 0;
+    for (const block of blocks) {
+      const old = crlf(block.text);
+      const found = old === "" ? null : occurrences(doc, old, all, from);
+      if (found === null || found.lines.length === 0) return "no-old-text";
+      from = found.end;
+      const height = old.replace(/\n$/, "").split("\n").length;
+      const offsets = block.changed ?? [...Array(height).keys()];
+      for (const first of found.lines) for (const offset of offsets) lines.push(first + offset);
     }
-    return touchedSymbols(
-      rows,
-      blocks.flatMap((block) => touchedLines(text, block, all)),
-    );
+    return touchedSymbols(rows, lines);
   };
 
 const encloses = (outer: SymbolRow, inner: SymbolRow): boolean =>
@@ -315,7 +338,8 @@ function place(payload: HookPayload, cwd: string, file: string, touch: Touch): E
 function claudeTouch(payload: HookPayload): Touch | null {
   const { old_string, replace_all, content } = payload.tool_input ?? {};
   if (payload.tool_name === "Edit") {
-    return touchBlocks([typeof old_string === "string" ? old_string : ""], replace_all === true);
+    const text = typeof old_string === "string" ? old_string : "";
+    return touchBlocks([{ text, changed: null }], replace_all === true);
   }
   if (payload.tool_name === "Write" && typeof content === "string") return touchWrite(content);
   return null;
@@ -335,7 +359,9 @@ function editsOf(payload: HookPayload, cwd: string): Edit[] {
             cwd,
             op.path,
             touchBlocks(
-              op.hunks.map((hunk) => hunk.join("\n")),
+              op.hunks
+                .filter((hunk) => hunk.lines.length > 0)
+                .map((hunk) => ({ text: hunk.lines.join("\n"), changed: hunk.changed })),
               false,
             ),
           ) ?? [],

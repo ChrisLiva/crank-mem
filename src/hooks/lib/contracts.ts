@@ -164,7 +164,7 @@ const PY_TABLE = /^\s+__table__\s*=\s*(["'])([^"'\n]+)\1/;
 const PY_CLASS = /^\s*class\s/;
 const SQL_QUERY = /^\s*--\s*name:\s*(\w+)/;
 const SQL_TABLE =
-  /(?:(?<!\bDISTINCT\s+)\bFROM|\bJOIN|\bINSERT\s+INTO|(?<!\bDO\s+)\bUPDATE)\s+(?:LATERAL\s+|ONLY\s+)?("?[A-Za-z_][\w.]*"?)(?![\w.(])/gi;
+  /(?:(?<!\bDISTINCT\s+)\bFROM|\bJOIN|\bINSERT\s+INTO|(?<!\b(?:DO|FOR|KEY)\s+)\bUPDATE)\s+(?:LATERAL\s+|ONLY\s+)?("?[A-Za-z_][\w.]*"?)(?![\w.(])/gi;
 
 /** True when `owner` opens with a `class` line, past its decorators. */
 function isClass(lines: string[], owner: EnclosingSymbol): boolean {
