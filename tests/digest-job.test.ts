@@ -290,11 +290,11 @@ describe("digest job (black-box)", () => {
         .status,
     ).toBe(0);
     expect(runCli(root, ["digest", "on"], { CRANK_HOME: home }).status).toBe(0);
-    const configFile = path.join(root, ".crank/config.json");
+    const localFile = path.join(root, ".crank/config.local.json");
     fs.writeFileSync(
-      configFile,
+      localFile,
       JSON.stringify(
-        { ...JSON.parse(fs.readFileSync(configFile, "utf8")), clone_root: "" },
+        { ...JSON.parse(fs.readFileSync(localFile, "utf8")), clone_root: "" },
         null,
         2,
       ),

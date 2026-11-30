@@ -61,8 +61,9 @@ export interface CrankConfig {
   /**
    * Absolute path to the crank-mem these hooks were vendored from: a clone or
    * an installed copy's `current` link, so a session start can compare versions
-   * and report drift (lib/drift.ts). Empty
-   * on installs predating the field; `upgrade` stamps it.
+   * and report drift (lib/drift.ts). Empty on installs predating the field;
+   * `upgrade` stamps it. Saved to config.local.json, since the path differs per
+   * checkout; a config.json that still holds one is read as the fallback.
    */
   clone_root: string;
   /** The Codex choice init recorded; null on an install that recorded none. */
@@ -123,9 +124,15 @@ const CODEX_CHOICES: readonly CodexChoice[] = ["skip", "review", "trust"];
  */
 export function loadConfig(crankDir: string): CrankConfig {
   const config = defaultConfig();
-  config.digest = loadDigest(crankDir);
+  const local = readJsonObject(path.join(crankDir, LOCAL_CONFIG_FILE));
+  config.digest = local?.digest === true;
   const raw = readJsonObject(path.join(crankDir, CONFIG_FILE));
-  if (raw === null) return config;
+  if (raw !== null) loadShared(config, raw);
+  if (typeof local?.clone_root === "string") config.clone_root = local.clone_root;
+  return config;
+}
+
+function loadShared(config: CrankConfig, raw: Obj): void {
   for (const key of Object.keys(config) as (keyof CrankConfig)[]) {
     const value = raw[key];
     if (value === undefined || key === "digest" || key === "codex" || key === "name") continue;
@@ -136,7 +143,6 @@ export function loadConfig(crankDir: string): CrankConfig {
   if (typeof raw.name === "string") config.name = raw.name;
   loadId(config, raw);
   carryUnknown(config, raw);
-  return config;
 }
 
 const SHA_ID = /^[0-9a-f]{40}(:[^:]+)?$/;
@@ -179,12 +185,9 @@ function carryUnknown(config: CrankConfig, raw: Record<string, unknown>): void {
   }
 }
 
-function loadDigest(crankDir: string): boolean {
-  return readJsonObject(path.join(crankDir, LOCAL_CONFIG_FILE))?.digest === true;
-}
-
+/** Writes config.json without the per-checkout keys, which go to config.local.json beside any other keys it holds. */
 export function saveConfig(crankDir: string, config: CrankConfig): void {
-  const { digest, ...rest } = config;
+  const { digest, clone_root: cloneRoot, ...rest } = config;
   const shared: Record<string, unknown> = { ...rest };
   delete shared.invalidId;
   if (shared.codex === null) delete shared.codex;
@@ -192,9 +195,15 @@ export function saveConfig(crankDir: string, config: CrankConfig): void {
   if (shared.id === "") delete shared.id;
   if (shared.local_only === false) delete shared.local_only;
   fs.writeFileSync(path.join(crankDir, CONFIG_FILE), JSON.stringify(shared, null, 2) + "\n");
-  const local = path.join(crankDir, LOCAL_CONFIG_FILE);
-  if (digest) fs.writeFileSync(local, JSON.stringify({ digest: true }, null, 2) + "\n");
-  else fs.rmSync(local, { force: true });
+  const localFile = path.join(crankDir, LOCAL_CONFIG_FILE);
+  const local = readJsonObject(localFile) ?? {};
+  if (digest) local.digest = true;
+  else delete local.digest;
+  if (cloneRoot !== "") local.clone_root = cloneRoot;
+  else delete local.clone_root;
+  if (Object.keys(local).length > 0)
+    fs.writeFileSync(localFile, JSON.stringify(local, null, 2) + "\n");
+  else fs.rmSync(localFile, { force: true });
 }
 
 const SENSITIVE_EXTENSIONS = new Set([

@@ -26,8 +26,9 @@ import { scanCompleteLine, startParsing, writeFileFacts } from "./scan.ts";
 // Non-interactive. Once per run it installs the tool's packages and, in a
 // clone, rebuilds a dashboard not built for this version. `--all` repairs every
 // registered project, each under its repair lock. Of config.json it updates
-// only vendored_version, clone_root, a missing codex and a missing name; it
-// brings code.db's file facts current and deletes the retired anatomy files.
+// only vendored_version, a missing codex and a missing name, and it moves
+// clone_root to config.local.json; it brings code.db's file facts current and
+// deletes the retired anatomy files.
 // Exits 1 when any repair failed, after every step has run. src/cli/install.ts → ITEMS holds
 // the per-item repair rules.
 
@@ -162,8 +163,9 @@ function repairSync(root: string, crankDir: string): boolean {
   // An install from before clone_root existed, or one whose clone has moved, is
   // at the current version but cannot report drift — so a same-version upgrade
   // repairs the field instead of waiting for the next release to arm the check.
+  // A clone_root still in config.json moves to config.local.json on the save.
   const tool = toolRoot();
-  if (config.clone_root !== tool) {
+  if (config.clone_root !== tool || "clone_root" in raw) {
     config.clone_root = tool;
     saveConfig(crankDir, config);
   }

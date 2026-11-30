@@ -42,12 +42,9 @@ function gitProject(): string {
   return root;
 }
 
-function configFile(root: string): string {
-  return path.join(root, ".crank/config.json");
-}
-
 function cloneRoot(root: string): unknown {
-  return JSON.parse(fs.readFileSync(configFile(root), "utf8")).clone_root;
+  return JSON.parse(fs.readFileSync(path.join(root, ".crank/config.local.json"), "utf8"))
+    .clone_root;
 }
 
 describe("clone_root", () => {
@@ -55,8 +52,8 @@ describe("clone_root", () => {
     const home = installedHome();
     const root = gitProject();
     expect(runInstalled(home, root, ["init", "--yes"]).status).toBe(0);
-    const config = JSON.parse(fs.readFileSync(configFile(root), "utf8"));
-    fs.writeFileSync(configFile(root), JSON.stringify({ ...config, clone_root: "/old/clone" }));
+    const local = path.join(root, ".crank/config.local.json");
+    fs.writeFileSync(local, JSON.stringify({ clone_root: "/old/clone" }));
     const run = runInstalled(home, root, ["upgrade"]);
     expect(run.status).toBe(0);
     expect(cloneRoot(root)).toBe(path.join(home, "current"));

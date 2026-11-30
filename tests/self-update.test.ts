@@ -63,7 +63,8 @@ describe("self-update", () => {
     expect(current(H)).toBe("versions/1.1.0");
     const config = JSON.parse(fs.readFileSync(path.join(P, ".crank/config.json"), "utf-8"));
     expect(config.vendored_version).toBe("1.1.0");
-    expect(config.clone_root).toBe(path.join(H, "current"));
+    const local = JSON.parse(fs.readFileSync(path.join(P, ".crank/config.local.json"), "utf-8"));
+    expect(local.clone_root).toBe(path.join(H, "current"));
     expect(versions(H)).toEqual(["1.0.0", "1.1.0"]);
   }, 30_000);
 

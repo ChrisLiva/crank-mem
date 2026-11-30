@@ -12,6 +12,17 @@ import {
   CONFIG_FILE,
   LOCAL_CONFIG_FILE,
 } from "../src/hooks/lib/config.ts";
+import {
+  REPO_ROOT,
+  fakeCloneRoot,
+  makeCrankHome,
+  makeCrankProject,
+  runCli,
+  runHook,
+  stopDigests,
+  waitFor,
+} from "./helpers.ts";
+import { claudePostWrite } from "./fixtures/payloads.ts";
 
 function dirWithConfig(json: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crank-config-"));
@@ -89,6 +100,74 @@ describe("loadConfig sanitization", () => {
     expect("injection_budget_tokens" in written).toBe(false);
     expect(written.injection_budget_bytes).toBe(8192);
   });
+});
+
+describe("clone_root", () => {
+  const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf-8"));
+
+  test("clone_root is read from config.local.json first and upgrade moves it out of config.json", async () => {
+    // The local file wins; config.json is the fallback; saving moves the value and keeps other keys.
+    const dir = dirWithConfig(JSON.stringify({ clone_root: "/shared", mine: { k: [1, "é"] } }));
+    const localFile = path.join(dir, LOCAL_CONFIG_FILE);
+    fs.writeFileSync(localFile, JSON.stringify({ clone_root: "/local", note: "keep" }));
+    expect(loadConfig(dir).clone_root).toBe("/local");
+    fs.writeFileSync(localFile, JSON.stringify({ note: "keep" }));
+    expect(loadConfig(dir).clone_root).toBe("/shared");
+    fs.writeFileSync(localFile, JSON.stringify({ clone_root: 7 }));
+    expect(loadConfig(dir).clone_root).toBe("/shared");
+    fs.writeFileSync(localFile, JSON.stringify({ note: "keep", digest: true }));
+    saveConfig(dir, loadConfig(dir));
+    expect(readJson(path.join(dir, CONFIG_FILE)).clone_root).toBeUndefined();
+    expect(readJson(path.join(dir, CONFIG_FILE)).mine).toEqual({ k: [1, "é"] });
+    expect(readJson(localFile)).toEqual({ clone_root: "/shared", digest: true, note: "keep" });
+    expect(loadConfig(dir)).toMatchObject({ clone_root: "/shared", digest: true });
+    // The local file goes only when it would be empty.
+    saveConfig(dir, { ...loadConfig(dir), clone_root: "", digest: false });
+    expect(readJson(localFile)).toEqual({ note: "keep" });
+    fs.writeFileSync(localFile, JSON.stringify({ clone_root: "/x" }));
+    saveConfig(dir, { ...loadConfig(dir), clone_root: "" });
+    expect(fs.existsSync(localFile)).toBe(false);
+
+    // A project with clone_root only in config.json still starts the daemon.
+    const fake = fakeCloneRoot();
+    const root = makeCrankProject();
+    const configFile = path.join(root, ".crank", CONFIG_FILE);
+    const user = { team: { owners: ["é", "ü"], n: 1 } };
+    fs.writeFileSync(
+      configFile,
+      JSON.stringify({ ...readJson(configFile), clone_root: fake.root, ...user }, null, 2),
+    );
+    const note = { note: "mine", list: [1, 2] };
+    const rootLocal = path.join(root, ".crank", LOCAL_CONFIG_FILE);
+    fs.writeFileSync(rootLocal, JSON.stringify(note));
+    const home = makeCrankHome();
+    fs.writeFileSync(path.join(root, "w.ts"), "export const w = 1;\n");
+    const hook = runHook(
+      "src/hooks/post-write.ts",
+      JSON.stringify(claudePostWrite(root, path.join(root, "w.ts"))),
+      undefined,
+      { CRANK_HOME: home },
+    );
+    expect(hook.status).toBe(0);
+    await waitFor(() => fake.starts() === 1, 5000);
+    expect(fake.starts()).toBe(1);
+
+    // upgrade moves it, and the user-owned keys in both files survive.
+    stopDigests(home);
+    const upgrade = runCli(root, ["upgrade"], { CRANK_HOME: home });
+    expect(upgrade.status).toBe(0);
+    const shared = readJson(configFile);
+    expect(shared.clone_root).toBeUndefined();
+    expect(JSON.stringify(shared.team)).toBe(JSON.stringify(user.team));
+    const local = readJson(rootLocal);
+    expect(local.clone_root).toBe(REPO_ROOT);
+    expect(JSON.stringify({ note: local.note, list: local.list })).toBe(JSON.stringify(note));
+    // A second upgrade changes neither file.
+    const before = [fs.readFileSync(configFile), fs.readFileSync(rootLocal)];
+    expect(runCli(root, ["upgrade"], { CRANK_HOME: home }).status).toBe(0);
+    expect(fs.readFileSync(configFile).equals(before[0]!)).toBe(true);
+    expect(fs.readFileSync(rootLocal).equals(before[1]!)).toBe(true);
+  }, 60_000);
 });
 
 describe("isSensitiveFile", () => {

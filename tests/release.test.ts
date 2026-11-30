@@ -208,8 +208,8 @@ describe("install.sh", () => {
     const init = run(linked, ["init", "--yes"], t.env, P);
     expect(init.stderr).not.toContain("error");
     expect(init.status).toBe(0);
-    const config = JSON.parse(fs.readFileSync(path.join(P, ".crank/config.json"), "utf-8"));
-    expect(config.clone_root).toBe(path.join(t.H, "current"));
+    const local = JSON.parse(fs.readFileSync(path.join(P, ".crank/config.local.json"), "utf-8"));
+    expect(local.clone_root).toBe(path.join(t.H, "current"));
   }, 60_000);
 
   test("--to fetches the tagged release", async () => {
@@ -462,10 +462,12 @@ describe("self-install from a clone install", () => {
     expect(spawnSync("git", ["init", "-q"], { cwd: P }).status).toBe(0);
     expect(runCli(P, ["init", "--yes"], { CRANK_HOME: t.H, HOME: t.HOME }).status).toBe(0);
     const configFile = path.join(P, ".crank/config.json");
-    const config = JSON.parse(fs.readFileSync(configFile, "utf-8"));
-    fs.writeFileSync(configFile, JSON.stringify({ ...config, clone_root: K }, null, 2));
+    const localFile = path.join(P, ".crank/config.local.json");
+    const local = JSON.parse(fs.readFileSync(localFile, "utf-8"));
+    fs.writeFileSync(localFile, JSON.stringify({ ...local, clone_root: K }, null, 2));
     const read = () => JSON.parse(fs.readFileSync(configFile, "utf-8"));
-    return { ...t, K, P, config: read };
+    const readLocal = () => JSON.parse(fs.readFileSync(localFile, "utf-8"));
+    return { ...t, K, P, config: read, local: readLocal };
   }
 
   test("with --yes the clone link is replaced and every registered project is repointed", async () => {
@@ -476,7 +478,7 @@ describe("self-install from a clone install", () => {
       path.join(t.H, "current/bin/crank-mem"),
     );
     expect(result.stdout).toContain(path.join(t.K, "bin/crank-mem"));
-    expect(t.config().clone_root).toBe(path.join(t.H, "current"));
+    expect(t.local().clone_root).toBe(path.join(t.H, "current"));
     expect(t.config().vendored_version).toBe(V);
   }, 60_000);
 
@@ -492,7 +494,7 @@ describe("self-install from a clone install", () => {
     expect(fs.readlinkSync(path.join(t.bin, "crank-mem"))).toBe(
       path.join(t.H, "current/bin/crank-mem"),
     );
-    expect(t.config().clone_root).toBe(t.K);
+    expect(t.local().clone_root).toBe(t.K);
     expect(result.stdout).toContain("1 project runs hooks from another crank-mem");
     expect(result.stdout).toContain(fs.realpathSync(t.P));
     expect(result.stdout).not.toContain(fs.realpathSync(Q));
@@ -508,7 +510,7 @@ describe("self-install from a clone install", () => {
       t.env,
     );
     expect(rerun.status).toBe(0);
-    expect(t.config().clone_root).toBe(path.join(t.H, "current"));
+    expect(t.local().clone_root).toBe(path.join(t.H, "current"));
   }, 60_000);
 });
 
