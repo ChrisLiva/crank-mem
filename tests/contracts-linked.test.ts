@@ -139,8 +139,7 @@ describe("a table's contracts reach the push, the read and the search", () => {
       `Consumers:\n- ${p.consumerName}: ${DND}:${list} ListSpells\n`,
     );
     const push = usageLines(p.provider).findLast((l) => l.channel === "edit-push")!;
-    expect(push.symbols).toMatchObject([{ name: "Spell", arm: "shown" }]);
-    expect(JSON.stringify(push.symbols[0].files)).not.toContain("queries.sql");
+    expect(push.symbols).toMatchObject([{ name: "Spell", arm: "shown", files: [] }]);
 
     const release = holdCodeDb(p.consumer, { exclusive: true });
     try {

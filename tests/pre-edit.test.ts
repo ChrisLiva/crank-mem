@@ -86,6 +86,7 @@ function fixture(): string {
     "tests/t5.test.ts": user("../src/target", "target", 1, "check5"),
     "tests/t6.test.ts": user("../src/target", "target", 1, "check6"),
     "src/misc.ts": "// note\nexport function misc() {\n  return 1;\n}\n",
+    "src/big.ts": "// pad\n".repeat(40_000) + "export function big() {\n  return 1;\n}\n",
     "notes.md": "# Notes\n",
   });
   return shared;
@@ -188,6 +189,7 @@ describe("pre-edit push", () => {
     expect(skipOf("src/misc.ts", "absent text")).toBe("no-old-text");
     expect(skipOf("src/misc.ts", "")).toBe("no-old-text");
     expect(skipOf("notes.md", "# Notes")).toBe("unparseable");
+    expect(skipOf("src/big.ts", "return 1;")).toBe("unparseable");
 
     const file = path.join(root, "src/misc.ts");
     const stamp = fs.statSync(file).mtimeMs;
@@ -230,16 +232,21 @@ describe("pre-edit push", () => {
     }
     const long = graphProject(files);
     const run = edit(long, makeCrankHome(), "src/core.ts", "return 1;");
-    const text = hookContext(run, "PreToolUse");
-    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(1024);
-    const lines = text.split("\n");
-    expect(lines[0]).toStartWith(
-      "Editing core (src/core.ts): 6 calls in 6 other files, 6 in 6 test files.",
+    // Caller rows are 120 bytes and test rows 128: the full text is 1,391 bytes, and dropping
+    // `+1 more files`, t5 and t4 leaves 1,119, so t3 goes too and 990 bytes remain.
+    const callerFiles = [1, 2, 3, 4, 5].map((i) => `src/${dir}/c${i}.ts`);
+    const testFiles = [1, 2].map((i) => `tests/${dir}/t${i}.test.ts`);
+    expect(hookContext(run, "PreToolUse")).toBe(
+      [
+        "Editing core (src/core.ts): 6 calls in 6 other files, 6 in 6 test files.",
+        "Callers:",
+        ...callerFiles.map((file, i) => `- ${file}:3 useC${i + 1}`),
+        "+1 more calls (crank-mem callers core)",
+        "Tests:",
+        ...testFiles.map((file) => `- ${file} (1 call)`),
+      ].join("\n"),
     );
-    expect(lines.at(-1)).toMatch(/^- tests\/x+\/t\d\.test\.ts \(1 call\)$/);
-    const named = lines.filter((l) => l.startsWith("- ")).map((l) => l.split(/[ :]/)[1]!);
-    expect(pushes(long).at(-1)!.symbols[0].files).toEqual([...new Set(named)]);
-    expect(named.length).toBeLessThan(10);
+    expect(pushes(long).at(-1)!.symbols[0].files).toEqual([...callerFiles, ...testFiles]);
 
     const four = graphProject({
       "src/four.ts": [1, 2, 3, 4].map((n) => `export function f${n}() { return ${n}; }\n`).join(""),

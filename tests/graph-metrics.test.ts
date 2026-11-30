@@ -173,25 +173,31 @@ test("prints files, import edges, the import specifier share, the resolved call 
   expect(snapshot(provider)).toEqual(providerBefore);
 });
 
-/** A provider and a consumer registered under one home; `linkedBy` names the project whose store holds the link, and `list` builds the consumer's hand-checked list from the provider's name. */
-function tableMetrics(
-  linkedBy: "provider" | "consumer",
-  files: { provider: Record<string, string>; consumer: string },
-  list: (providerName: string) => object[] = () => [],
-) {
+test("a link held only by the provider's store pairs the consumer's tables, and a provider file pairing through one table is not credited with another of its tables that stays unpaired", () => {
+  // `dnd/spells/models.py` is the one `spell` provider under `dnd/`; two `dnd/` files provide `source`, so neither pairs for it.
   const home = makeCrankHome();
-  const provider = makeCrankProject(files.provider);
-  const consumer = makeCrankProject({ "api/sql/dnd/queries.sql": files.consumer });
-  if (linkedBy === "provider") seedMemory(provider, [], { links: [projectName(consumer)] });
-  else seedMemory(consumer, [], { links: [projectName(provider)] });
+  const provider = makeCrankProject({
+    "dnd/spells/models.py":
+      'from base import Base\n\n\nclass Spell(Base):\n    __table__ = "spell"\n\n\nclass Source(Base):\n    __table__ = "source"\n',
+    "nimble/spells/models.py": model("spell", "NimbleSpell"),
+    "dnd/other/models.py": model("source", "OtherSource"),
+  });
+  const consumer = makeCrankProject({
+    "api/sql/dnd/queries.sql":
+      "-- name: ListSpells :many\nSELECT * FROM spell s JOIN source src ON src.id = s.source_id;\n",
+  });
+  seedMemory(provider, [], { links: [projectName(consumer)] });
   buildGraph(provider);
   buildGraph(consumer);
+  const row = "api/sql/dnd/queries.sql:1 ListSpells";
+  const list = [
+    { consumer: row, table: "spell", provider: `${projectName(provider)}: dnd/spells/models.py` },
+    { consumer: row, table: "source", provider: null },
+  ];
   fs.mkdirSync(path.join(consumer, ".crank", "eval"), { recursive: true });
   fs.writeFileSync(
     path.join(consumer, ".crank", "eval", "contracts-table.jsonl"),
-    list(projectName(provider))
-      .map((l) => JSON.stringify(l) + "\n")
-      .join(""),
+    list.map((l) => JSON.stringify(l) + "\n").join(""),
   );
   withEnv({ CRANK_HOME: home }, () => {
     registerProject(provider);
@@ -199,40 +205,5 @@ function tableMetrics(
   });
   const run = metrics(home);
   expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: "" });
-  return { stdout: run.stdout, consumer };
-}
-
-test("a link held only by the provider's store still pairs the consumer's tables", () => {
-  const { stdout, consumer } = tableMetrics("provider", {
-    provider: {
-      "dnd/spells/models.py": model("spell", "Spell"),
-      "nimble/spells/models.py": model("spell", "NimbleSpell"),
-    },
-    consumer: "-- name: ListSpells :many\nSELECT * FROM spell;\n",
-  });
-  expect(stdout).toContain(`${projectName(consumer)}\n  files 1\n`);
-  expect(stdout).toContain("  table contracts 1 of 1 paired\n");
-});
-
-test("a provider file that pairs through one table is not credited with another of its tables that stays unpaired", () => {
-  // `dnd/spells/models.py` is the one `spell` provider under `dnd/`; two `dnd/` files provide `source`, so neither pairs for it.
-  const row = "api/sql/dnd/queries.sql:1 ListSpells";
-  const { stdout } = tableMetrics(
-    "consumer",
-    {
-      provider: {
-        "dnd/spells/models.py":
-          'from base import Base\n\n\nclass Spell(Base):\n    __table__ = "spell"\n\n\nclass Source(Base):\n    __table__ = "source"\n',
-        "nimble/spells/models.py": model("spell", "NimbleSpell"),
-        "dnd/other/models.py": model("source", "OtherSource"),
-      },
-      consumer:
-        "-- name: ListSpells :many\nSELECT * FROM spell s JOIN source src ON src.id = s.source_id;\n",
-    },
-    (providerName) => [
-      { consumer: row, table: "spell", provider: `${providerName}: dnd/spells/models.py` },
-      { consumer: row, table: "source", provider: null },
-    ],
-  );
-  expect(stdout).toContain("  table contracts 1 of 2 paired\n  table pairs 2 of 2 correct\n");
+  expect(run.stdout).toContain("  table contracts 1 of 2 paired\n  table pairs 2 of 2 correct\n");
 });

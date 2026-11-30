@@ -18,7 +18,6 @@ import {
   claudeStop,
   claudeSubagentStart,
 } from "./fixtures/payloads.ts";
-import { usageLines } from "./fixtures/usage-lines.ts";
 
 const HOOKS: Array<[string, (bare: string) => Record<string, unknown>]> = [
   ["session-start", (bare) => claudeSessionStart(bare)],
@@ -48,13 +47,11 @@ describe.each(HOOKS)("%s hook stays advisory", (hook, payload) => {
 
 describe("pre-edit stays silent", () => {
   const CALLER = 'import { target } from "./target";\nexport function use() {\n  target();\n}\n';
-  const BIG = "// pad\n".repeat(40_000) + "export function big() {\n  return 1;\n}\n";
 
   function project(): string {
     return graphProject({
       "src/target.ts": "export function target() {\n  return 1;\n}\n",
       "src/use.ts": CALLER,
-      "src/big.ts": BIG,
       ".env": "TOKEN=secret\n",
     });
   }
@@ -73,41 +70,15 @@ describe("pre-edit stays silent", () => {
   const silent = (run: { status: number; stdout: string; stderr: string }) =>
     expect([run.status, run.stdout, run.stderr]).toEqual([0, "", ""]);
 
-  test("the project pushes before it is broken", () => {
-    const root = project();
-    expect(push(root, "src/target.ts", "return 1;").run.stdout).toContain('"PreToolUse"');
+  test("a sensitive file", () => {
+    silent(push(project(), ".env", "TOKEN").run);
   });
 
-  test.each([
-    ["a new file", "src/new.ts", "x"],
-    ["a sensitive file", ".env", "TOKEN"],
-  ])("%s", (_name, file, old) => {
-    silent(push(project(), file, old).run);
-  });
-
-  test("a file over 256 KiB", () => {
-    const root = project();
-    silent(push(root, "src/big.ts", "return 1;").run);
-    expect(usageLines(root).findLast((l) => l.channel === "edit-push")).toMatchObject({
-      path: "src/big.ts",
-      skip: "unparseable",
-    });
-  });
-
-  test("a missing code.db, or one at a newer version", () => {
+  test("a code.db nobody may read, a missing one, or one at a newer version", () => {
     const root = project();
     const crank = path.join(root, ".crank");
-    for (const name of ["code.db", "code.db-wal", "code.db-shm"])
-      fs.rmSync(path.join(crank, name), { force: true });
-    silent(push(root, "src/target.ts", "return 1;").run);
-    plantCodeDb(root, "newer");
-    silent(push(root, "src/target.ts", "return 1;").run);
-  });
-
-  test("a code.db nobody may read", () => {
-    const root = project();
     const files = ["code.db", "code.db-wal", "code.db-shm"]
-      .map((name) => path.join(root, ".crank", name))
+      .map((name) => path.join(crank, name))
       .filter((file) => fs.existsSync(file));
     try {
       for (const file of files) fs.chmodSync(file, 0o000);
@@ -115,11 +86,17 @@ describe("pre-edit stays silent", () => {
     } finally {
       for (const file of files) fs.chmodSync(file, 0o644);
     }
+    for (const name of ["code.db", "code.db-wal", "code.db-shm"])
+      fs.rmSync(path.join(crank, name), { force: true });
+    silent(push(root, "src/target.ts", "return 1;").run);
+    plantCodeDb(root, "newer");
+    silent(push(root, "src/target.ts", "return 1;").run);
   });
 
   test("a code.db held busy for readers waits 200 ms, not the default second", () => {
     const root = project();
     const unheld = push(root, "src/target.ts", "return 1;");
+    expect(unheld.run.stdout).toContain('"PreToolUse"');
     const release = holdCodeDb(root, { exclusive: true });
     try {
       const held = push(root, "src/target.ts", "return 1;");

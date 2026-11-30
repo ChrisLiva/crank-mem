@@ -286,9 +286,9 @@ describe("usageMetrics (in-process)", () => {
         ...rest,
       });
     const lines = [
-      read(T - 60_000, "S1", { seen: ["early.ts"] }),
+      read(T - 60_000, "S1", { seen: ["b.ts"] }),
       push(T, "S1", "edited.ts", [
-        symbol("followed", "shown", ["early.ts", "a.ts"]),
+        symbol("followed", "shown", ["a.ts"]),
         symbol("ignored", null, ["a.ts"]),
       ]),
       push(T + 10_000, "S1", "edited.ts", [symbol("idle", "shown", ["b.ts"])]),
