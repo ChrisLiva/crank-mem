@@ -290,27 +290,33 @@ describe("cited files (black-box)", () => {
   });
 
   test("a git that never answers spends one shared budget across the start's citations, and tags nothing modified", () => {
-    const { root } = repo();
-    writeMemory(root, [
-      "- **Area**: `src/geometry.py` clamps negative area (2026-01-05).",
-      "- **Stable**: `src/stable.py` is the entry (2026-01-06).",
-      "- **Faces**: `tools/attribute.py` splits faces (2026-01-05).",
-    ]);
-    const bin = tempDir("crank-fake-git-");
-    const log = path.join(bin, "calls.log");
-    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho "$@" >> '${log}'\nexec sleep 2\n`, {
-      mode: 0o755,
-    });
-    const run = runHook(HOOK, JSON.stringify(claudeSessionStart(root)), undefined, {
-      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-    });
-    expect(run.status).toBe(0);
-    expect(tagsOf(hookContext(run))).toEqual(["[cited file missing: tools/attribute.py]"]);
-    const asks = fs
-      .readFileSync(log, "utf8")
-      .split("\n")
-      .filter((l) => l.includes(" rev-list "));
-    expect(asks.length).toBe(1);
+    const area = "- **Area**: `src/geometry.py` clamps negative area (2026-01-05).";
+    const stable = "- **Stable**: `src/stable.py` is the entry (2026-01-06).";
+    const faces = "- **Faces**: `tools/attribute.py` splits faces (2026-01-05).";
+    /** The start's output and the number of times it ran `git`, with a `git` that sleeps past every budget. */
+    const startWithHungGit = (bullets: string[]) => {
+      const { root } = repo();
+      writeMemory(root, bullets);
+      const bin = tempDir("crank-fake-git-");
+      const log = path.join(bin, "calls.log");
+      fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho "$@" >> '${log}'\nexec sleep 2\n`, {
+        mode: 0o755,
+      });
+      const run = runHook(HOOK, JSON.stringify(claudeSessionStart(root)), undefined, {
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+      });
+      expect(run.status).toBe(0);
+      const calls = fs.existsSync(log)
+        ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean)
+        : [];
+      return { tags: tagsOf(hookContext(run)), calls: calls.length };
+    };
+    const one = startWithHungGit([area]);
+    const three = startWithHungGit([area, stable, faces]);
+    expect(three.tags).toEqual(["[cited file missing: tools/attribute.py]"]);
+    expect(one.calls).toBeGreaterThan(0);
+    // A shared budget leaves the two extra citations no git call of their own.
+    expect(three.calls).toBe(one.calls);
   }, 30_000);
 });
 
