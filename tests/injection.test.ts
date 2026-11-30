@@ -11,7 +11,7 @@ import { estimateProseTokens } from "../src/hooks/lib/tokens.ts";
 
 const CEREBRUM = `# Cerebrum
 
-## User Preferences
+## Project Conventions
 
 - Prefers pnpm over npm
 - Two-space indent
@@ -91,7 +91,7 @@ describe("excerptOf", () => {
   // one section, so an install that predates `## Memory` needs no rewrite.
   test("an unmigrated three-section file injects all three under one Memory label", () => {
     const ex = excerpt(
-      "# Cerebrum\n\n## User Preferences\n\n- Prefers pnpm\n\n" +
+      "# Cerebrum\n\n## Project Conventions\n\n- Prefers pnpm\n\n" +
         "## Key Learnings\n\n- The API rate-limits at 100 rps\n\n" +
         "## Do-Not-Repeat\n\n- Never force-push main\n\n" +
         "## Memory\n\n- Appended after the rename\n",
@@ -115,16 +115,16 @@ describe("excerptOf", () => {
     expect(ex).not.toContain("a scratch note");
   });
 
-  test("User Preferences is capped, oldest first", () => {
+  test("Project Conventions is capped, oldest first", () => {
     const md =
-      "# Cerebrum\n\n## User Preferences\n\n" +
+      "# Cerebrum\n\n## Project Conventions\n\n" +
       Array.from(
         { length: 30 },
         (_, i) => `- Preference ${i}: ${"spelled out at length ".repeat(5)}`,
       ).join("\n") +
       "\n\n## Memory\n\n- a learning\n";
     const ex = excerpt(md);
-    const prefs = section(ex, "User Preferences").filter((l) => l.startsWith("- "));
+    const prefs = section(ex, "Project Conventions").filter((l) => l.startsWith("- "));
     expect(estimateProseTokens(prefs.join("\n"))).toBeLessThanOrEqual(PREFS_TOKEN_CAP);
     expect(prefs.join("\n")).toContain("Preference 29:"); // newest survives
     expect(prefs.join("\n")).not.toContain("Preference 0:"); // oldest evicted first
@@ -138,7 +138,7 @@ describe("excerptOf", () => {
   // Past its allowance the index outranks no bullet, and a preference outranks both.
   test("over budget, an index past its allowance sheds its oldest memory entries before any bullet", () => {
     const md =
-      "# Cerebrum\n\n## User Preferences\n\n" +
+      "# Cerebrum\n\n## Project Conventions\n\n" +
       Array.from(
         { length: 12 },
         (_, i) => `- Preference ${i}: ${"spelled out at length ".repeat(8)}`,
@@ -156,7 +156,7 @@ describe("excerptOf", () => {
     // Every recent memory bullet and every index entry gone, preferences stay.
     const starved = excerptOf(
       md,
-      Buffer.byteLength(section(full, "User Preferences").join("\n")) + 200,
+      Buffer.byteLength(section(full, "Project Conventions").join("\n")) + 200,
     ).text;
     expect(starved).not.toContain("### Memory");
     expect(starved).not.toContain("- Preference 0:");
@@ -237,7 +237,7 @@ describe("composeInjection", () => {
     const fat = {
       ...sources,
       cerebrumMd:
-        `# Cerebrum\n\n## User Preferences\n\n${wrapped("Preference", 5, 3)}\n\n` +
+        `# Cerebrum\n\n## Project Conventions\n\n${wrapped("Preference", 5, 3)}\n\n` +
         `## Memory\n\n${wrapped("Learning", 11, 7)}\n`,
     };
 

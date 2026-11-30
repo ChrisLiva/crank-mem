@@ -77,7 +77,7 @@ describe("usage capture: the session-start line", () => {
     const root = makeCrankProject({ "docs/adr/0001-x.md": "# X\n" });
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## User Preferences\n- p1\n\n## Memory\n- m1\n- m2\n",
+      "# Cerebrum\n\n## Project Conventions\n- p1\n\n## Memory\n- m1\n- m2\n",
     );
     const seeded = seedMemory(root, [{ title: "one" }, { title: "two" }, { title: "three" }]);
     const before = Date.now();
@@ -182,7 +182,7 @@ describe("usage capture: the subagent-start line", () => {
     const root = makeCrankProject();
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## User Preferences\n- p1\n\n## Memory\n- m1\n",
+      "# Cerebrum\n\n## Project Conventions\n- p1\n\n## Memory\n- m1\n",
     );
     seedMemory(root, [{ title: "one" }]);
     const run = subagentStart(root, claudeSubagentStart(root, "Explore"));

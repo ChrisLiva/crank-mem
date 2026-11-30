@@ -52,7 +52,7 @@ import { workspace } from "./workspace.ts";
 afterEach(cleanup);
 
 const CEREBRUM =
-  "# Cerebrum\n\n## User Preferences\n\n## Memory\n\n" +
+  "# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n" +
   "- **Lock retry**: `src/lock.ts` → `withLock` retries EEXIST for 2 seconds (2026-10-01)\n" +
   "- **Scanner**: `src/scan.ts` → `walk` skips symlinks (2026-10-01)\n";
 
@@ -263,7 +263,7 @@ describe("digest feeds consolidation", () => {
     const { home, fake, job } = j;
 
     const stdin = fake.calls()[0]!.stdin;
-    expect(stdin).toContain("[CEREBRUM]\n## User Preferences\n\n## Memory\n\n- **Lock retry**");
+    expect(stdin).toContain("[CEREBRUM]\n## Project Conventions\n\n## Memory\n\n- **Lock retry**");
     const lineB = stdin.indexOf(
       `\n#${b} discovery Lock writes are atomic: The index is written to a temp file and renamed.\n`,
     );
@@ -310,7 +310,7 @@ describe("digest feeds consolidation", () => {
     expect(call.cwd).toBe(fs.realpathSync(root));
     expect(call.env).toEqual(digestCall.env);
     expect(call.stdin).toBe(
-      "[CEREBRUM]\n## User Preferences\n## Memory\n" +
+      "[CEREBRUM]\n## Project Conventions\n## Memory\n" +
         "[B1] **Lock retry**: `src/lock.ts` → `withLock` retries EEXIST for 2 seconds (2026-10-01)\n" +
         "[B2] **Scanner**: `src/scan.ts` → `walk` skips symlinks (2026-10-01)\n\n" +
         "[PROPOSALS]\n[P1] (memory) **Lock constant**: `src/lock.ts` → `LOCK_RETRY_MS` holds the retry window (2026-11-01)\n\n" +
@@ -435,7 +435,7 @@ describe("bullets whose cited files changed", () => {
     buildGraph(root);
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## User Preferences\n\n## Memory\n\n" +
+      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n" +
         "- **A**: `src/a.ts` → `a` holds one (2026-01-01)\n" +
         "- **Gone**: `src/gone.ts` → `g` was removed (2026-11-04)\n",
     );
@@ -452,7 +452,7 @@ describe("bullets whose cited files changed", () => {
     const calls = j.fake.calls();
     expect(calls.length).toBe(2);
     expect(calls[1]!.stdin).toBe(
-      "[CEREBRUM]\n## User Preferences\n## Memory\n" +
+      "[CEREBRUM]\n## Project Conventions\n## Memory\n" +
         "[B1] RECHECK **A**: `src/a.ts` → `a` holds one (2026-01-01)\n" +
         "[B2] RECHECK **Gone**: `src/gone.ts` → `g` was removed (2026-11-04)\n",
     );
@@ -482,7 +482,7 @@ describe("consolidation stamps and reads commits", () => {
     buildGraph(root);
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      `# Cerebrum\n\n## User Preferences\n\n## Memory\n\n${bullet}\n`,
+      `# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n${bullet}\n`,
     );
     return root;
   }
@@ -558,7 +558,7 @@ describe("consolidation stamps and reads commits", () => {
     // Both bullets postdate the change to b.ts, so each bullet's own anchor would leave both clean.
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## User Preferences\n\n## Memory\n\n" +
+      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n" +
         "- **A**: `src/a.ts` → `a` holds one (2026-01-20)\n" +
         "- **B**: `src/b.ts` → `b` holds two (2026-01-20)\n",
     );
@@ -687,13 +687,13 @@ describe("cerebrum links line", () => {
     const next = run(ws);
     expect(next).toContain("**Added**: new");
     expect(next).not.toContain("<!-- links:");
-    expect(next.startsWith("# Cerebrum\n\n## User Preferences")).toBe(true);
+    expect(next.startsWith("# Cerebrum\n\n## Project Conventions")).toBe(true);
   }, 30_000);
 });
 
 describe("consolidation edge outcomes", () => {
   const B1 = "- **Plain**: the bullet cites no file (2026-10-01)";
-  const START = `# Cerebrum\n\n## User Preferences\n\n## Memory\n\n${B1}\n`;
+  const START = `# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n${B1}\n`;
   const P = "**P**: `src/p.ts` → `p`";
   const EVERY_MS_1 = ["--consolidate-every-ms", "1"];
   const laterDigest = (): FakeScenario => ({ lines: okStreamOf(digestOf([])) });

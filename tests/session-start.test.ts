@@ -126,7 +126,7 @@ describe("memory reaches the model whole (black-box)", () => {
     const root = makeCrankProject({ "a.ts": "const a = 1;" });
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## User Preferences\n\n- Always use tabs\n\n## Memory\n\n" +
+      "# Cerebrum\n\n## Project Conventions\n\n- Always use tabs\n\n## Memory\n\n" +
         "- The blur dies when the container gets `position: fixed` or above a\n" +
         "  z-index of 10 — it becomes a backdrop root, killing the overlay blur.\n",
     );
@@ -281,7 +281,8 @@ describe("cerebrum links line (black-box)", () => {
     const md = fs.readFileSync(cerebrum, "utf8");
     fs.writeFileSync(
       cerebrum,
-      md.replace("## User", `<!-- links: payments-api=${linkId} -->\n\n## User`) + `${bullet}\n`,
+      md.replace("## Project", `<!-- links: payments-api=${linkId} -->\n\n## Project`) +
+        `${bullet}\n`,
     );
     const start = () => {
       const run = runHook(HOOK, JSON.stringify(claudeSessionStart(ws.H)), ws.H, {
@@ -378,7 +379,7 @@ function memoryProject(digest: boolean): { root: string; home: string } {
   saveConfig(path.join(root, ".crank"), { ...defaultConfig(), digest });
   fs.writeFileSync(
     path.join(root, ".crank/cerebrum.md"),
-    "# Cerebrum\n\n## User Preferences\n\n- Always use tabs\n\n## Memory\n\n- **Fact**: a memory bullet\n",
+    "# Cerebrum\n\n## Project Conventions\n\n- Always use tabs\n\n## Memory\n\n- **Fact**: a memory bullet\n",
   );
   return { root, home: makeCrankHome() };
 }
@@ -487,7 +488,7 @@ describe("digests running (black-box)", () => {
     ).join("\n");
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      `# Cerebrum\n\n## User Preferences\n\n## Memory\n\n${bullets}\n`,
+      `# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n${bullets}\n`,
     );
     expect(Buffer.byteLength(injectIn(root, home), "utf-8")).toBeLessThanOrEqual(8192);
 

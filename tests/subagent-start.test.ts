@@ -20,7 +20,7 @@ const HOOK = "src/hooks/subagent-start.ts";
 function writeCerebrum(root: string, prefs: string[], memory: string[]): void {
   fs.writeFileSync(
     path.join(root, ".crank/cerebrum.md"),
-    `# Cerebrum\n\n## User Preferences\n${prefs.join("\n")}\n\n## Memory\n${memory.join("\n")}\n`,
+    `# Cerebrum\n\n## Project Conventions\n${prefs.join("\n")}\n\n## Memory\n${memory.join("\n")}\n`,
   );
 }
 
@@ -53,7 +53,7 @@ describe("subagent-start hook (black-box)", () => {
       const lines = ctx.split("\n");
       expect(lines[0]).toBe(INJECTION_HEADING);
       expect(lines.filter((l) => l.startsWith("### "))).toEqual([
-        "### User Preferences",
+        "### Project Conventions",
         "### Memory",
       ]);
       expect(ctx).toContain("- **Tabs**: user wants tabs");

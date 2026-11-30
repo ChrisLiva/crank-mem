@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { applyEdits, numberBullets, type CerebrumEdit } from "../src/daemon/cerebrum-edit.ts";
 
 const M =
-  "# Cerebrum\n\nIntro line.\n\n## User Preferences\n\n- **Plans**: as files (2026-10-01)\n\n## Memory\n\n" +
+  "# Cerebrum\n\nIntro line.\n\n## Project Conventions\n\n- **Plans**: as files (2026-10-01)\n\n## Memory\n\n" +
   "- **Lock**: `src/lock.ts` → `withLock` retries 2 s (2026-10-01)\n  continued line\n\n### Sub\n\n- **Deep**: under sub (2026-10-02)\n";
 
 const TODAY = "2026-11-04";
@@ -10,9 +10,9 @@ const TODAY = "2026-11-04";
 describe("numberBullets", () => {
   test("numbers the bullets under ## sections, folding ### bullets into the enclosing section", () => {
     expect(numberBullets(M)).toEqual({
-      headings: ["User Preferences", "Memory"],
+      headings: ["Project Conventions", "Memory"],
       bullets: [
-        { id: 1, heading: "User Preferences", text: "**Plans**: as files (2026-10-01)" },
+        { id: 1, heading: "Project Conventions", text: "**Plans**: as files (2026-10-01)" },
         {
           id: 2,
           heading: "Memory",
@@ -44,7 +44,7 @@ describe("applyEdits", () => {
           { op: "remove", bulletId: 3, reason: "gone" },
           {
             op: "add",
-            heading: " user preferences ",
+            heading: " project conventions ",
             bullet: "**Tabs**: user wants tabs",
             proposal: 7,
           },
@@ -53,7 +53,7 @@ describe("applyEdits", () => {
       ),
     ).toEqual({
       md:
-        "# Cerebrum\n\nIntro line.\n\n## User Preferences\n\n- **Plans**: as files (2026-10-01)\n- **Tabs**: user wants tabs (2026-11-04)\n\n" +
+        "# Cerebrum\n\nIntro line.\n\n## Project Conventions\n\n- **Plans**: as files (2026-10-01)\n- **Tabs**: user wants tabs (2026-11-04)\n\n" +
         "## Memory\n\n- **Lock**: `src/lock.ts` → `withLock` retries 5 s (2026-11-04)\n\n### Sub\n\n",
       archived: [
         "- **Lock**: `src/lock.ts` → `withLock` retries 2 s (2026-10-01)\n  continued line\n  - archived 2026-11-04: retry changed",
@@ -65,11 +65,11 @@ describe("applyEdits", () => {
     // An add lands after its section's last bullet, or under the ## line when the section has none.
     expect(
       applyEdits(
-        "## User Preferences\n\n## Memory\n",
-        [{ op: "add", heading: "user preferences", bullet: "**P**", proposal: null }],
+        "## Project Conventions\n\n## Memory\n",
+        [{ op: "add", heading: "project conventions", bullet: "**P**", proposal: null }],
         TODAY,
       ).md,
-    ).toBe("## User Preferences\n- **P** (2026-11-04)\n\n## Memory\n");
+    ).toBe("## Project Conventions\n- **P** (2026-11-04)\n\n## Memory\n");
     const lines = applyEdits(
       M,
       [{ op: "add", heading: "Memory", bullet: "**Z**", proposal: null }],

@@ -85,7 +85,7 @@ describe("init → uninstall round-trip", () => {
       expect(fs.existsSync(path.join(root, ".crank", retired))).toBe(false);
     expect(fs.existsSync(path.join(root, ".crank/cerebrum.md"))).toBe(true);
     expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf-8")).toBe(
-      "# Cerebrum\n\n## User Preferences\n\n## Memory\n",
+      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n",
     );
     expect(fs.existsSync(path.join(root, ".crank/journal.md"))).toBe(false);
     expect(fs.existsSync(path.join(root, ".crank/hooks/lib/scanner.ts"))).toBe(true);

@@ -3,9 +3,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   REPO_ROOT,
+  hookContext,
   makeCrankHome,
   makeProject,
   runCli,
+  runHook,
   snapshot,
   tempDir,
   withEnv,
@@ -17,6 +19,7 @@ import { applyInstall, removeInstall, repairInstall, resolveCodex } from "../src
 import type { Report } from "../src/cli/install-support.ts";
 import { defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { CRANK_ALLOW_RULES, crankHooks } from "../src/cli/settings.ts";
+import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { V1_DDL } from "./fixtures/schema-v1.ts";
 
 function cli(cwd: string, codexHome: string, crankHome: string, ...args: string[]): CliRun {
@@ -904,4 +907,58 @@ test("a failing item stops init partway", () => {
   expect(fs.readFileSync(exclude).equals(excludeBefore)).toBe(true);
   const registry = path.join(home, "projects.json");
   if (fs.existsSync(registry)) expect(fs.readFileSync(registry, "utf-8")).not.toContain(root);
+});
+
+test("upgrade renames the User Preferences heading to Project Conventions and leaves every other byte", () => {
+  const p = project();
+  initIn(p);
+  const cerebrumPath = path.join(p.crankDir, "cerebrum.md");
+  const before = Buffer.concat([
+    Buffer.from(
+      "# Cerebrum\r\n\n<!-- links: -->\n\n## user preferences \r\n- tabs ünïcode (2026-10-01)\n",
+    ),
+    Buffer.from([0xff]),
+    Buffer.from("\n\n### User Preferences\n- keep\n\n## Memory\n- m1\n"),
+  ]);
+  fs.writeFileSync(cerebrumPath, before);
+
+  const first = upgradeIn(p);
+  expect(first.failed).toBe(false);
+  expect(first.lines).toContain(
+    "  renamed the User Preferences heading of .crank/cerebrum.md to Project Conventions",
+  );
+  const after = fs.readFileSync(cerebrumPath);
+  expect(after.toString("latin1")).toBe(
+    before.toString("latin1").replace("## user preferences \r", "## Project Conventions \r"),
+  );
+
+  const copies = path.join(p.crankDir, "backups/cerebrum");
+  const names = fs.readdirSync(copies).filter((f) => f.endsWith(".md"));
+  expect(names).toHaveLength(1);
+  expect(fs.readFileSync(path.join(copies, names[0]!)).equals(before)).toBe(true);
+
+  const ctx = hookContext(
+    runHook("src/hooks/session-start.ts", JSON.stringify(claudeSessionStart(p.root)), p.root, {
+      CRANK_HOME: p.home,
+    }),
+  );
+  expect(ctx).toContain("### Project Conventions\n- tabs ünïcode (2026-10-01)");
+  expect(ctx).not.toContain("User Preferences");
+
+  const second = upgradeIn(p);
+  expect(second.lines.join("\n")).not.toContain("renamed the User Preferences heading");
+  expect(fs.readFileSync(cerebrumPath).equals(after)).toBe(true);
+  expect(fs.readdirSync(copies).filter((f) => f.endsWith(".md"))).toEqual(names);
+});
+
+test("upgrade leaves a cerebrum with no User Preferences heading alone and prints nothing", () => {
+  const p = project();
+  initIn(p);
+  const cerebrumPath = path.join(p.crankDir, "cerebrum.md");
+  const text = "# Cerebrum\n\n## Project Conventions\n- a\n\n### User Preferences\n- b\n";
+  fs.writeFileSync(cerebrumPath, text);
+  const run = upgradeIn(p);
+  expect(run.lines.join("\n")).not.toContain("User Preferences");
+  expect(fs.readFileSync(cerebrumPath, "utf-8")).toBe(text);
+  expect(fs.existsSync(path.join(p.crankDir, "backups/cerebrum"))).toBe(false);
 });

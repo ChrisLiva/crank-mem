@@ -199,7 +199,7 @@ describe("stats: memory health", () => {
   const CEREBRUM = [
     "# Cerebrum",
     "",
-    "## User Preferences",
+    "## Project Conventions",
     "- prefers tabs (2026-08-01)",
     "",
     "## Memory",
@@ -294,7 +294,7 @@ describe("stats: memory health", () => {
     const cerebrum = path.join(crankDir, "cerebrum.md");
     fs.writeFileSync(
       cerebrum,
-      `# Cerebrum\n\n## User Preferences\n- prefers tabs\n\n## Memory\n${mem.join("\n")}\n`,
+      `# Cerebrum\n\n## Project Conventions\n- prefers tabs\n\n## Memory\n${mem.join("\n")}\n`,
     );
 
     const hook = runHook(

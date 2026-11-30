@@ -1,5 +1,5 @@
 # Cerebrum
 
-## User Preferences
+## Project Conventions
 
 ## Memory

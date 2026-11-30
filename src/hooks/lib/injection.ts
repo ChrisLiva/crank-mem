@@ -21,7 +21,7 @@ import { STORE_TEXT, type ObservationLine } from "./wire.ts";
 
 /** Ceiling on the whole excerpt, set to catch a runaway file. */
 const CEREBRUM_INJECT_TOKEN_CAP = 1500;
-/** Sub-cap on User Preferences, so prefs can't crowd memory out of the excerpt. */
+/** Sub-cap on Project Conventions, so prefs can't crowd memory out of the excerpt. */
 export const PREFS_TOKEN_CAP = 400;
 export const ADR_RECENT_COUNT = 20;
 /** Recent memory bullets shown whole; older memory bullets go to the index. */
@@ -55,7 +55,7 @@ export const SUBAGENT_BULLET =
  * Legacy headings are read as-is: consolidation edits bullets, never headings.
  */
 const MEMORY_HEADINGS = new Set(["memory", "key learnings", "do-not-repeat"]);
-const PREFS_HEADING = "user preferences";
+const PREFS_HEADING = "project conventions";
 
 const CEREBRUM_HEADER = "## Cerebrum (.crank/cerebrum.md)";
 
@@ -170,7 +170,7 @@ export interface Excerpt {
 }
 
 /**
- * The injected slice of cerebrum.md: User Preferences, then the most recent
+ * The injected slice of cerebrum.md: Project Conventions, then the most recent
  * memory bullets, whole.
  *
  * Every bullet lands in one of two buckets by the `## ` heading above it, in
@@ -276,7 +276,7 @@ function renderExcerpt(state: ExcerptState): string {
   const { prefs, memory, prefsIndex, memoryIndex, total } = state;
   if (!prefs.length && !memory.length && !prefsIndex.length && !memoryIndex.length) return "";
   const parts: string[] = [CEREBRUM_HEADER];
-  if (prefs.length) parts.push("### User Preferences", ...prefs);
+  if (prefs.length) parts.push("### Project Conventions", ...prefs);
   if (memory.length) parts.push("### Memory", ...memory);
   const hidden = total - prefs.length - memory.length;
   if (hidden) parts.push(`### Not shown (${hidden} of ${total}; grep .crank/cerebrum.md)`);

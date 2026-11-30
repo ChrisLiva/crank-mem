@@ -340,7 +340,7 @@ describe("daemon sweeps", () => {
     expect(e.fake.calls().length).toBe(1);
     const call = e.fake.calls()[0]!;
     expect(call.stdin).toBe(
-      "[CEREBRUM]\n## User Preferences\n\n## Memory\n\n[TRANSCRIPT]\n" + EXPECTED,
+      "[CEREBRUM]\n## Project Conventions\n\n## Memory\n\n[TRANSCRIPT]\n" + EXPECTED,
     );
     expect(Object.keys(call.env).sort()).toEqual([
       "CLAUDE_CODE_MAX_RETRIES",
@@ -960,7 +960,7 @@ describe("mid-session digests", () => {
     expect(second.startMs - firstEndMs).toBeGreaterThanOrEqual(600);
     expect(second.stdin).toBe(
       digestRequest(later.text, SAMPLE_DIGEST.summary, {
-        cerebrum: "## User Preferences\n\n## Memory",
+        cerebrum: "## Project Conventions\n\n## Memory",
         projects: null,
         existing: [],
       }).input,

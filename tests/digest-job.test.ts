@@ -68,11 +68,11 @@ afterEach(cleanup);
 
 /** The digest context of a project whose cerebrum is the init template and whose store holds no history for the delta's files. */
 const TEMPLATE_CONTEXT = {
-  cerebrum: "## User Preferences\n\n## Memory",
+  cerebrum: "## Project Conventions\n\n## Memory",
   projects: null,
   existing: [],
 };
-const TEMPLATE_CEREBRUM_BLOCK = "[CEREBRUM]\n## User Preferences\n\n## Memory\n\n";
+const TEMPLATE_CEREBRUM_BLOCK = "[CEREBRUM]\n## Project Conventions\n\n## Memory\n\n";
 
 /** The saved transcript position of session s1, read through the Memory seam. */
 function savedPosition(root: string): Position | null {
@@ -163,7 +163,9 @@ describe("digest job (black-box)", () => {
   ])("a cerebrum %s leaves the [CEREBRUM] block out of the input", (_, text) => {
     const root = digestProject({}, temps);
     const file = path.join(root, ".crank/cerebrum.md");
-    expect(fs.readFileSync(file, "utf8")).toBe("# Cerebrum\n\n## User Preferences\n\n## Memory\n");
+    expect(fs.readFileSync(file, "utf8")).toBe(
+      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n",
+    );
     if (text === null) fs.rmSync(file);
     else fs.writeFileSync(file, text);
     const { fake, job } = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }]);
