@@ -151,19 +151,6 @@ function pythonFromTargets(
   return found;
 }
 
-function pythonImports(rootDir: string, importer: string, content: string): string[] {
-  const found: string[] = [];
-  for (const m of content.matchAll(PYTHON_IMPORT)) {
-    const { module, list, line, modules } = m.groups!;
-    if (modules !== undefined) found.push(...pythonPlainTargets(rootDir, modules));
-    else {
-      const base = pythonModuleBase(importer, module!);
-      found.push(...pythonFromTargets(rootDir, base, list ?? line ?? "", !module!.startsWith(".")));
-    }
-  }
-  return found;
-}
-
 /** The nearest `go.mod` at or above `importer`'s directory, read once: its directory and module path. */
 function goModule(rootDir: string, importer: string): { dir: string; module: string } | null {
   for (let dir = path.posix.dirname(importer); ; dir = path.posix.dirname(dir)) {
@@ -222,16 +209,6 @@ function goPackageFiles(
     .map((e) => path.posix.join(pkgDir, e.name))
     .sort();
   return goFiles.length <= GO_PACKAGE_MAX_FILES ? goFiles : [];
-}
-
-function goImports(rootDir: string, importer: string, content: string): string[] {
-  const importPaths = goImportPaths(content);
-  if (importPaths.length === 0) return [];
-  const mod = goModule(rootDir, importer);
-  if (!mod) return [];
-  const found: string[] = [];
-  for (const importPath of importPaths) found.push(...goPackageFiles(rootDir, mod, importPath));
-  return found;
 }
 
 /** A module path as `<p>.rs`, else `<p>/mod.rs`. */
@@ -342,18 +319,6 @@ function csNamespaces(content: string): NonNullable<FileLinks["namespaces"]> {
   if (declares.length > 0) namespaces.declares = firstUnique(declares);
   if (uses.length > 0) namespaces.uses = firstUnique(uses);
   return namespaces;
-}
-
-function tsJsImports(rootDir: string, importer: string, content: string): string[] {
-  const behind = namedThroughReexports(rootDir, importer, content);
-  const found: string[] = [];
-  for (const m of content.matchAll(TS_JS_SPECIFIER)) {
-    const { from, bare, call } = m.groups!;
-    const rel = resolveTsJs(rootDir, importer, (from ?? bare ?? call)!);
-    const at = m.indices!.groups!.from?.[0];
-    if (rel) found.push(rel, ...((at === undefined ? undefined : behind.get(at)) ?? []));
-  }
-  return found;
 }
 
 // tsconfig.json or jsconfig.json `compilerOptions.baseUrl` and `paths`, from the nearest config at
@@ -747,61 +712,21 @@ function namedThroughReexports(
   return out;
 }
 
-type ImportExtractor = (rootDir: string, importer: string, content: string) => string[];
-
-const EXTRACTORS = new Map<string, ImportExtractor>([
-  ...TS_JS_EXTENSIONS.map((ext): [string, ImportExtractor] => [ext, tsJsImports]),
-  [".py", pythonImports],
-  [".go", goImports],
-  [".rs", rustImports],
-  ...C_EXTENSIONS.map((ext): [string, ImportExtractor] => [ext, cImports]),
-]);
-
-/** The import targets of the extractor for `ext`, or `[]` for a language without one. */
-function importTargets(rootDir: string, importer: string, ext: string, content: string): string[] {
-  return EXTRACTORS.get(ext)?.(rootDir, importer, content) ?? [];
-}
-
-/** One import specifier: whether it names a file of this repo, and the files it resolves to. */
-type Specifier = { internal: boolean; targets: string[] };
-type SpecifierWalker = (rootDir: string, importer: string, content: string) => Specifier[];
-
-/** A relative, workspace-member, `paths`-matching or `baseUrl`-resolving specifier names this repo. */
-function isInternalTsJs(rootDir: string, aliases: Aliases | null, specifier: string): boolean {
-  if (isRelativeSpecifier(specifier)) return true;
-  const named = workspaceMembers(rootDir).some(
-    (member) => specifier === member.name || specifier.startsWith(`${member.name}/`),
-  );
-  if (named) return true;
-  if (aliases === null) return false;
-  if (aliases.paths.some(([pattern]) => patternCapture(pattern, specifier) !== null)) return true;
-  return (
-    aliases.baseUrl !== null &&
-    resolveTsJsPath(rootDir, path.posix.join(aliases.baseUrl, specifier)) !== null
-  );
-}
+/** One import specifier: its module text, whether the language reads it as absolute, the `from` group's start in a TS/JS file (`-1` elsewhere) and the files it resolves to. */
+type Specifier = { module: string; absolute: boolean; at: number; targets: string[] };
 
 function tsJsSpecifiers(rootDir: string, importer: string, content: string): Specifier[] {
-  const aliases = nearestAliases(rootDir, importer);
   return [...content.matchAll(TS_JS_SPECIFIER)].map((m) => {
     const { from, bare, call } = m.groups!;
-    const specifier = (from ?? bare ?? call)!;
-    const target = resolveTsJs(rootDir, importer, specifier);
+    const module = (from ?? bare ?? call)!;
+    const target = resolveTsJs(rootDir, importer, module);
     return {
-      internal: isInternalTsJs(rootDir, aliases, specifier),
+      module,
+      absolute: !isRelativeSpecifier(module),
+      at: m.indices!.groups!.from?.[0] ?? -1,
       targets: target === null ? [] : [target],
     };
   });
-}
-
-/** True when the module's first segment is a directory or a `.py` file under the root or `src/`. */
-function isInternalPython(rootDir: string, module: string): boolean {
-  const first = module.split(".")[0]!;
-  if (first === "") return false;
-  return ["", "src/"].some(
-    (prefix) =>
-      isProjectFile(rootDir, `${prefix}${first}.py`) || isDirectory(rootDir, `${prefix}${first}`),
-  );
 }
 
 function pythonSpecifiers(rootDir: string, importer: string, content: string): Specifier[] {
@@ -811,14 +736,18 @@ function pythonSpecifiers(rootDir: string, importer: string, content: string): S
     if (modules !== undefined) {
       for (const name of pythonNames(modules)) {
         found.push({
-          internal: isInternalPython(rootDir, name),
+          module: name,
+          absolute: true,
+          at: -1,
           targets: pythonPlainTargets(rootDir, name),
         });
       }
     } else {
       const absolute = !module!.startsWith(".");
       found.push({
-        internal: !absolute || isInternalPython(rootDir, module!),
+        module: module!,
+        absolute,
+        at: -1,
         targets: pythonFromTargets(
           rootDir,
           pythonModuleBase(importer, module!),
@@ -836,16 +765,98 @@ function goSpecifiers(rootDir: string, importer: string, content: string): Speci
   const mod = importPaths.length === 0 ? null : goModule(rootDir, importer);
   if (!mod) return [];
   return importPaths.map((importPath) => ({
-    internal: importPath === mod.module || importPath.startsWith(`${mod.module}/`),
+    module: importPath,
+    absolute: true,
+    at: -1,
     targets: goPackageFiles(rootDir, mod, importPath),
   }));
 }
 
-const SPECIFIER_WALKERS = new Map<string, SpecifierWalker>([
-  ...TS_JS_EXTENSIONS.map((ext): [string, SpecifierWalker] => [ext, tsJsSpecifiers]),
-  [".py", pythonSpecifiers],
-  [".go", goSpecifiers],
+type ImportExtractor = (rootDir: string, importer: string, content: string) => string[];
+
+function tsJsImports(rootDir: string, importer: string, content: string): string[] {
+  const behind = namedThroughReexports(rootDir, importer, content);
+  return tsJsSpecifiers(rootDir, importer, content).flatMap((s) =>
+    s.targets.length > 0 ? [...s.targets, ...(behind.get(s.at) ?? [])] : [],
+  );
+}
+
+const EXTRACTORS = new Map<string, ImportExtractor>([
+  ...TS_JS_EXTENSIONS.map((ext): [string, ImportExtractor] => [ext, tsJsImports]),
+  [
+    ".py",
+    (rootDir, importer, content) =>
+      pythonSpecifiers(rootDir, importer, content).flatMap((s) => s.targets),
+  ],
+  [
+    ".go",
+    (rootDir, importer, content) =>
+      goSpecifiers(rootDir, importer, content).flatMap((s) => s.targets),
+  ],
+  [".rs", rustImports],
+  ...C_EXTENSIONS.map((ext): [string, ImportExtractor] => [ext, cImports]),
 ]);
+
+/** The import targets of the extractor for `ext`, or `[]` for a language without one. */
+function importTargets(rootDir: string, importer: string, ext: string, content: string): string[] {
+  return EXTRACTORS.get(ext)?.(rootDir, importer, content) ?? [];
+}
+
+/** A relative, workspace-member, `paths`-matching or `baseUrl`-resolving specifier names this repo. */
+function isInternalTsJs(rootDir: string, aliases: Aliases | null, s: Specifier): boolean {
+  if (!s.absolute) return true;
+  const named = workspaceMembers(rootDir).some(
+    (member) => s.module === member.name || s.module.startsWith(`${member.name}/`),
+  );
+  if (named) return true;
+  if (aliases === null) return false;
+  if (aliases.paths.some(([pattern]) => patternCapture(pattern, s.module) !== null)) return true;
+  return (
+    aliases.baseUrl !== null &&
+    resolveTsJsPath(rootDir, path.posix.join(aliases.baseUrl, s.module)) !== null
+  );
+}
+
+/** True when the module's first segment is a directory or a `.py` file under the root or `src/`. */
+function isInternalPython(rootDir: string, module: string): boolean {
+  const first = module.split(".")[0]!;
+  if (first === "") return false;
+  return ["", "src/"].some(
+    (prefix) =>
+      isProjectFile(rootDir, `${prefix}${first}.py`) || isDirectory(rootDir, `${prefix}${first}`),
+  );
+}
+
+/** `importer`'s specifiers and the test for which of them name this repo; `null` for a language `specifierShare` does not count. */
+function specifiersOf(
+  rootDir: string,
+  importer: string,
+  ext: string,
+  content: string,
+): { specifiers: Specifier[]; isInternal: (s: Specifier) => boolean } | null {
+  if (TS_JS_EXTENSIONS.includes(ext)) {
+    const aliases = nearestAliases(rootDir, importer);
+    return {
+      specifiers: tsJsSpecifiers(rootDir, importer, content),
+      isInternal: (s) => isInternalTsJs(rootDir, aliases, s),
+    };
+  }
+  if (ext === ".py") {
+    return {
+      specifiers: pythonSpecifiers(rootDir, importer, content),
+      isInternal: (s) => !s.absolute || isInternalPython(rootDir, s.module),
+    };
+  }
+  if (ext === ".go") {
+    const mod = goModule(rootDir, importer);
+    return {
+      specifiers: goSpecifiers(rootDir, importer, content),
+      isInternal: (s) =>
+        mod !== null && (s.module === mod.module || s.module.startsWith(`${mod.module}/`)),
+    };
+  }
+  return null;
+}
 
 /**
  * How many of `relPath`'s import specifiers name a file of this repo, and how many of
@@ -862,9 +873,9 @@ export function specifierShare(
     const importer = toPosix(relPath);
     const ext = path.posix.extname(importer).toLowerCase();
     if (content.length > PARSE_MAX_BYTES) return { internal: 0, resolved: 0 };
-    const specifiers = (SPECIFIER_WALKERS.get(ext)?.(rootDir, importer, content) ?? []).filter(
-      (specifier) => specifier.internal,
-    );
+    const found = specifiersOf(rootDir, importer, ext, content);
+    if (found === null) return { internal: 0, resolved: 0 };
+    const specifiers = found.specifiers.filter(found.isInternal);
     const resolved = specifiers.filter((specifier) =>
       specifier.targets.some((rel) => rel !== importer && isIndexableName(rel, config)),
     );
