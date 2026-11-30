@@ -27,3 +27,8 @@ gone after following its file is marked unresolved, with no heuristic match.
 
 - Each lookup by path costs a join through the rename table.
 - A rename git doesn't detect, such as a large rewrite, leaves the anchor at its old path.
+
+Amended 2026-11-30: a fill with no reachable anchor records no head, only `renames.tried`, so the
+first fill after a digest lands and HEAD moves covers from the oldest anchor. A digest that lands
+after an anchored fill, with a head older than that fill's base, is not back-filled: closing that
+gap needs a `memory.db` read on every session start and sweep, which was not worth it.

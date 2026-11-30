@@ -126,7 +126,7 @@ function baseCommits(
   return oldestReached(target, anchors, git);
 }
 
-/** Each rename between the bases and `target`, oldest commit first; null when git fails or times out. */
+/** Each rename between the bases and `target`, oldest commit first; null when git fails or times out, or no anchor is reachable to start from. */
 function collect(
   root: string,
   target: string,
@@ -139,7 +139,7 @@ function collect(
   };
   const bases = baseCommits(root, target, last, git);
   if (bases === null) return null;
-  if (bases.length === 0) return [];
+  if (bases.length === 0) return null;
   const log = git([
     "log",
     "-M",
@@ -159,8 +159,9 @@ function collect(
 /**
  * Records the renames since the last fill, or since the oldest anchor on a first fill, up to the
  * repository HEAD, and then `renames.head` as that HEAD, all in one transaction. A fill that git fails
- * or outlasts `deadlineMs` records the HEAD it tried instead, so only a later HEAD retries. Does
- * nothing when the repository HEAD is already filled or the deadline has passed.
+ * or outlasts `deadlineMs`, or that finds no reachable anchor, records the HEAD it tried instead, so
+ * only a later HEAD retries and the first fill after a digest lands covers from its oldest anchor.
+ * Does nothing when the repository HEAD is already filled or the deadline has passed.
  */
 export function fillRenames(root: string, deadlineMs: number): void {
   const state = readCodeDb(root, (db) =>

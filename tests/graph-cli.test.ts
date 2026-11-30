@@ -1071,17 +1071,24 @@ describe("renames", () => {
     expect(rows(root)).toHaveLength(3);
   }, 30_000);
 
-  test("a first fill with no anchor records only the head, and later renames follow it", () => {
+  test("a fill with no anchor defers, and the first fill after a digest covers from the oldest anchor", () => {
     const root = committedProject({ ".gitignore": ".crank/\n", "a.ts": BODY });
     const env = stoppedHome();
-    move(root, "a.ts", "b.ts");
+    const initial = head(root);
+    const ab = move(root, "a.ts", "b.ts");
     fill(root, env);
     expect(rows(root)).toEqual([]);
-    expect(meta(root, "renames.head")).toBe(head(root));
+    expect(meta(root, "renames.head")).toBeUndefined();
+    expect(meta(root, "renames.tried")).toBe(ab);
 
+    anchored(root, initial);
     const bc = move(root, "b.ts", "c.ts");
     fill(root, env);
-    expect(rows(root)).toEqual([{ commit_sha: bc, old_path: "b.ts", new_path: "c.ts" }]);
+    expect(rows(root)).toEqual([
+      { commit_sha: ab, old_path: "a.ts", new_path: "b.ts" },
+      { commit_sha: bc, old_path: "b.ts", new_path: "c.ts" },
+    ]);
+    expect(meta(root, "renames.head")).toBe(bc);
   }, 30_000);
 
   test("a nested install records its renames under project-relative paths", () => {
