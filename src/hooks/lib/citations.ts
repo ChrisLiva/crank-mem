@@ -101,7 +101,9 @@ function readText(file: string): string {
  *
  * A citation whose first segment names a linked project, where `home.root` holds no entry of that
  * name, resolves in that project with the segment stripped under `resolve`, and is skipped under
- * `ignore`. The policy defaults to resolving the home store's links.
+ * `ignore`. The policy defaults to resolving the home store's links. A bullet's `@sha` and the
+ * `base` commit anchor home citations only; a linked citation anchors at the commit its latest date
+ * falls on in the linked repo.
  */
 export function citationCheck(
   home: { root: string },
@@ -120,7 +122,8 @@ export function citationCheck(
       const endMs = latestDateEnd(text);
       const changesIn = (root: string) => {
         const anchor =
-          sha ?? (budget && endMs !== null ? commitAtOrBefore(root, endMs, budget) : null);
+          (root === home.root ? sha : null) ??
+          (budget && endMs !== null ? commitAtOrBefore(root, endMs, budget) : null);
         return budget && anchor ? changesSince(root, anchor, budget) : null;
       };
       const missing = new Set<string>();

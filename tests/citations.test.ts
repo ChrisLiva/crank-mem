@@ -249,9 +249,16 @@ describe("a citation whose first segment names a linked project", () => {
     expect(shared().resolve().status(`${cite} (${BETWEEN})`, null)).toEqual(expected);
   });
 
-  test("a commit of home's history is unknown in the linked project and tags nothing", () => {
+  test("a home commit stamp never anchors a linked citation; the date does, in the linked repo", () => {
     const f = shared();
-    expect(f.resolve().status(`\`pay/src/p.ts\` (${BETWEEN} @${f.first})`, null)).toEqual(none);
+    const status = (text: string, base: string | null = null) => f.resolve().status(text, base);
+    expect(status(`\`pay/src/p.ts\` (${BETWEEN} @${f.first})`)).toEqual(modified("pay/src/p.ts"));
+    expect(status(`\`pay/src/p.ts\` (${AFTER} @${f.first})`)).toEqual(none);
+    expect(status(`\`pay/src/p.ts\` (${AFTER})`, f.first)).toEqual(none);
+    expect(status(`\`pay/src/p.ts\` (${BETWEEN})`, f.first)).toEqual(modified("pay/src/p.ts"));
+    expect(status(`\`pay/src/p.ts\` and \`src/a.ts\` (${BETWEEN} @${f.second})`)).toEqual(
+      modified("pay/src/p.ts"),
+    );
   });
 
   for (const policy of ["resolve", "ignore"] as const) {
