@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { estimateProseTokens } from "./tokens.ts";
 import { parseBullets } from "./bullets.ts";
 import { citationCheck, type CitationCheck } from "./citations.ts";
+import { hookBudget, type GitBudget } from "./git-changes.ts";
 import { graphCounts, readCodeDb, type GraphCounts } from "./code-db.ts";
 import { CEREBRUM_FILE } from "./cerebrum-files.ts";
 import { debugEvent } from "./debug.ts";
@@ -117,8 +118,10 @@ export interface InjectionSources {
   /** Italic notes near the top, in display order. Absent: none. */
   notes?: string[];
   adrPath: string;
-  /** Project root; when set, the excerpt tags cited files that vanished or changed. */
+  /** Project root; when set, the excerpt tags cited files that vanished, moved or changed. */
   projectRoot?: string;
+  /** The hook run's git budget for those tags. Absent: a fresh `hookBudget()`. */
+  git?: GitBudget;
   /** Digests run for this session, so recall applies with no store yet. Absent: false. */
   running?: boolean;
   /** What the memory store offers this session. Absent: no recall section or pointer. */
@@ -300,15 +303,17 @@ function shedOne(state: ExcerptState, balanced: boolean): void {
 }
 
 /**
- * Tags for a bullet's flagged citations: ` [cited file missing: …]` and
- * ` [cited file modified after this note; check: …]`, empty when nothing is
- * flagged. A checkout resets mtimes, hence "check".
+ * Tags for a bullet's flagged citations: ` [cited file missing: …]`, one ` [cited file moved: <to>]`
+ * per renamed file and ` [cited file modified since this note; check: …]`, empty when nothing is
+ * flagged. "Since this note" is a commit after the bullet's anchor, so an uncommitted edit counts
+ * too; "check" because the change may not touch what the bullet says.
  */
 function citationTags(bullet: string, check: CitationCheck): string {
-  const { missing, modified } = check.status(bullet, null);
+  const { missing, modified, moved } = check.status(bullet, null);
   return (
     (missing.length ? ` [cited file missing: ${missing.join(", ")}]` : "") +
-    (modified.length ? ` [cited file modified after this note; check: ${modified.join(", ")}]` : "")
+    moved.map((m) => ` [cited file moved: ${m.to}]`).join("") +
+    (modified.length ? ` [cited file modified since this note; check: ${modified.join(", ")}]` : "")
   );
 }
 
@@ -399,7 +404,9 @@ export function composeInjection(
       sources.cerebrumMd,
       budgetBytes - used - adrReserve - bytes(SEP),
       sources.projectRoot
-        ? citationCheck({ root: sources.projectRoot }, { resolve: () => links })
+        ? citationCheck({ root: sources.projectRoot }, sources.git ?? hookBudget(), {
+            resolve: () => links,
+          })
         : undefined,
     );
     if (excerpt.text) shown.cerebrum = fit(excerpt.text);
@@ -483,7 +490,7 @@ export function subagentInjection(
 
   const md = readCerebrum(crankDir);
   const excerpt = md
-    ? excerptOf(md, SUBAGENT_EXCERPT_BYTES, citationCheck({ root }), true).text
+    ? excerptOf(md, SUBAGENT_EXCERPT_BYTES, citationCheck({ root }, hookBudget()), true).text
     : "";
 
   const lines = [INJECTION_HEADING];
@@ -533,6 +540,7 @@ export function sessionStartInjection(
     (note) => note !== null,
   );
   const sources = {
+    git: hookBudget(),
     cerebrumMd: readCerebrum(crankDir),
     adrFilenames: listAdrFilenames(root, config.adr_path),
     graph,

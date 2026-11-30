@@ -52,7 +52,7 @@ function memoryLines(root: string, crankDir: string, config: CrankConfig): strin
     source: null,
     stalenessNote: null,
   });
-  const check = citationCheck({ root });
+  const check = citationCheck({ root }, null);
   const lines = e
     ? excerptRows(cerebrumMd, e, check)
     : [row("cerebrum", cerebrumMd === null ? "missing" : "empty")];

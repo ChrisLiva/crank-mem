@@ -145,6 +145,33 @@ export function gitCommitAt(root: string, message: string, iso: string): void {
   gitCommit(root, message, { GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso });
 }
 
+/** Commits `rel` alone as it is on disk, dated `iso`. */
+export function commitFileAt(root: string, rel: string, iso: string): void {
+  git(root, "add", "--", rel);
+  const result = spawnSync(
+    "git",
+    ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"].concat([
+      "commit",
+      "-qm",
+      `commit ${rel}`,
+      "--",
+      rel,
+    ]),
+    {
+      cwd: root,
+      encoding: "utf-8",
+      env: { ...process.env, GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso },
+    },
+  );
+  if (result.status !== 0) throw new Error(`git commit: ${result.stderr}`);
+}
+
+/** Rewrites `rel` and commits it dated `days` ahead, so a note dated today predates the change. */
+export function commitLaterChange(root: string, rel: string, days = 3): void {
+  fs.writeFileSync(path.join(root, rel), "changed later\n");
+  commitFileAt(root, rel, new Date(Date.now() + days * 86_400_000).toISOString());
+}
+
 /** A crank project holding `files`, as a git repo on `main` with one commit. */
 export function committedProject(files: Record<string, string> = {}): string {
   const root = makeCrankProject(files);

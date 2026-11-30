@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   REPO_ROOT,
+  commitLaterChange,
   enableDebugConfig,
   fakeCloneRoot,
   hookContext,
@@ -19,6 +20,7 @@ import {
   type HookRun,
 } from "./helpers.ts";
 import { defaultConfig, saveConfig } from "../src/hooks/lib/config.ts";
+import { localDate } from "../src/hooks/lib/memory.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { workspace } from "./workspace.ts";
 
@@ -86,14 +88,15 @@ export function linkedProjectCitationScenario(
     env,
   );
   expect(start.status).toBe(0);
-  const bullet = "- **Pay**: see `payments-api/src/a.ts` (2020-01-01).";
+  const bullet = `- **Pay**: see \`payments-api/src/a.ts\` (${localDate(Date.now())}).`;
   fs.appendFileSync(path.join(ws.H, ".crank/cerebrum.md"), `${bullet}\n`);
+  commitLaterChange(ws.payments, "src/a.ts");
   const linkedIndex = path.join(ws.payments, ".crank/code.db");
   const before = fs.readFileSync(linkedIndex);
 
   const ctx = hookContext(trigger(ws.H, env));
   expect(ctx).toContain(
-    `${bullet} [cited file modified after this note; check: payments-api/src/a.ts]`,
+    `${bullet} [cited file modified since this note; check: payments-api/src/a.ts]`,
   );
   expect(ctx).not.toContain("[cited file missing");
   if (linkedIndexUnchanged) expect(fs.readFileSync(linkedIndex).equals(before)).toBe(true);

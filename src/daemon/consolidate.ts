@@ -10,6 +10,7 @@ import {
 } from "../hooks/lib/cerebrum-files.ts";
 import { citationCheck, fileCitations, type CitationCheck } from "../hooks/lib/citations.ts";
 import { CRANK_DIR } from "../hooks/lib/config.ts";
+import { UNCAPPED } from "../hooks/lib/git-changes.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { localDate, type Memory, type PendingWork } from "../hooks/lib/memory.ts";
 import { linkedProjects, projectRefOf, projectResolver } from "../hooks/lib/registry.ts";
@@ -161,15 +162,15 @@ function narrow(e: OutputEdit, sent: Set<number>): CerebrumEdit | null {
 }
 
 /**
- * The ids of the bullets citing a file modified since the last ok run (or the bullet's date, before
- * one), or, before the first ok run, a missing file. `check` ignores citations of linked projects:
- * the run cannot read outside the project (ADR 0016).
+ * The ids of the bullets citing a file modified or renamed since the bullet's own anchor commit,
+ * or, before the first ok run, a missing file. `check` ignores citations of linked projects: the
+ * run cannot read outside the project (ADR 0016).
  */
-function dueBullets(md: string, sinceMs: number | null, check: CitationCheck): Set<number> {
+function dueBullets(md: string, firstRun: boolean, check: CitationCheck): Set<number> {
   const due = new Set<number>();
   for (const { id, text } of numberBullets(md).bullets) {
-    const { missing, modified } = check.status(text, sinceMs);
-    if (modified.length > 0 || (missing.length > 0 && sinceMs === null)) due.add(id);
+    const { missing, modified, moved } = check.status(text, null);
+    if (modified.length > 0 || moved.length > 0 || (missing.length > 0 && firstRun)) due.add(id);
   }
   return due;
 }
@@ -252,8 +253,8 @@ export async function consolidate(
   if (!fs.existsSync(file)) return "not-due";
   const md = fs.readFileSync(file, "utf8");
   const work = memory.pending(PENDING_LIMIT);
-  const check = citationCheck({ root }, { ignore: () => linkedProjects(memory) });
-  const due = dueBullets(md, work.lastOkStartMs, check);
+  const check = citationCheck({ root }, UNCAPPED, { ignore: () => linkedProjects(memory) });
+  const due = dueBullets(md, work.lastOkStartMs === null, check);
   if (work.proposals.length === 0 && work.stale.length === 0 && due.size === 0) return "not-due";
   if (work.lastStartMs !== null && Date.now() - work.lastStartMs < opts.everyMs) return "not-due";
 

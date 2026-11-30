@@ -14,6 +14,7 @@ import { CEREBRUM_FILE } from "./lib/cerebrum-files.ts";
 import { CRANK_DIR } from "./lib/config.ts";
 import { debugEvent, safePath } from "./lib/debug.ts";
 import { citationCheck } from "./lib/citations.ts";
+import { hookBudget, type GitBudget } from "./lib/git-changes.ts";
 import { readCodeDb } from "./lib/code-db.ts";
 import { callerFiles, parsedAt } from "./lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "./lib/contracts.ts";
@@ -404,6 +405,7 @@ function excerptBlock(
   reads: Read[],
   seen: string[],
   sections: string[],
+  git: GitBudget,
 ): Block | null {
   const root = reads
     .map((r) => r.owner)
@@ -418,7 +420,7 @@ function excerptBlock(
     `Recall there: \`crank-mem search --project ${name} <query>\`; its ids show as \`${name}#<id>\`.`;
   const used = Buffer.byteLength([...sections, head].join(SEP)) + SEP.length;
   const budget = Math.min(EXCERPT_BYTES, MAX_CALL_BYTES - 1 - used);
-  const check = citationCheck({ root });
+  const check = citationCheck({ root }, git);
   const text = excerptOf(md, budget, check, true).text;
   return text ? { text: head + SEP + text, mark: CEREBRUM_MARK + root } : null;
 }
@@ -449,7 +451,7 @@ async function main(): Promise<void> {
   const assembled = assemble(startStore, reads, found, pairStores, isSeen);
   const { tallies, marked } = assembled;
   const used = withUsedBy(ctx.root, reads, assembled, seen);
-  const block = excerptBlock(ctx.root, reads, seen, used.sections);
+  const block = excerptBlock(ctx.root, reads, seen, used.sections, hookBudget());
   const shown = block ? [...used.sections, block.text] : used.sections;
   if (shown.length > 0) {
     markSeen(marks, [...marked.map((r) => r.abs), ...used.marks, ...(block ? [block.mark] : [])]);

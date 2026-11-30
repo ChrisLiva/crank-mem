@@ -18,6 +18,7 @@ import type { Digest } from "../src/daemon/digest-prompt.ts";
 import { okStream, okStreamOf } from "./fixtures/claude-scenarios.ts";
 import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
 import {
+  commitLaterChange,
   git,
   gitCommit,
   hookContext,
@@ -1201,8 +1202,10 @@ describe("cross-repo memory", () => {
     const ws = workspace();
     seedMemory(ws.payments, [], { links: ["storefront"] });
     sessionStart(ws, ws.storefront);
-    const bullet = "- **Front**: see `storefront/src/a.ts` (2020-01-01).";
+    const bullet = `- **Front**: see \`storefront/src/a.ts\` (${localDate(Date.now())}).`;
     fs.appendFileSync(path.join(ws.payments, ".crank/cerebrum.md"), `${bullet}\n`);
+    gitCommit(ws.storefront, "base");
+    commitLaterChange(ws.storefront, "src/a.ts");
     const codeDb = path.join(ws.storefront, ".crank/code.db");
     const before = fs.readFileSync(codeDb);
 
@@ -1216,7 +1219,7 @@ describe("cross-repo memory", () => {
     const ctx = hookContext(run);
     expect(sectionOf(ctx, "Excerpt of")).toBeDefined();
     expect(ctx).toContain(
-      `${bullet} [cited file modified after this note; check: storefront/src/a.ts]`,
+      `${bullet} [cited file modified since this note; check: storefront/src/a.ts]`,
     );
     expect(ctx).not.toContain("[cited file missing");
     expect(fs.readFileSync(codeDb)).toEqual(before);

@@ -8,13 +8,14 @@ import {
   appendRecords,
   cleanup,
   digestProject,
+  commitFileAt,
+  commitLaterChange,
   git,
-  gitCommit,
+  gitCommitAt,
   readRecord,
   runCli,
   runHook,
   seedMemory,
-  setMtime,
   temps,
   userRecord,
   waitFor,
@@ -128,12 +129,10 @@ describe("digest feeds consolidation", () => {
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/lock.ts"), "export const LOCK_RETRY_MS = 5000;\n");
     fs.writeFileSync(path.join(root, "src/scan.ts"), "export function walk() {}\n");
-    // Older than every bullet citing them, so no bullet is re-checked until step 4.
-    for (const rel of ["src/lock.ts", "src/scan.ts"])
-      setMtime(path.join(root, rel), Date.parse("2026-01-01"));
     fs.writeFileSync(path.join(root, ".crank/cerebrum.md"), CEREBRUM);
     git(root, "init", "-q");
-    gitCommit(root, "init");
+    // Older than every bullet citing them, so no bullet is re-checked until step 4.
+    gitCommitAt(root, "init", "2026-01-01T00:00:00Z");
     const [a, b] = seedMemory(root, [
       {
         title: "Lock retry is two seconds",
@@ -346,8 +345,8 @@ describe("digest feeds consolidation", () => {
     expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
     expect(fake.calls().length).toBe(6);
 
-    // Step 4: src/lock.ts changes on disk after the last ok run, with no scan, so the bullets citing it are re-checked.
-    setMtime(path.join(root, "src/lock.ts"), Date.now());
+    // Step 4: src/lock.ts changes in a commit after every bullet's date, with no scan, so the bullets citing it are re-checked.
+    commitLaterChange(root, "src/lock.ts");
     appendRecords(j.transcript, [
       ...laterRecords("s4").records,
       readRecord("s4-read", "2026-01-03T00:00:03.000Z", path.join(root, "src/lock.ts")),
@@ -397,7 +396,7 @@ describe("digest feeds consolidation", () => {
       " M .crank/cerebrum.md\n",
     );
     expect(git(root, "diff", "--cached", "--name-only")).toBe("");
-    expect(git(root, "rev-list", "--count", "HEAD")).toBe("1\n");
+    expect(git(root, "rev-list", "--count", "HEAD")).toBe("2\n");
   }, 90_000);
 });
 
@@ -406,6 +405,9 @@ describe("bullets whose cited files changed", () => {
     const root = digestProject({}, temps);
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
+    git(root, "init", "-q");
+    gitCommitAt(root, "init", "2025-12-01T00:00:00Z");
+    commitLaterChange(root, "src/a.ts");
     buildGraph(root);
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
@@ -419,6 +421,7 @@ describe("bullets whose cited files changed", () => {
       { lines: okStreamOf(digestOf([])) },
       { lines: okStreamOf({ edits: [], proposals: [], stale: [] }) },
       { lines: okStreamOf(digestOf([])) },
+      { lines: okStreamOf({ edits: [], proposals: [], stale: [] }) },
     ];
     const j = journey(root, scenarios, { transcript });
     expect(j.job.status).toBe(0);
@@ -430,13 +433,21 @@ describe("bullets whose cited files changed", () => {
         "[B2] RECHECK **Gone**: `src/gone.ts` → `g` was removed (2026-11-04)\n",
     );
 
-    // After an ok run kept the bullet citing a missing file, that bullet alone no longer triggers a run.
+    // After an ok run kept the bullet citing a missing file, that bullet alone no longer triggers a
+    // run. The bullet citing the changed file stays due until consolidation restamps it with the
+    // commit it checked (Task 13), so the second consolidation runs.
     appendRecords(j.transcript, laterRecords("s2").records);
     stop(j);
     expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
-    expect(j.fake.calls().length).toBe(3);
+    expect(j.fake.calls().length).toBe(4);
   }, 30_000);
 });
+
+/** Commits `root`, then changes its `src/h.ts` in a later commit, so a bullet citing it dated 2020-01-01 is due. */
+function changeHomeFile(root: string): void {
+  commitFileAt(root, "src/h.ts", "2019-12-31T00:00:00Z");
+  commitLaterChange(root, "src/h.ts");
+}
 
 describe("bullets citing linked projects", () => {
   const linkedWorkspace = (bullet: string) => {
@@ -466,6 +477,7 @@ describe("bullets citing linked projects", () => {
     const mixed = linkedWorkspace(
       "- **Mixed**: `src/h.ts` and `payments-api/src/a.ts` (2020-01-01).",
     );
+    changeHomeFile(mixed.H);
     const start = runHook(
       "src/hooks/session-start.ts",
       JSON.stringify(claudeSessionStart(mixed.H)),
@@ -509,6 +521,7 @@ describe("cerebrum links line", () => {
     fs.writeFileSync(config, JSON.stringify({ ...raw, id: ID }));
     seedMemory(ws.H, [], { links: ["payments-api"] });
     fs.appendFileSync(path.join(ws.H, ".crank/cerebrum.md"), `${bullet}\n`);
+    changeHomeFile(ws.H);
     return ws;
   };
   const mixed = "- **Mixed**: `src/h.ts` and `payments-api/src/a.ts` (2020-01-01).";

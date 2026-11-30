@@ -6,6 +6,8 @@ import { spawn } from "node:child_process";
 import {
   REPO_ROOT,
   enableDebugConfig,
+  git,
+  gitCommitAt,
   hookContext,
   makeCrankHome,
   makeCrankProject,
@@ -138,24 +140,38 @@ describe("memory reaches the model whole (black-box)", () => {
 });
 
 describe("cited files (black-box)", () => {
-  const day = (iso: string): Date => new Date(`${iso}T12:00:00`);
-
-  test("a bullet citing a deleted path or a file changed after its date is tagged", () => {
+  /** A repo whose `src/geometry.py` changed in March and `src/stable.py` never; `.crank/` stays out of it. */
+  function repo(): { root: string; january: string; march: string } {
     const root = makeCrankProject({
+      ".gitignore": ".crank/\n",
       "src/geometry.py": "def area(): pass\n",
       "src/stable.py": "def keep(): pass\n",
     });
-    fs.utimesSync(path.join(root, "src/geometry.py"), day("2026-03-01"), day("2026-03-01"));
-    fs.utimesSync(path.join(root, "src/stable.py"), day("2026-01-01"), day("2026-01-01"));
+    git(root, "init", "-q", "-b", "main");
+    gitCommitAt(root, "january", "2026-01-01T12:00:00Z");
+    const january = git(root, "rev-parse", "HEAD").trim();
+    fs.writeFileSync(path.join(root, "src/geometry.py"), "def area(): return 0\n");
+    gitCommitAt(root, "march", "2026-03-01T12:00:00Z");
+    return { root, january, march: git(root, "rev-parse", "HEAD").trim() };
+  }
+  const writeMemory = (root: string, bullets: string[]) =>
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## Memory\n\n" +
-        "- **Faces**: `tools/attribute.py` splits faces (2026-01-05).\n" +
-        "- **Area**: `geometry.py:834` clamps negative area (2026-01-05).\n" +
-        "- **Keep**: `src/stable.py` is the entry (2026-02-01).\n" +
-        "- **Undated**: `src/geometry.py` owns area.\n" +
-        "- **Noise**: `--force`, `~/notes/x.py`, `src/*.py`, `fs.statSync`, `nothere.py` (2026-01-05).\n",
+      `# Cerebrum\n\n## Memory\n\n${bullets.join("\n")}\n`,
     );
+  const tagsOf = (ctx: string) => ctx.match(/\[cited file[^\]]*\]/g) ?? [];
+
+  test("a bullet citing a deleted path or a file changed after its date is tagged", () => {
+    const { root, january, march } = repo();
+    writeMemory(root, [
+      "- **Faces**: `tools/attribute.py` splits faces (2026-01-05).",
+      "- **Area**: `geometry.py:834` clamps negative area (2026-01-05).",
+      `- **Pinned**: \`src/geometry.py\` is the entry (2026-01-05 @${january}).`,
+      `- **Fresh**: \`src/geometry.py\` is the entry (2026-01-05 @${march}).`,
+      "- **Keep**: `src/stable.py` is the entry (2026-02-01).",
+      "- **Undated**: `src/geometry.py` owns area.",
+      "- **Noise**: `--force`, `~/notes/x.py`, `src/*.py`, `fs.statSync`, `nothere.py` (2026-01-05).",
+    ]);
 
     const ctx = inject(root);
     expect(ctx).toContain(
@@ -163,13 +179,93 @@ describe("cited files (black-box)", () => {
     );
     expect(ctx).toContain(
       "- **Area**: `geometry.py:834` clamps negative area (2026-01-05). " +
-        "[cited file modified after this note; check: geometry.py]",
+        "[cited file modified since this note; check: geometry.py]",
+    );
+    expect(ctx).toContain(
+      `(2026-01-05 @${january}). [cited file modified since this note; check: src/geometry.py]`,
+    );
+    expect(ctx).toContain(
+      `- **Fresh**: \`src/geometry.py\` is the entry (2026-01-05 @${march}).\n`,
     );
     expect(ctx).toContain("- **Keep**: `src/stable.py` is the entry (2026-02-01).\n");
     expect(ctx).toContain("- **Undated**: `src/geometry.py` owns area.\n");
-    expect(ctx).toEndWith("`nothere.py` (2026-01-05).");
-    expect((ctx.match(/\[cited file/g) ?? []).length).toBe(2);
+    expect(ctx).toContain("`nothere.py` (2026-01-05).");
+    expect(tagsOf(ctx).length).toBe(3);
   });
+
+  test("a renamed cited file is tagged moved and not missing", () => {
+    const { root } = repo();
+    git(root, "mv", "src/stable.py", "src/steady.py");
+    writeMemory(root, ["- **Keep**: `src/stable.py` is the entry (2026-02-01)."]);
+    expect(tagsOf(inject(root))).toEqual(["[cited file moved: src/steady.py]"]);
+  });
+
+  test("a committed cerebrum's hostile anchors are ignored", () => {
+    const { root } = repo();
+    const text = (anchor: string) => `\`src/geometry.py\` and \`p/src/z.ts\` (2026-01-05${anchor})`;
+    writeMemory(root, [`- **Hostile**: ${text(" @--output=x")}`, `- **Plain**: ${text("")}`]);
+    const md = path.join(root, ".crank/cerebrum.md");
+    fs.writeFileSync(
+      md,
+      fs.readFileSync(md, "utf8").replace("## Memory", "<!-- links: p=../../etc -->\n\n## Memory"),
+    );
+
+    const ctx = inject(root);
+    const tagged = (title: string) => {
+      const line = ctx.split("\n").find((l) => l.startsWith(`- **${title}**`)) ?? "";
+      return tagsOf(line);
+    };
+    expect(tagged("Plain")).toEqual([
+      "[cited file missing: p/src/z.ts]",
+      "[cited file modified since this note; check: src/geometry.py]",
+    ]);
+    expect(tagged("Hostile")).toEqual(tagged("Plain"));
+    const found: string[] = [];
+    const walk = (dir: string) => {
+      for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (item.name === ".git") continue;
+        if (item.name === "x") found.push(path.join(dir, item.name));
+        if (item.isDirectory()) walk(path.join(dir, item.name));
+      }
+    };
+    walk(root);
+    expect(found).toEqual([]);
+  });
+
+  test("a bullet whose anchor commit the checkout lacks gets no modified tag", () => {
+    const { root } = repo();
+    const elsewhere = repo().march;
+    writeMemory(root, [
+      `- **Foreign**: \`src/geometry.py\` and \`src/gone.py\` (2026-01-05 @${elsewhere}).`,
+    ]);
+    const run = runHook(HOOK, JSON.stringify(claudeSessionStart(root)));
+    expect(run.status).toBe(0);
+    expect(tagsOf(hookContext(run))).toEqual(["[cited file missing: src/gone.py]"]);
+  });
+
+  test("a git that never answers spends one shared budget across the start's citations, and tags nothing modified", () => {
+    const { root } = repo();
+    writeMemory(root, [
+      "- **Area**: `src/geometry.py` clamps negative area (2026-01-05).",
+      "- **Stable**: `src/stable.py` is the entry (2026-01-06).",
+      "- **Faces**: `tools/attribute.py` splits faces (2026-01-05).",
+    ]);
+    const bin = tempDir("crank-fake-git-");
+    const log = path.join(bin, "calls.log");
+    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho "$@" >> '${log}'\nexec sleep 2\n`, {
+      mode: 0o755,
+    });
+    const run = runHook(HOOK, JSON.stringify(claudeSessionStart(root)), undefined, {
+      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+    });
+    expect(run.status).toBe(0);
+    expect(tagsOf(hookContext(run))).toEqual(["[cited file missing: tools/attribute.py]"]);
+    const asks = fs
+      .readFileSync(log, "utf8")
+      .split("\n")
+      .filter((l) => l.includes(" rev-list "));
+    expect(asks.length).toBe(1);
+  }, 30_000);
 });
 
 describe("cerebrum links line (black-box)", () => {
