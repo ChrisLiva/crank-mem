@@ -3,11 +3,11 @@ import * as path from "node:path";
 import { parseArgs, positive } from "../cli/args.ts";
 import { COMMANDS } from "../cli/commands.ts";
 import { splitPreamble } from "../hooks/lib/cerebrum-files.ts";
-import { runGit } from "../hooks/lib/activity.ts";
 import { parseNamed } from "../cli/code-parse.ts";
 import { anchoredSymbol, expandPaths } from "../hooks/lib/code-graph.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
+import { commitAtOrBefore, UNCAPPED } from "../hooks/lib/git-changes.ts";
 import { ownedPaths } from "../hooks/lib/hook-io.ts";
 import { isCommit, localUserId } from "../hooks/lib/identity.ts";
 import { readCerebrum } from "../hooks/lib/injection.ts";
@@ -197,19 +197,7 @@ async function anchorShare<S extends Share>(share: S): Promise<S> {
  */
 function sessionHead(entry: SpoolEntry, endedAt: string): string | null {
   if (isCommit(entry.head)) return entry.head;
-  const ms = Date.parse(endedAt);
-  if (!Number.isFinite(ms)) return null;
-  const before = new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
-  const run = runGit(entry.projectRoot, [
-    "rev-list",
-    "-1",
-    "--first-parent",
-    `--before=${before}`,
-    "HEAD",
-  ]);
-  if ("error" in run) return null;
-  const sha = run.stdout.trim();
-  return isCommit(sha) ? sha : null;
+  return commitAtOrBefore(entry.projectRoot, Date.parse(endedAt), UNCAPPED);
 }
 
 function unreadable(file: string, d: { records: number; messages: number }): boolean {
