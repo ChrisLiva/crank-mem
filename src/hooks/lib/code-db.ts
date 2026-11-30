@@ -285,15 +285,11 @@ export function clearDerivedFacts(db: sqlite.DatabaseSync, rel: string): void {
   }
 }
 
-/** Deletes each path's `files` row, its `symbols`, `imports`, `namespaces`, `calls` and `contracts` rows, and the `cochange` rows naming it; the caller holds the transaction. */
+/** Deletes each path's `files` row, its `symbols`, `imports`, `namespaces`, `calls` and `contracts` rows; the caller holds the transaction. */
 export function deletePaths(db: sqlite.DatabaseSync, paths: string[]): void {
   for (const rel of paths) clearDerivedFacts(db, rel);
   const del = db.prepare("DELETE FROM files WHERE path = ?");
-  const delCochange = db.prepare("DELETE FROM cochange WHERE path = ? OR partner = ?");
-  for (const rel of paths) {
-    del.run(rel);
-    delCochange.run(rel, rel);
-  }
+  for (const rel of paths) del.run(rel);
 }
 
 /** Writes one file's facts, keeping its write count, churn rank and parse stamp; the caller holds the transaction. */
