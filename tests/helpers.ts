@@ -389,6 +389,7 @@ export function seedMemory(
       stale: opts.stale ?? [],
       origin: null,
       originId: null,
+      head: null,
       links: (opts.links ?? []).map((l) => (typeof l === "string" ? { name: l, id: null } : l)),
       userId: null,
     });

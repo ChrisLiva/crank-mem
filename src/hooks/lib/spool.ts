@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { errorMessage, readJsonObject, type CrankConfig } from "./config.ts";
+import { runGit } from "./activity.ts";
 import { debugEvent } from "./debug.ts";
 import type { HookPayload } from "./hook-io.ts";
+import { isCommit } from "./identity.ts";
 import {
   crankHome,
   ensureCrankHome,
@@ -23,6 +25,8 @@ export type SpoolEntry = {
   agent: "claude";
   ended: boolean;
   updatedAt: number;
+  /** The commit HEAD pointed at in the session's working directory when the hook ran; absent outside git. */
+  head?: string;
 };
 export type SpoolItem = { stem: string; entry: SpoolEntry };
 
@@ -55,18 +59,33 @@ export function transcriptStem(transcriptPath: unknown): string | null {
   return safeStem(path.basename(transcriptPath, ".jsonl"));
 }
 
+/** HEAD of the repository `cwd` sits in, a worktree's own included; null outside git or when git fails. */
+function headAt(cwd: string): string | null {
+  const run = runGit(cwd, ["rev-parse", "HEAD"]);
+  if ("error" in run) return null;
+  const sha = run.stdout.trim();
+  return isCommit(sha) ? sha : null;
+}
+
 /** Write the entry for a transcript, replacing any parked copy so the session is digested again. */
-function writeSignal(transcriptPath: string, projectRoot: string, ended: boolean): void {
+function writeSignal(
+  transcriptPath: string,
+  projectRoot: string,
+  cwd: string,
+  ended: boolean,
+): void {
   const stem = transcriptStem(transcriptPath);
   if (!stem) return;
   ensureCrankHome();
   deleteParked(stem);
+  const head = headAt(cwd);
   const entry: SpoolEntry = {
     transcriptPath,
     projectRoot,
     agent: "claude",
     ended,
     updatedAt: Date.now(),
+    ...(head === null ? {} : { head }),
   };
   writeJsonAtomic(path.join(spoolDir(), stem + EXT), entry);
 }
@@ -99,13 +118,13 @@ export function queueTranscript(
 /** The hooks' entry point: write the session's spool entry when the project turned digests on. Never throws. */
 export function signalDigest(
   payload: HookPayload,
-  projectRoot: string,
-  config: CrankConfig,
+  project: { root: string; cwd: string; config: CrankConfig },
   ended: boolean,
 ): void {
+  const { root, cwd, config } = project;
   if (!config.digest || typeof payload.transcript_path !== "string") return;
   try {
-    writeSignal(payload.transcript_path, projectRoot, ended);
+    writeSignal(payload.transcript_path, root, cwd, ended);
     if (readStopState() === null) ensureDaemon(config);
   } catch (err) {
     debugEvent("signal-failed", { error: errorMessage(err) });

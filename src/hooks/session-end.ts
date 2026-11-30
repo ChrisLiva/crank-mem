@@ -10,7 +10,7 @@ async function main(): Promise<void> {
 
   const ctx = projectContext(payload);
   if (!ctx) return;
-  signalDigest(payload, ctx.root, ctx.config, true);
+  signalDigest(payload, ctx, true);
 }
 
 await runAdvisoryHook("session-end", main);

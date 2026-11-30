@@ -3,7 +3,7 @@ import { transaction } from "./transaction.ts";
 
 // memory.db's schema: one forward step per version, applied by `migrate`.
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 const SCHEMA_V1 = `
 CREATE TABLE sessions (
@@ -67,6 +67,11 @@ CREATE INDEX observation_refs_project_path ON observation_refs(project, path);
 CREATE TABLE project_links (project TEXT PRIMARY KEY, last_ms INTEGER NOT NULL);
 `;
 
+const SCHEMA_V5 = `
+ALTER TABLE digests ADD COLUMN head TEXT;
+ALTER TABLE consolidations ADD COLUMN head TEXT;
+`;
+
 /** What a step may ask of the world outside the store; `memory.ts` builds it from the registry and `user.json`. */
 export type StepContext = {
   /** The id of the newest installed project named `name`, null when none has one. */
@@ -110,7 +115,7 @@ function addIdColumns(db: sqlite.DatabaseSync, ctx: StepContext): void {
 }
 
 /** STEPS[v] migrates a store at user_version v to v + 1. */
-const STEPS: readonly Step[] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, addIdColumns];
+const STEPS: readonly Step[] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, addIdColumns, SCHEMA_V5];
 
 export function userVersion(db: sqlite.DatabaseSync): number {
   return Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);

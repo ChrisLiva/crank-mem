@@ -3,9 +3,10 @@ import * as path from "node:path";
 import { parseArgs, positive } from "../cli/args.ts";
 import { COMMANDS } from "../cli/commands.ts";
 import { splitPreamble } from "../hooks/lib/cerebrum-files.ts";
+import { runGit } from "../hooks/lib/activity.ts";
 import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
 import { ownedPaths } from "../hooks/lib/hook-io.ts";
-import { localUserId } from "../hooks/lib/identity.ts";
+import { isCommit, localUserId } from "../hooks/lib/identity.ts";
 import { readCerebrum } from "../hooks/lib/injection.ts";
 import {
   openStoreForWrite,
@@ -110,7 +111,13 @@ async function digest(
   const session: SessionKey = { id: stem, agent: "claude", transcriptPath: entry.transcriptPath };
   if (r.kind === "rejected") return rejected(memory, session, entry);
   const routed = route(stored(r.output), at, shown, ownerOf);
-  const base = { session, next: d.next, model: r.model, userId: localUserId() };
+  const base = {
+    session,
+    next: d.next,
+    model: r.model,
+    userId: localUserId(),
+    head: sessionHead(entry, d.next.timestamp),
+  };
   const origin = projectRefOf(entry.projectRoot);
   const { written, held } = writeShares(routed.others, {
     ...base,
@@ -128,6 +135,27 @@ async function digest(
     for (const store of written) if (store.memory !== memory) store.memory.close();
   }
   return 0;
+}
+
+/**
+ * The commit the session's work sat on: the spool entry's `head` when it is a commit, else the newest first-parent
+ * commit of the project's HEAD at or before the transcript's last record; null when git prints none.
+ */
+function sessionHead(entry: SpoolEntry, endedAt: string): string | null {
+  if (isCommit(entry.head)) return entry.head;
+  const ms = Date.parse(endedAt);
+  if (!Number.isFinite(ms)) return null;
+  const before = new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
+  const run = runGit(entry.projectRoot, [
+    "rev-list",
+    "-1",
+    "--first-parent",
+    `--before=${before}`,
+    "HEAD",
+  ]);
+  if ("error" in run) return null;
+  const sha = run.stdout.trim();
+  return isCommit(sha) ? sha : null;
 }
 
 function unreadable(file: string, d: { records: number; messages: number }): boolean {
@@ -182,7 +210,10 @@ function rejected(memory: Memory, session: SessionKey, entry: SpoolEntry): numbe
 function appendEntry(
   memory: Memory,
   share: EntryShare,
-  base: Pick<DigestInput, "session" | "expected" | "next" | "model" | "costUsd" | "userId">,
+  base: Pick<
+    DigestInput,
+    "session" | "expected" | "next" | "model" | "costUsd" | "userId" | "head"
+  >,
 ): boolean {
   const { summary, observations, proposals, stale, links } = share;
   return (
@@ -314,7 +345,10 @@ async function embedPending(memory: Memory): Promise<void> {
 }
 
 /** The share fields every share of one session carries; each store adds its own position. */
-type ShareBase = Pick<DigestInput, "session" | "next" | "model" | "origin" | "originId" | "userId">;
+type ShareBase = Pick<
+  DigestInput,
+  "session" | "next" | "model" | "origin" | "originId" | "userId" | "head"
+>;
 
 const EMPTY_SUMMARY: DigestInput["summary"] = {
   request: "",

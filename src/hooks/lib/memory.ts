@@ -96,6 +96,8 @@ export type DigestInput = {
   origin: string | null;
   /** The id `origin`'s project held at write time, null when it had none. */
   originId: string | null;
+  /** The commit the session's work sat on, null when none could be found. */
+  head: string | null;
   /** The projects this digest's session also worked in. */
   links: ProjectRef[];
   /** The local user's id, stamped on the session row when it has none; null when none could be made. */

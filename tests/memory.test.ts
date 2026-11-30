@@ -58,6 +58,7 @@ function digest(
     stale: [],
     origin: null,
     originId: null,
+    head: null,
     links: [],
     userId: null,
     ...over,

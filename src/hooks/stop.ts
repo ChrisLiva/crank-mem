@@ -11,7 +11,7 @@ async function main(): Promise<void> {
 
   const ctx = projectContext(payload);
   if (!ctx) return;
-  signalDigest(payload, ctx.root, ctx.config, false);
+  signalDigest(payload, ctx, false);
 }
 
 await runAdvisoryHook("stop", main);

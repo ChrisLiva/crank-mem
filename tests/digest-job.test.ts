@@ -21,6 +21,7 @@ import {
   plantMemory,
   readRecord,
   runCli,
+  runHook,
   seedMemory,
   spoolFiles,
   tempDir,
@@ -40,6 +41,7 @@ import {
   stopState,
 } from "./fake-claude.ts";
 import { makeModelHome } from "./release-fixtures.ts";
+import { claudeStop } from "./fixtures/payloads.ts";
 import {
   AUTH_API_KEY,
   AUTH_LOGGED_OUT,
@@ -379,6 +381,40 @@ describe("digest job (black-box)", () => {
 
     for (const j of [stopped, junk, gone]) expect(j.fake.calls()).toEqual([]);
   });
+
+  test("a Stop and a SessionEnd record the session's head in its spool entry, in a linked worktree its own", () => {
+    const entryOf = (home: string): Record<string, unknown> =>
+      JSON.parse(fs.readFileSync(path.join(home, "spool/s1.json"), "utf8"));
+
+    const plain = journey(digestProject({}, temps), [], { skipJob: true, hooks: true });
+    expect("head" in entryOf(plain.home)).toBe(false);
+
+    const root = digestProject({}, temps);
+    git(root, "init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(root, ".git/info/exclude"), ".crank/\n");
+    fs.writeFileSync(path.join(root, "main.txt"), "x");
+    gitCommit(root, "initial");
+    const committed = journey(root, [], { skipJob: true, hooks: true });
+    const head = git(root, "rev-parse", "HEAD").trim();
+    expect(head).toMatch(/^[0-9a-f]{40}$/);
+    expect(entryOf(committed.home).head).toBe(head);
+
+    const tree = path.join(tempDir("crank-tree-"), "wt");
+    git(root, "worktree", "add", "-q", "-b", "feat", tree);
+    fs.writeFileSync(path.join(tree, "feature.txt"), "x");
+    gitCommit(tree, "feature");
+    const own = git(tree, "rev-parse", "HEAD").trim();
+    expect(own).not.toBe(head);
+    const home = makeCrankHome();
+    temps.push(home);
+    const transcript = path.join(tempDir("crank-wt-"), "s1.jsonl");
+    fs.writeFileSync(transcript, "");
+    const payload = { ...claudeStop(tree), transcript_path: transcript };
+    expect(
+      runHook("src/hooks/stop.ts", JSON.stringify(payload), tree, { CRANK_HOME: home }).status,
+    ).toBe(0);
+    expect(entryOf(home).head).toBe(own);
+  }, 30_000);
 });
 
 describe("digest job user attribution (black-box)", () => {

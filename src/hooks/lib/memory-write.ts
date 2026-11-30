@@ -55,8 +55,8 @@ export function appendDigest(db: sqlite.DatabaseSync, input: DigestInput): "appe
     const now = Date.now();
     const digestId = db
       .prepare(
-        `INSERT INTO digests (session_id, created_at, model, cost_usd, request, investigated, learned, completed, next_steps, origin, origin_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO digests (session_id, created_at, model, cost_usd, request, investigated, learned, completed, next_steps, origin, origin_id, head)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         session.id,
@@ -70,6 +70,7 @@ export function appendDigest(db: sqlite.DatabaseSync, input: DigestInput): "appe
         summary.next_steps,
         input.origin,
         input.originId,
+        input.head,
       ).lastInsertRowid;
     // ON CONFLICT names the unique column so a CHECK violation still throws; OR IGNORE would swallow it.
     const insertObservation = db.prepare(
