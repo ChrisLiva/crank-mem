@@ -561,23 +561,36 @@ db.close();
       expect(runCli(repo, ["upgrade"], env).status).toBe(0);
       return repo;
     };
-    registered("payments");
+    const payments = registered("payments");
     const root = project();
     writeV3Store(root);
 
     const up = runCli(root, ["upgrade"], env);
     expect(up.status).toBe(0);
-    expect(up.stdout.split("\n")).toContain("  migrated memory.db v3 → v4");
+    const lines = up.stdout.split("\n");
+    const at = lines.indexOf("  migrated memory.db v3 → v4");
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(lines[at + 1]).toBe("  orphaned project ghost: 3 refs resolve to no registered project");
     expect(runCli(root, ["get", "1", "2"], { ...env, ...UTC }).stdout).toBe(V1_GET);
     const v3 = snapshots(root);
     expect(v3).toHaveLength(1);
     expect(v3[0]).toMatch(/-v3\.db$/);
 
-    registered("ghost");
+    // `payments` is renamed, and the stored ref still reaches it through its id.
+    const paymentsDir = path.join(payments, CRANK_DIR);
+    saveConfig(paymentsDir, { ...loadConfig(paymentsDir), name: "billing" });
+    expect(runCli(root, ["stats"], env).stdout).toContain("  linked projects:  1 of 2 resolve\n");
+
+    const ghost = registered("ghost");
     const again = runCli(root, ["upgrade"], env);
     expect(again.status).toBe(0);
     expect(again.stdout).not.toContain("migrated memory.db");
+    expect(again.stdout).not.toContain("orphaned project");
     expect(runCli(root, ["get", "1", "2"], { ...env, ...UTC }).stdout).toBe(V1_GET);
+
+    const ghostDir = path.join(ghost, CRANK_DIR);
+    saveConfig(ghostDir, { ...loadConfig(ghostDir), name: "phantom" });
+    expect(runCli(root, ["stats"], env).stdout).toContain("  linked projects:  2 of 2 resolve\n");
   });
 
   test("a damaged store is moved aside, then restored over", () => {

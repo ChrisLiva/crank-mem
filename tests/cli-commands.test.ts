@@ -19,12 +19,12 @@ import {
   stopDigests,
   type CliRun,
 } from "./helpers.ts";
-import { initedCopy, makeModelHome } from "./release-fixtures.ts";
+import { initedCopy, makeModelHome, registeredCopy } from "./release-fixtures.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { crankHooks } from "../src/cli/settings.ts";
 import { crankTrust } from "../src/cli/codex-trust.ts";
 import { openCodeDb, refreshFileFacts } from "../src/hooks/lib/code-db.ts";
-import { loadConfig } from "../src/hooks/lib/config.ts";
+import { loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { openStoreForWrite } from "../src/hooks/lib/memory.ts";
 import { cliVersion } from "../src/cli/version.ts";
 
@@ -241,6 +241,21 @@ describe("stats: memory health", () => {
     expect(cli(root, "stats").stdout).toContain("cited paths:      0 of 2 exist\n");
   });
 
+  test("stats counts the linked projects a store's refs resolve to", () => {
+    const home = makeCrankHome();
+    stopDigests(home);
+    const env = { CRANK_HOME: home };
+    const root = registeredCopy(home, ALPHA);
+    const billing = registeredCopy(home, ALPHA);
+    const crankDir = path.join(billing, ".crank");
+    saveConfig(crankDir, { ...loadConfig(crankDir), name: "billing" });
+    seedMemory(root, [], { links: ["billing", "ghost"] });
+
+    const run = runCli(root, ["stats"], env);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("  linked projects:  1 of 2 resolve\n");
+  });
+
   test("a hidden bullet whose only date does not parse counts as undated", () => {
     const root = memoryProject();
     const file = path.join(root, ".crank/cerebrum.md");
@@ -337,7 +352,7 @@ describe("stats: memory health", () => {
 describe("stats: capture health", () => {
   // The capture rows in their order, each label padded to the value column.
   const CAPTURE_ROWS =
-    /\n {2}status: .*\n {2}digest: .*\n {2}daemon: .*\n {2}spool: .*\n(?: {2}(?:observations|unembedded|last digest|month cost|proposals|stale|consolidation|memory|last snapshot): .*\n)+ {2}embedder: /;
+    /\n {2}status: .*\n {2}digest: .*\n {2}daemon: .*\n {2}spool: .*\n(?: {2}(?:linked projects|observations|unembedded|last digest|month cost|proposals|stale|consolidation|memory|last snapshot): .*\n)+ {2}embedder: /;
 
   function digestOn(root: string): void {
     expect(runCli(root, ["digest", "on"]).status).toBe(0);

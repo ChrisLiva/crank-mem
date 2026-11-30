@@ -65,6 +65,7 @@ const HEALTHY = {
   spool: { waiting: 0, parked: 0 },
   store: "open",
   graph: { status: "open", files: 261, pending: 0 },
+  linkedProjects: { resolved: 1, total: 2 },
   memory: {
     observations: 7,
     unembedded: 0,
@@ -122,6 +123,16 @@ test("the focused project's tiles name its digest state and whether its observat
   const { page, unmount } = await openPage();
   expect(page.textContent).toContain("Code graph needs a look");
   expect(page.textContent).toContain("crank-mem scan");
+  await unmount();
+});
+
+test("the linked projects tile counts the store's forward refs that resolve to a registered project", async () => {
+  serve({
+    "/api/projects": { projects: [PROJECT] },
+    "/api/projects/p/health": HEALTHY,
+  });
+  const { page, unmount } = await openPage();
+  expect(tile(page, "Linked projects")).toContain("1 of 2 resolve");
   await unmount();
 });
 

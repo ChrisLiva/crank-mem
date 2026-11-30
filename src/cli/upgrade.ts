@@ -5,7 +5,7 @@ import { COMMANDS } from "./commands.ts";
 import { cliVersion, installedCopy, REPO_ROOT, toolRoot } from "./version.ts";
 import { printUpdateNotice } from "./updates.ts";
 import { dashboardCurrent, dashboardDir, installPackages, setUpDashboard } from "./setup.ts";
-import { openProject, reportMigration } from "./project.ts";
+import { openProject, reportMigration, reportOrphans } from "./project.ts";
 import { newBackupDir } from "./backups.ts";
 import { printReport, repairInstall, resolveCodex } from "./install.ts";
 import {
@@ -198,7 +198,9 @@ function repairSync(root: string, crankDir: string): boolean {
   printReport(repaired);
 
   for (const line of idLines) console.log(line);
-  reportMigration(migrateStore(root));
+  const migration = migrateStore(root);
+  reportMigration(migration);
+  reportOrphans(migration);
 
   if (prev === current) console.log(`crank-mem: already at ${current} — nothing else to do.`);
   else if (stamped.vendored_version === current)

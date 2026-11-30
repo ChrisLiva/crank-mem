@@ -47,3 +47,10 @@ export function reportMigration(m: StoreMigration): void {
   else if (m.status === "failed")
     console.error(`crank-mem: could not migrate memory.db (${m.detail})`);
 }
+
+/** One line per stored project name whose refs resolve to no registered project. */
+export function reportOrphans(m: StoreMigration): void {
+  if (m.status !== "current" && m.status !== "migrated") return;
+  for (const { name, refs } of m.orphans)
+    console.log(`  orphaned project ${name}: ${refs} refs resolve to no registered project`);
+}

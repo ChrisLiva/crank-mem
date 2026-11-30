@@ -11,6 +11,7 @@ const base: Input = {
   spool: { waiting: 0, parked: 0 },
   store: "open",
   graph: { status: "open", files: 3, pending: 0 },
+  linkedProjects: { resolved: 0, total: 0 },
   memory: null,
   lastSnapshotMs: null,
   embedderReady: true,

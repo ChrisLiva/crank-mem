@@ -364,7 +364,7 @@ function observationsDetail(h: HealthSummary): string {
 function Stats({ health: h }: { health: HealthSummary }) {
   const m = h.memory;
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-7">
       <Stat
         label="Digest"
         value={DIGEST_STAT[h.digest].value}
@@ -394,6 +394,12 @@ function Stats({ health: h }: { health: HealthSummary }) {
         label="Pending proposals"
         value={m === null ? "—" : m.pendingProposals}
         detail={m === null ? undefined : `${m.staleFlags} stale flags`}
+      />
+      <Stat
+        label="Linked projects"
+        value={`${h.linkedProjects.resolved} of ${h.linkedProjects.total} resolve`}
+        tone={h.linkedProjects.resolved < h.linkedProjects.total ? "warn" : undefined}
+        detail="projects this store's refs name"
       />
       <Stat
         label="Month cost"

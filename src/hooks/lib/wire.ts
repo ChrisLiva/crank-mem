@@ -97,6 +97,8 @@ export type HealthSummary = {
   store: StoreStatus;
   /** The code graph: its status, the files it holds and the parseable files still awaiting a parse. */
   graph: { status: GraphStatus; files: number; pending: number };
+  /** The store's distinct forward project refs, and how many of them name an installed project. */
+  linkedProjects: { resolved: number; total: number };
   memory: {
     observations: number;
     unembedded: number;

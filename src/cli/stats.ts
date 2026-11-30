@@ -20,6 +20,7 @@ import { readUntouched } from "../hooks/lib/untouched.ts";
 import { daemonAlive, readParked, readSpool, type SpoolItem } from "../hooks/lib/spool.ts";
 import { formatUsd, projectStatus, STORE_TEXT, type HealthSummary } from "../hooks/lib/wire.ts";
 import { localDate, memoryPath, readStoreSync } from "../hooks/lib/memory.ts";
+import { projectResolver } from "../hooks/lib/registry.ts";
 import { ISO_DATE } from "../hooks/lib/bullets.ts";
 import { latestSnapshot } from "../hooks/lib/store-upkeep.ts";
 import { EMBED_MODEL, embedderReady } from "../daemon/embedder.ts";
@@ -132,10 +133,13 @@ export async function captureSummary(root: string, config: CrankConfig): Promise
   const ours = (items: SpoolItem[]) => items.filter(({ entry }) => entry.projectRoot === root);
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-  const read = readStoreSync(root, (m) => m.stats(EMBED_MODEL, monthStart));
+  const read = readStoreSync(root, (m) => ({
+    stats: m.stats(EMBED_MODEL, monthStart),
+    links: m.links(),
+  }));
   let memory: HealthSummary["memory"] = null;
   if (read.status === "open") {
-    const s = read.value;
+    const s = read.value.stats;
     memory = {
       observations: s.observations,
       unembedded: s.unembedded,
@@ -146,6 +150,8 @@ export async function captureSummary(root: string, config: CrankConfig): Promise
       lastConsolidation: s.lastConsolidation,
     };
   }
+  const resolves = projectResolver();
+  const linked = read.status === "open" ? read.value.links : [];
   const facts: Omit<HealthSummary, "status"> = {
     digest: !config.digest ? "off" : stop ? "stopped" : "on",
     stopReason: config.digest && stop ? stop.reason : null,
@@ -153,6 +159,10 @@ export async function captureSummary(root: string, config: CrankConfig): Promise
     spool: { waiting: ours(readSpool()).length, parked: ours(readParked()).length },
     store: read.status,
     graph: graphSummary(root),
+    linkedProjects: {
+      resolved: linked.filter((ref) => resolves(ref) !== null).length,
+      total: linked.length,
+    },
     memory,
     lastSnapshotMs: latestSnapshot(memoryPath(root))?.atMs ?? null,
     embedderReady: await embedderReady(),
@@ -181,6 +191,10 @@ async function captureRows(
   ];
   const m = s.memory;
   if (m !== null) {
+    rows.push([
+      "linked projects",
+      `${s.linkedProjects.resolved} of ${s.linkedProjects.total} resolve`,
+    ]);
     rows.push(["observations", String(m.observations)]);
     rows.push(["unembedded", String(m.unembedded)]);
     rows.push(["last digest", m.lastDigestMs === null ? "never" : ageOf(m.lastDigestMs)]);
