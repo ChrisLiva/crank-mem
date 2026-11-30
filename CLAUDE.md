@@ -64,6 +64,8 @@ The `spawnSync` timeout in `tests/helpers.ts` → `runCli` kills only the CLI ch
 
 Run the full suite as `caffeinate -i bun run test`; on battery a Mac sleeps mid-run. `Expected: 0, Received: -1` near 5 s is a per-test timeout, not a crash; `docs/testing-load.md` holds the baseline. Bun prints per-test durations only to a TTY, so a piped or `tee`d run shows none; add `--reporter=junit --reporter-outfile <file>` to get them.
 
+`tests/daemon.serial.test.ts` → "a store with a pending proposal and no spool entry is consolidated, and a failed run keeps the daemon alive for the next window" fails about 1 full-suite run in 5 (expected 2 fake `claude` calls, received 1) and passes alone, as does `tests/tool-lock.test.ts` → "takers racing to steal a dead-pid lock never hold it together" under the parallel lane; rerun the file alone before reading either as a regression.
+
 The preload (`tests/preload.ts`) gives each test process temp `CRANK_HOME`, `CODEX_HOME` and `TMPDIR` under one root it removes in `afterAll`: each file is its own process under `--parallel`, while plain `bun test` and the serial lane share one process, so their files share the root and any per-process memo (`initedCopy`, `sharedDashboardDir`).
 
 To probe an fs failure path (such as `src/hooks/lib/spool.ts` → `settleEntry`'s non-`EEXIST` link fallback), run the probe under node: assigning `fs.linkSync` on the default `node:fs` import and calling `syncBuiltinESMExports()` reaches a module's `import * as fs` namespace under node 26 (the call threw the mock's `EPERM`) but not under bun 1.4 (it threw the real `ENOENT`).
