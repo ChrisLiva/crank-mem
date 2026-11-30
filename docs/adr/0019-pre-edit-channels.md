@@ -112,6 +112,8 @@ The nonce text is phrased as a shareable project fact (ADR 0007: Codex refuses "
 - Wiring a new Codex hook changes the hooks file's `trusted_hash` (ADR 0002).
 - `MultiEdit` stays in the PostToolUse matcher for older Claude Code versions; the PreToolUse
   matcher does not need it.
+- In a linked worktree checkout, the edit push shows only when the file's bytes equal the main
+  checkout's parsed file, because `code.db` describes the main checkout.
 
 ## Re-probe method
 

@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
   buildGraph,
+  git,
+  gitCommit,
   graphProject,
   hookContext,
   makeCrankHome,
@@ -337,6 +340,35 @@ describe("pre-edit push", () => {
       symbols: [{ name: "price", arm: "shown", files: ["src/cart.ts"] }],
     });
     expect(fs.existsSync(path.join(ws.H, ".crank/usage.jsonl"))).toBe(false);
+  }, 30_000);
+
+  test("an edit in a linked worktree checkout pushes while its file matches the main checkout", () => {
+    const main = graphProject({
+      "src/target.ts": TARGET,
+      "src/a.ts": user("./target", "target", 1, "useA"),
+    });
+    const home = makeCrankHome();
+    git(main, "init", "-q");
+    fs.appendFileSync(path.join(main, ".git/info/exclude"), ".crank\n");
+    gitCommit(main, "init");
+    const linked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "crank-linked-")), "wt");
+    git(main, "worktree", "add", "-q", linked);
+    const file = path.join(linked, "src/target.ts");
+
+    const same = edit(linked, home, file, "return 1;");
+    expect(hookContext(same, "PreToolUse")).toBe(
+      "Editing target (src/target.ts): 1 calls in 1 other files, 0 in 0 test files.\nCallers:\n- src/a.ts:3 useA",
+    );
+    expect(pushes(main).at(-1)).toMatchObject({
+      path: "src/target.ts",
+      skip: null,
+      symbols: [{ name: "target", arm: "shown", skip: null }],
+    });
+
+    fs.writeFileSync(file, TARGET.replace("return 1;", "return 3;"));
+    const changed = edit(linked, home, file, "return 3;");
+    expect([changed.status, changed.stdout, changed.stderr]).toEqual([0, "", ""]);
+    expect(pushes(main).at(-1)).toMatchObject({ skip: "behind-parse", symbols: [] });
   }, 30_000);
 
   test("a Write shows the symbols whose text changed", () => {

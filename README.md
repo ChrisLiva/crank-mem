@@ -154,7 +154,9 @@ next with and without the push; every edit of an indexed file records one
 `edit-push` line in `usage.jsonl` either way. Codex hashes the `PreToolUse`
 command like any other hook, so the first `crank-mem upgrade` that wires it
 makes Codex ask for a hooks review: open codex in the project and accept it. See
-ADR 0019.
+ADR 0019. In a linked worktree checkout it shows only when the file's bytes
+equal the main checkout's parsed file, because the code graph describes the main
+checkout.
 
 ### Digests
 
