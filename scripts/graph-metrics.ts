@@ -98,19 +98,20 @@ function matches(raw: string, pairs: RpcPair[]): boolean {
   }
 }
 
-/** How many of the list's lines the computed pairs match, and the line count; null without a list. */
-function rpcPairsCorrect(
+/** How many of a hand-checked list's lines `ok` accepts, and the line count; null without a list. */
+function listCorrect(
   root: string,
-  pairs: RpcPair[],
+  file: string,
+  ok: (line: string) => boolean,
 ): { correct: number; lines: number } | null {
   let text: string;
   try {
-    text = fs.readFileSync(path.join(root, RPC_LIST), "utf-8");
+    text = fs.readFileSync(path.join(root, file), "utf-8");
   } catch {
     return null;
   }
   const lines = text.split("\n").filter((l) => l.trim() !== "");
-  return { correct: lines.filter((l) => matches(l, pairs)).length, lines: lines.length };
+  return { correct: lines.filter(ok).length, lines: lines.length };
 }
 
 /** The hand-checked table pairs: each line holds `consumer` as `path:line Query`, its `table` and its `provider` as `project: path`, or null for a pair that must stay unresolved. */
@@ -181,33 +182,15 @@ function tableLineMatches(raw: string, pairs: TablePair[]): boolean {
   }
 }
 
-/** How many of the table list's lines the computed pairs match, and the line count; null without a list. */
-function tablePairsCorrect(
-  root: string,
-  pairs: TablePair[],
-): { correct: number; lines: number } | null {
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(root, TABLE_LIST), "utf-8");
-  } catch {
-    return null;
-  }
-  const lines = text.split("\n").filter((l) => l.trim() !== "");
-  return {
-    correct: lines.filter((l) => tableLineMatches(l, pairs)).length,
-    lines: lines.length,
-  };
-}
-
 /** One line per figure; a later figure appends its line here. */
 function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
   const { resolved, named } = resolvedCalls(db);
   const specifiers = importSpecifiers(db, root);
   const pairs = rpcPairs(db);
   const paired = pairs.filter((p) => p.provider !== null && p.consumers.length > 0).length;
-  const listed = rpcPairsCorrect(root, pairs);
+  const listed = listCorrect(root, RPC_LIST, (l) => matches(l, pairs));
   const tables = tablePairs(db, root);
-  const tableListed = tablePairsCorrect(root, tables);
+  const tableListed = listCorrect(root, TABLE_LIST, (l) => tableLineMatches(l, tables));
   return [
     `files ${count(db, "SELECT count(*) AS n FROM files")}`,
     `import edges ${count(db, "SELECT count(*) AS n FROM imports")}`,
