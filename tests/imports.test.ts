@@ -480,6 +480,9 @@ test("workspace packages and a src/ Python package produce import edges", () => 
     "apps/web/src/built.ts": 'import { x } from "@fx/built";\n',
     "apps/web/src/legacy.ts": 'import { x } from "@fx/legacy";\n',
     "apps/web/src/nope.ts": 'import { x } from "@fx/nope";\n',
+    "packages/deep/package.json": `{"name":"@fx/deep","exports":${'{"import":'.repeat(60000)}"./src/index.ts"${"}".repeat(60000)}}`,
+    "packages/deep/src/index.ts": ONE_LINE,
+    "apps/web/src/deep.ts": 'import { d } from "@fx/deep";\nexport function deepUser() {}\n',
   });
   expect(runCli(pnpm, ["scan"]).status).toBe(0);
   const web = "apps/web/src/main.ts";
@@ -506,6 +509,9 @@ test("workspace packages and a src/ Python package produce import edges", () => 
     expect(importedBy(pnpm, target)).toBe(`${target}\nImported by: none\n`);
     expect(readGraph(pnpm)[`apps/web/src/${importer}`]).not.toHaveProperty("imports");
   }
+  const deep = runCli(pnpm, ["callers", "deepUser"]);
+  expect([deep.status, deep.stderr]).toEqual([0, ""]);
+  expect(deep.stdout).toStartWith("deepUser  apps/web/src/deep.ts:2-2  fn\n");
 
   for (const workspaces of [["libs/*"], { packages: ["libs/*"] }]) {
     const npm = makeCrankProject({
