@@ -162,6 +162,9 @@ describe("a table's contracts reach the push, the read and the search", () => {
     );
     expect(context).not.toContain(`History of ${DND}`);
 
+    const again = readQueries(p, "551be959");
+    expect([again.status, again.stderr, again.stdout]).toEqual([0, "", ""]);
+
     const found = runCli(p.consumer, ["search", DND], env).stdout.split("\n");
     expect(found.some((l) => l.startsWith(`${p.providerName}#${observation} `))).toBe(true);
 

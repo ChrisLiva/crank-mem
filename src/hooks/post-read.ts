@@ -31,8 +31,8 @@ import type { ObservationLine } from "./lib/wire.ts";
 // PostToolUse hook for Claude's Read and Bash, Claude Code only (ADR 0009).
 // When the agent reads a file memory has observations on, it adds that file's
 // newest lines from the store of the project that owns it, plus the sections
-// each helper below documents. Each section shows once per agent per session,
-// except paired files, which are never marked seen. Every path exits 0.
+// each helper below documents. Each section shows once per agent per session;
+// a read that showed only paired files is marked seen too. Every path exits 0.
 
 const HISTORY_LINES = 5;
 const PAIRED_FILES = 3;
@@ -222,14 +222,15 @@ function show(out: Assembled, tally: Tally, read: Read, lines: ObservationLine[]
   if (place(out, tally, read.rel, section(read, lines, handle), ids)) out.marked.push(read);
 }
 
-/** `read`'s paired files' sections, leaving out lines that repeat one already shown for `read`; never marked seen. */
+/** `read`'s paired files' sections, leaving out lines that repeat one already shown for `read`; true when one was placed. */
 function showPairs(
   out: Assembled,
   startStore: string,
   read: Read,
   own: History,
   pairStores: Map<string, PairStore>,
-) {
+): boolean {
+  let placed = false;
   const shownHashes = new Set(own.lines.map((l) => l.hash));
   for (const pair of own.pairs) {
     const ps = pairStores.get(pair.project);
@@ -242,14 +243,16 @@ function showPairs(
     const handle = ps.store === startStore ? "" : pair.project;
     const body = lines.map((l) => handle + formatLine(l)).join("\n");
     const text = `History of ${pair.project}/${pair.path}, paired with ${read.rel}:\n${body}`;
-    place(
+    const added = place(
       out,
       tallyFor(out, ps.store, ps.root),
       pair.path,
       text,
       lines.map((l) => l.id),
     );
+    placed ||= added;
   }
+  return placed;
 }
 
 /** `read`'s history section, when it has lines and the call has room, then its paired files' sections. */
@@ -279,7 +282,9 @@ function assembleRead(
       own.lines.map((l) => l.line),
       read.store === startStore ? "" : projectName(read.owner),
     );
-  showPairs(out, startStore, read, own, pairStores);
+  if (showPairs(out, startStore, read, own, pairStores) && !out.marked.includes(read)) {
+    out.marked.push(read);
+  }
 }
 
 /** Sections in read order until the next would pass MAX_BYTES; every read of an open store lands in its tally. */
