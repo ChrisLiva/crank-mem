@@ -7,7 +7,7 @@ import { EMBED_MODEL } from "../src/daemon/embedder.ts";
 import { redact } from "../src/daemon/redact.ts";
 import { CRANK_DIR, defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { openCodeDb, refreshFileFacts } from "../src/hooks/lib/code-db.ts";
-import { memoryPath, parseHandle, readStoreSync, type Position } from "../src/hooks/lib/memory.ts";
+import { parseHandle, readStoreSync, type Position } from "../src/hooks/lib/memory.ts";
 import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import {
   REPO_ROOT,
@@ -357,23 +357,20 @@ describe("digest job (black-box)", () => {
     ];
     expect(journey(root, [{ lines: okStream(scripted) }]).job.status).toBe(0);
 
-    const mod = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
-    const db = new mod.DatabaseSync(memoryPath(root));
-    const rows = db
-      .prepare(
-        `SELECT o.title AS title, s.path AS path, s.qualified_name AS name FROM observation_symbols s
-         JOIN observations o ON o.id = s.observation_id ORDER BY o.id, s.path, s.qualified_name`,
-      )
-      .all() as { title: string; path: string; name: string }[];
-    db.close();
-    const scanner = rows.filter((r) => r.title.startsWith("Scanner"));
-    expect(scanner.map((r) => `${r.path} → ${r.name}`)).toEqual([
+    const got = runCli(root, ["get", "1", "2", "3"]);
+    expect(got.status).toBe(0);
+    const symbolsOf = (title: string): string[] => {
+      const block = got.stdout.split(/\n\n(?=#\d+ )/).find((b) => b.includes(title)) ?? "";
+      const after = block.split("\nsymbols:\n")[1];
+      return after === undefined ? [] : after.split("\n").map((line) => line.trim());
+    };
+    expect(symbolsOf("Scanner")).toEqual([
       "src/a.ts → Box.open",
       "src/a.ts → Lid.close",
       "src/a.ts → run",
     ]);
-    const lock = rows.filter((r) => r.title.startsWith("Lock"));
-    expect(lock.map((r) => r.name)).toEqual(["f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7"]);
+    expect(symbolsOf("Lock")).toEqual(Array.from({ length: 8 }, (_, i) => `src/many.ts → f${i}`));
+    expect(symbolsOf("Deploy")).toEqual([]);
   });
 
   test("early exits settle the entry without calling claude", () => {

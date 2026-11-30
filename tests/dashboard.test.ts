@@ -675,6 +675,7 @@ describe("memory view", () => {
       head: null,
       sessionId: expect.stringMatching(/^seed-\d+$/),
       userId: null,
+      symbols: [],
       staleFlag: { atMs: expect.any(Number), reason: "retry is 6 s now" },
     });
     for (const [oid, status] of [

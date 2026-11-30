@@ -54,6 +54,8 @@ export type Observation = ObservationLine & {
   facts: string[];
   filesRead: string[];
   filesModified: string[];
+  /** The symbols the digest named, as stored: the file's path when the digest ran and the symbol's qualified name. */
+  symbols: { path: string; qualified: string }[];
   staleFlag: { atMs: number; reason: string } | null;
 };
 export type ConsolidationOutcome = "ok" | "conflict" | "rejected" | "retry" | "stopped";

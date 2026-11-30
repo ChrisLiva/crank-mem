@@ -171,6 +171,11 @@ export function get(db: sqlite.DatabaseSync, ids: number[]): Observation[] {
       "SELECT path, kind FROM observation_files WHERE observation_id = ? ORDER BY path",
       id,
     );
+    const symbols = all(
+      db,
+      "SELECT path, qualified_name FROM observation_symbols WHERE observation_id = ? ORDER BY path, qualified_name",
+      id,
+    );
     found.push({
       ...toLine(row),
       sessionId: String(row.session_id),
@@ -179,6 +184,7 @@ export function get(db: sqlite.DatabaseSync, ids: number[]): Observation[] {
       facts: JSON.parse(String(row.facts)) as string[],
       filesRead: files.filter((f) => f.kind === "read").map((f) => String(f.path)),
       filesModified: files.filter((f) => f.kind === "modified").map((f) => String(f.path)),
+      symbols: symbols.map((s) => ({ path: String(s.path), qualified: String(s.qualified_name) })),
       staleFlag:
         row.stale_at === null
           ? null

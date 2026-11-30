@@ -338,6 +338,7 @@ describe("appendDigest", () => {
         facts: input.facts,
         filesRead: input.filesRead,
         filesModified: input.filesModified,
+        symbols: [],
         staleFlag: null,
       },
     ]);

@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
 import { redact } from "../daemon/redact.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
-import { expandPaths } from "../hooks/lib/code-graph.ts";
+import { anchorStates, expandPaths } from "../hooks/lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "../hooks/lib/contracts.ts";
 import {
   formatLine,
@@ -441,7 +441,19 @@ function authorLine(userId: string): string {
   return userId === localUserId() ? "by you" : `by user ${userId.slice(0, USER_PREFIX_CHARS)}`;
 }
 
-function formatObservation(o: Observation): string {
+function symbolLines(root: string, o: Observation): string[] {
+  const states = anchorStates(root, o.symbols);
+  if (states.length === 0) return [];
+  return [
+    "symbols:",
+    ...states.map(
+      (s) => `  ${s.path} → ${s.qualified}${s.resolved === false ? " (unresolved)" : ""}`,
+    ),
+  ];
+}
+
+/** `root` is the project of the store `o` came from, whose code.db its symbol anchors check against. */
+function formatObservation(o: Observation, root: string): string {
   const list = (paths: string[]) => (paths.length > 0 ? paths.join(", ") : "(none)");
   return [
     formatLine(o),
@@ -454,6 +466,7 @@ function formatObservation(o: Observation): string {
       : "facts: (none)",
     `files read: ${list(o.filesRead)}`,
     `files modified: ${list(o.filesModified)}`,
+    ...symbolLines(root, o),
   ].join("\n");
 }
 
@@ -471,7 +484,7 @@ export async function get(args: string[]): Promise<number> {
   for (const store of stores) {
     const found = await getFrom(store, project.root);
     if (found === null) return 1;
-    blocks.push(...found.map((o) => store.name + formatObservation(o)));
+    blocks.push(...found.map((o) => store.name + formatObservation(o, store.root)));
   }
   if (blocks.length === 0) {
     console.error("crank-mem: no observation found.");

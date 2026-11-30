@@ -601,6 +601,58 @@ describe("stats: codex wiring", () => {
   });
 });
 
+describe("get: symbol anchors", () => {
+  test("get lists a symbol anchor and marks it unresolved once the symbol is gone", () => {
+    const root = initedCopy({
+      "src/a.ts": "export function run() {}\nexport class Box {\n  open() {}\n}\n",
+    });
+    expect(cli(root, "scan").status).toBe(0);
+    const [id, plain] = seedMemory(root, [
+      {
+        title: "Anchored",
+        symbols: [
+          { projectId: null, path: "src/a.ts", qualified: "run" },
+          { projectId: null, path: "src/a.ts", qualified: "Box.open" },
+        ],
+      },
+      { title: "Plain" },
+    ]);
+    const tail = (run: CliRun) => (run.stdout.split("files modified: (none)\n")[1] ?? "").trimEnd();
+
+    const before = cli(root, "get", String(id));
+    expect(before.status).toBe(0);
+    expect(tail(before)).toBe("symbols:\n  src/a.ts → Box.open\n  src/a.ts → run");
+    expect(cli(root, "get", String(plain)).stdout).not.toContain("symbols:");
+
+    // `run` leaves the file; `Box.open` stays.
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export class Box {\n  open() {}\n}\n");
+    expect(cli(root, "scan").status).toBe(0);
+    expect(tail(cli(root, "get", String(id)))).toBe(
+      "symbols:\n  src/a.ts → Box.open\n  src/a.ts → run (unresolved)",
+    );
+
+    // A bare method name is not the anchor's qualified name.
+    const bare = seedMemory(root, [
+      { title: "Bare", symbols: [{ projectId: null, path: "src/a.ts", qualified: "open" }] },
+    ])[0]!;
+    expect(tail(cli(root, "get", String(bare)))).toBe("symbols:\n  src/a.ts → open (unresolved)");
+
+    // The file is deleted: every anchor in it is unresolved.
+    fs.rmSync(path.join(root, "src/a.ts"));
+    expect(cli(root, "scan").status).toBe(0);
+    expect(tail(cli(root, "get", String(id)))).toBe(
+      "symbols:\n  src/a.ts → Box.open (unresolved)\n  src/a.ts → run (unresolved)",
+    );
+
+    // Without a code.db the graph cannot say, so no anchor is called unresolved.
+    for (const name of ["code.db", "code.db-wal", "code.db-shm"])
+      fs.rmSync(path.join(root, ".crank", name), { force: true });
+    expect(tail(cli(root, "get", String(id)))).toBe(
+      "symbols:\n  src/a.ts → Box.open\n  src/a.ts → run",
+    );
+  });
+});
+
 describe("upgrade", () => {
   /** An upgrade whose crank home holds a stop state, so no daemon starts to parse or rebuild the store under the test. */
   function upgradeStopped(root: string): CliRun {

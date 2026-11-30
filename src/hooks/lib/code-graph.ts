@@ -427,6 +427,33 @@ export function expandPaths(root: string, paths: string[], busyMs?: number): str
   return readCodeDb(root, (db) => (db === null ? paths : pathAliases(db, paths)), busyMs);
 }
 
+/** A stored symbol anchor as `root`'s code graph reads it now; `resolved` is null when the graph cannot say. */
+export type AnchorState = { path: string; qualified: string; resolved: boolean | null };
+
+/**
+ * Where each stored anchor stands: `path` is the file's current name (the first of its renames still in `files`,
+ * else the stored one) and `resolved` is whether that file holds a symbol of exactly that qualified name. A file
+ * gone from `files` is unresolved; a file not parsed yet, or no readable code.db, leaves `resolved` null.
+ */
+export function anchorStates(
+  root: string,
+  anchors: { path: string; qualified: string }[],
+): AnchorState[] {
+  if (anchors.length === 0) return [];
+  return readCodeDb(root, (db) =>
+    anchors.map(({ path, qualified }) => {
+      if (db === null) return { path, qualified, resolved: null };
+      const row = db.prepare("SELECT parsed_size FROM files WHERE path = ?");
+      const current = pathAliases(db, [path]).find((name) => row.get(name) !== undefined);
+      if (current === undefined) return { path, qualified, resolved: false };
+      if ((row.get(current) as { parsed_size: number | null }).parsed_size === null)
+        return { path: current, qualified, resolved: null };
+      const found = findSymbols(db, { file: current, symbol: qualified });
+      return { path: current, qualified, resolved: found.some((s) => s.qualified === qualified) };
+    }),
+  );
+}
+
 /** True when `files` holds the path parsed at exactly this size and mtime, so its rows describe the file on disk. */
 export function parsedAt(
   db: sqlite.DatabaseSync,

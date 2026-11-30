@@ -330,6 +330,7 @@ const observation = (id: number, title: string) => ({
   facts: [],
   filesRead: [],
   filesModified: [],
+  symbols: [],
   staleFlag: null,
 });
 

@@ -413,6 +413,7 @@ export function seedMemory(
         filesRead: o.filesRead ?? [],
         filesModified: o.filesModified ?? [],
         refs: (o.refs ?? []).map((r) => ({ ...r, projectId: r.projectId ?? null })),
+        symbols: o.symbols ?? [],
       })),
       proposals: opts.proposals ?? [],
       stale: opts.stale ?? [],
