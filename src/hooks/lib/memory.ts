@@ -189,6 +189,8 @@ export interface Memory {
     relPath: string,
     limit: number,
   ): { project: string; projectId: string | null; path: string }[];
+  /** Each distinct commit the digests were anchored to, in no order; a stored value is unchecked text. */
+  digestHeads(): string[];
   stats(model: string, sinceMs: number): MemoryStats;
   /** Pending proposals and unreviewed stale rows, oldest first; `limit` caps each list. */
   pending(limit: number): PendingWork;
@@ -539,6 +541,7 @@ function createMemory(db: sqlite.DatabaseSync, file: string): Memory {
     contentHashes: (ids) => queries.contentHashes(db, ids),
     links: () => queries.links(db),
     pairedPaths: (relPath, limit) => queries.pairedPaths(db, relPath, limit),
+    digestHeads: () => queries.digestHeads(db),
     stats: (model, sinceMs) => queries.stats(db, model, sinceMs),
     pending: (limit) => queries.pending(db, limit),
     proposalRows: (q) => queries.proposalRows(db, q),

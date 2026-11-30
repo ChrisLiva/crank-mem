@@ -381,6 +381,8 @@ export function seedMemory(
     links?: (string | ProjectRef)[];
     session?: string;
     next?: Position;
+    /** The commit the digest is anchored to (`digests.head`). */
+    head?: string;
   } = {},
 ): number[] {
   const n = ++seedCount;
@@ -416,7 +418,7 @@ export function seedMemory(
       stale: opts.stale ?? [],
       origin: null,
       originId: null,
-      head: null,
+      head: opts.head ?? null,
       links: (opts.links ?? []).map((l) => (typeof l === "string" ? { name: l, id: null } : l)),
       userId: null,
     });

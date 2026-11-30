@@ -7,15 +7,20 @@ import { openCodeDb, refreshFileFacts } from "../src/hooks/lib/code-db.ts";
 import { loadConfig } from "../src/hooks/lib/config.ts";
 import {
   childEnv,
+  committedProject,
   git,
   gitCommit,
   graphProject,
+  makeCrankHome,
   makeCrankProject,
   plantCodeDb,
+  queryCodeDb,
   REPO_ROOT,
   runCli,
   runHook,
+  seedMemory,
   setMtime,
+  stopDigests,
   tempDir,
   withReadOnlyCodeDb,
   type CliRun,
@@ -993,4 +998,106 @@ describe("impact", () => {
       );
     });
   });
+});
+
+describe("renames", () => {
+  const BODY = Array.from({ length: 12 }, (_, i) => `export const line${i} = ${i};`).join("\n");
+  const ODD = "sp ace\nnew é.ts";
+
+  /** One crank home with digests stopped, so no hook starts a daemon that parses under the test. */
+  function stoppedHome(): { CRANK_HOME: string } {
+    const home = makeCrankHome();
+    stopDigests(home);
+    return { CRANK_HOME: home };
+  }
+
+  /** Session-start writes the churn HEAD the job fills up to, then `graph-job` runs. */
+  function fill(root: string, env: { CRANK_HOME: string }): void {
+    expect(
+      runHook("src/hooks/session-start.ts", JSON.stringify(claudeSessionStart(root)), root, env)
+        .status,
+    ).toBe(0);
+    expect(runCli(root, ["graph-job", root], env).status).toBe(0);
+  }
+
+  /** One digest anchored to `head`; each title is its own, since the store keeps one row per text. */
+  const anchored = (root: string, head: string) =>
+    seedMemory(root, [{ title: `anchored to ${head}` }], { head });
+
+  const rows = (root: string) =>
+    queryCodeDb<{ commit_sha: string; old_path: string; new_path: string }>(
+      root,
+      "SELECT commit_sha, old_path, new_path FROM renames ORDER BY seq",
+    );
+  const meta = (root: string, key: string) =>
+    queryCodeDb<{ value: string }>(root, "SELECT value FROM meta WHERE key = ?", key)[0]?.value;
+  const head = (root: string) => git(root, "rev-parse", "HEAD").trim();
+
+  function move(root: string, from: string, to: string): string {
+    git(root, "mv", from, to);
+    gitCommit(root, `${from} to ${to}`);
+    return head(root);
+  }
+
+  test("the graph job records renames from the oldest anchor and then incrementally", () => {
+    const root = committedProject({ ".gitignore": ".crank/\n", "a.ts": BODY });
+    const env = stoppedHome();
+    const anchor = head(root);
+    // An orphan commit no branch reaches, a name that is not hex, and an unknown hash are skipped.
+    const lost = git(root, "commit-tree", "-m", "lost", "HEAD^{tree}").trim();
+    const unknown = "f".repeat(40);
+    for (const h of [lost, "--output=x", unknown]) anchored(root, h);
+    const ab = move(root, "a.ts", "b.ts");
+    const bc = move(root, "b.ts", ODD);
+    const newer = head(root);
+    anchored(root, anchor);
+    anchored(root, newer);
+
+    fill(root, env);
+    expect(rows(root)).toEqual([
+      { commit_sha: ab, old_path: "a.ts", new_path: "b.ts" },
+      { commit_sha: bc, old_path: "b.ts", new_path: ODD },
+    ]);
+    expect(meta(root, "renames.head")).toBe(newer);
+
+    const cd = move(root, ODD, "d.ts");
+    fill(root, env);
+    expect(rows(root).slice(2)).toEqual([{ commit_sha: cd, old_path: ODD, new_path: "d.ts" }]);
+    expect(rows(root)).toHaveLength(3);
+    expect(meta(root, "renames.head")).toBe(cd);
+
+    // A run with nothing new changes nothing.
+    fill(root, env);
+    expect(rows(root)).toHaveLength(3);
+  }, 30_000);
+
+  test("a first fill with no anchor records only the head, and later renames follow it", () => {
+    const root = committedProject({ ".gitignore": ".crank/\n", "a.ts": BODY });
+    const env = stoppedHome();
+    move(root, "a.ts", "b.ts");
+    fill(root, env);
+    expect(rows(root)).toEqual([]);
+    expect(meta(root, "renames.head")).toBe(head(root));
+
+    const bc = move(root, "b.ts", "c.ts");
+    fill(root, env);
+    expect(rows(root)).toEqual([{ commit_sha: bc, old_path: "b.ts", new_path: "c.ts" }]);
+  }, 30_000);
+
+  test("a shallow clone fills from its boundary when an anchor lies beyond it", () => {
+    const origin = committedProject({ ".gitignore": ".crank/\n", "a.ts": BODY });
+    const anchor = head(origin);
+    move(origin, "a.ts", "b.ts");
+    move(origin, "b.ts", "c.ts");
+    const cd = move(origin, "c.ts", "d.ts");
+    const parent = fs.realpathSync(tempDir("crank-shallow-"));
+    const clone = path.join(parent, "clone");
+    git(parent, "clone", "-q", "--depth", "2", `file://${origin}`, clone);
+    fs.cpSync(path.join(origin, ".crank"), path.join(clone, ".crank"), { recursive: true });
+    fs.rmSync(path.join(clone, ".crank/memory.db"), { force: true });
+    anchored(clone, anchor);
+
+    fill(clone, stoppedHome());
+    expect(rows(clone)).toEqual([{ commit_sha: cd, old_path: "c.ts", new_path: "d.ts" }]);
+  }, 30_000);
 });

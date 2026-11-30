@@ -229,6 +229,12 @@ export function links(db: sqlite.DatabaseSync): ReturnType<Memory["links"]> {
   }));
 }
 
+export function digestHeads(db: sqlite.DatabaseSync): string[] {
+  return all(db, "SELECT DISTINCT head FROM digests WHERE head IS NOT NULL").map((row) =>
+    String(row.head),
+  );
+}
+
 export function pairedPaths(
   db: sqlite.DatabaseSync,
   relPath: string,

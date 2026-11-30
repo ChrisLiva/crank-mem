@@ -9,6 +9,7 @@ import {
   buildGraph,
   digestProject,
   childEnv,
+  committedProject,
   git,
   gitCommit,
   killDaemon,
@@ -21,6 +22,7 @@ import {
   seedMemory,
   setMtime,
   spoolFiles,
+  queryCodeDb,
   startDaemon,
   stopDigests,
   userRecord,
@@ -1141,6 +1143,61 @@ describe("daemon graph jobs", () => {
       git(root, "rev-list", "--max-parents=0", "--first-parent", "HEAD").trim(),
     );
   }, 30_000);
+
+  test("a git that fails its log leaves graph-job and the daemon finishing, and a later commit retries", async () => {
+    const e = setup();
+    stopDigests(e.home);
+    const root = fs.realpathSync(
+      committedProject({ ".gitignore": ".crank/\n", "a.ts": "export const a = 1;\n".repeat(12) }),
+    );
+    temps.push(root);
+    withEnv({ CRANK_HOME: e.home }, () => registerProject(root));
+    buildGraph(root);
+    seedMemory(root, [{}], { head: git(root, "rev-parse", "HEAD").trim() });
+    const realGit = spawnSync("which", ["git"], { encoding: "utf-8" }).stdout.trim();
+    const bin = tempDir("crank-nolog-");
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\ncase " $* " in *" log "*) exit 1;; esac\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const shimmed = { ...e.env, PATH: `${bin}:${process.env.PATH}` };
+    const meta = (key: string) =>
+      queryCodeDb<{ value: string }>(root, "SELECT value FROM meta WHERE key = ?", key)[0]?.value;
+    const sessionStart = () =>
+      runHook("src/hooks/session-start.ts", JSON.stringify(claudeSessionStart(root)), root, e.env);
+
+    git(root, "mv", "a.ts", "b.ts");
+    gitCommit(root, "move");
+    expect(sessionStart().status).toBe(0);
+    expect(runCli(root, ["graph-job", root], shimmed).status).toBe(0);
+    expect(meta("renames.head")).toBeUndefined();
+    expect(meta("renames.tried")).toBe(git(root, "rev-parse", "HEAD").trim());
+
+    git(root, "mv", "b.ts", "c.ts");
+    gitCommit(root, "move again");
+    expect(sessionStart().status).toBe(0);
+    fs.rmSync(path.join(e.home, STOP_FILE));
+    const d = daemon(GRAPH_IDLE, { ...e, env: shimmed });
+    // A daemon that kept retrying the failed fill for the same HEAD would never idle out.
+    expect(await within(d.exited, 10_000)).toBe(0);
+    expect(meta("renames.tried")).toBe(git(root, "rev-parse", "HEAD").trim());
+    expect(meta("renames.head")).toBeUndefined();
+
+    // With the real git, a run at the same HEAD fills from the anchor and clears the failure mark.
+    const pairs = () =>
+      queryCodeDb<{ old_path: string; new_path: string }>(
+        root,
+        "SELECT old_path, new_path FROM renames ORDER BY seq",
+      );
+    expect(runCli(root, ["graph-job", root], e.env).status).toBe(0);
+    expect(pairs()).toEqual([
+      { old_path: "a.ts", new_path: "b.ts" },
+      { old_path: "b.ts", new_path: "c.ts" },
+    ]);
+    expect(meta("renames.head")).toBe(git(root, "rev-parse", "HEAD").trim());
+    expect(meta("renames.tried")).toBeUndefined();
+  }, 40_000);
 
   test("a stop state keeps the daemon from parsing and ends it", async () => {
     const e = setup();

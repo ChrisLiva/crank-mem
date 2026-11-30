@@ -12,7 +12,7 @@ import type { GraphStatus } from "./wire.ts";
 // other-version file is deleted and rebuilt, never migrated.
 
 export const CODE_DB = "code.db";
-const CODE_SCHEMA_VERSION = 5;
+const CODE_SCHEMA_VERSION = 6;
 /** Files larger than this are never parsed. */
 export const PARSE_MAX_BYTES = 256 * 1024;
 
@@ -120,6 +120,12 @@ CREATE TABLE IF NOT EXISTS cochange (
   rank INTEGER NOT NULL,
   PRIMARY KEY (path, partner)
 );
+CREATE TABLE IF NOT EXISTS renames (
+  seq INTEGER PRIMARY KEY,
+  commit_sha TEXT NOT NULL,
+  old_path TEXT NOT NULL,
+  new_path TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
 CREATE INDEX IF NOT EXISTS symbols_path ON symbols(path);
@@ -129,6 +135,8 @@ CREATE INDEX IF NOT EXISTS imports_to_path ON imports(to_path);
 CREATE INDEX IF NOT EXISTS namespaces_path ON namespaces(path);
 CREATE INDEX IF NOT EXISTS contracts_kind_name ON contracts(kind, name);
 CREATE INDEX IF NOT EXISTS contracts_path ON contracts(path);
+CREATE INDEX IF NOT EXISTS renames_old_path ON renames(old_path);
+CREATE INDEX IF NOT EXISTS renames_new_path ON renames(new_path);
 `;
 
 type CodeDbStatus = "open" | "missing" | "rebuild" | "unreadable" | "readonly" | "busy";

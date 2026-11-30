@@ -18,6 +18,7 @@ import {
 import { fileContracts, type ContractRow } from "../hooks/lib/contracts.ts";
 import { fileLinks, type FileLinks } from "../hooks/lib/imports.ts";
 import { computeProjectId, recordIdentityHead } from "../hooks/lib/identity.ts";
+import { fillRenames } from "../hooks/lib/renames.ts";
 import { isInstalled } from "../hooks/lib/owner.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { rank } from "../hooks/lib/scanner.ts";
@@ -341,10 +342,12 @@ export async function run(args: string[]): Promise<number> {
     if ("id" in computed)
       saveConfig(crankDir, { ...config, id: computed.id, local_only: computed.localOnly });
   }
-  const refreshed = await refreshGraph(root, config, {
-    deadlineMs: Date.now() + GRAPH_JOB_MS,
-  });
-  if (refreshed.status === "open") noteIdentityHead(root);
+  const deadlineMs = Date.now() + GRAPH_JOB_MS;
+  const refreshed = await refreshGraph(root, config, { deadlineMs });
+  if (refreshed.status === "open") {
+    noteIdentityHead(root);
+    fillRenames(root, deadlineMs);
+  }
   if (refreshed.status === "unreadable" || refreshed.status === "readonly") {
     console.error(`crank-mem: .crank/code.db is not readable (${refreshed.reason})`);
     return 1;
