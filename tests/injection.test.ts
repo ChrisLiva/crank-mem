@@ -135,6 +135,55 @@ describe("excerptOf", () => {
     expect(index[1]).toStartWith("- Preference 0:");
   });
 
+  describe("user preferences", () => {
+    const prefsFile = (n: number): string =>
+      "# Preferences\n\n## User Preferences\n\n" +
+      Array.from(
+        { length: n },
+        (_, i) => `- Habit ${i}: ${"spelled out at length ".repeat(5)}`,
+      ).join("\n") +
+      "\n";
+    const withUser = (md: string, userPrefs: string, budget = 1_000_000): string =>
+      excerptOf(md, budget, undefined, false, userPrefs).text;
+
+    test("render first, capped at PREFS_TOKEN_CAP with the oldest trimmed, and the trimmed ones are not indexed", () => {
+      const ex = withUser(CEREBRUM, prefsFile(30));
+      const user = section(ex, "User Preferences").filter((l) => l.startsWith("- "));
+      expect(estimateProseTokens(user.join("\n"))).toBeLessThanOrEqual(PREFS_TOKEN_CAP);
+      expect(user.join("\n")).toContain("Habit 29:"); // newest survives
+      expect(user.join("\n")).not.toContain("Habit 0:"); // oldest trimmed
+      expect(ex.indexOf("### User Preferences")).toBeLessThan(
+        ex.indexOf("### Project Conventions"),
+      );
+      expect(ex.indexOf("### Project Conventions")).toBeLessThan(ex.indexOf("### Memory"));
+      // preferences.md is not cerebrum.md: its bullets count in no "Not shown" tally.
+      expect(ex).not.toContain("Habit 0:");
+      expect(section(ex, "Not shown")[0]).toBe("### Not shown (8 of 17; grep .crank/cerebrum.md)");
+    });
+
+    test("a cerebrum with no preferences file reads as before, and an empty one adds no section", () => {
+      expect(withUser(CEREBRUM, "")).toBe(excerpt(CEREBRUM));
+      expect(withUser(CEREBRUM, "# Preferences\n\n## User Preferences\n")).toBe(excerpt(CEREBRUM));
+    });
+
+    test("under budget pressure project conventions and memory shed before a user preference", () => {
+      const user = "## User Preferences\n\n- Always answer in French\n";
+      const full = withUser(CEREBRUM, user);
+      const ex = withUser(CEREBRUM, user, Buffer.byteLength(full, "utf-8") - 60);
+      expect(ex).toContain("- Always answer in French");
+      expect(ex.length).toBeLessThan(full.length);
+      const tight = withUser(
+        CEREBRUM,
+        user,
+        // The preference alone, plus the "Not shown" header no cut removes.
+        Buffer.byteLength(withUser("# Cerebrum\n", user)) + 60,
+      );
+      expect(tight).toContain("- Always answer in French");
+      expect(tight).not.toContain("### Memory");
+      expect(tight).not.toContain("Prefers pnpm over npm");
+    });
+  });
+
   // Past its allowance the index outranks no bullet, and a preference outranks both.
   test("over budget, an index past its allowance sheds its oldest memory entries before any bullet", () => {
     const md =

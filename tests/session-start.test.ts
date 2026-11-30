@@ -139,6 +139,52 @@ describe("memory reaches the model whole (black-box)", () => {
   });
 });
 
+describe("user preferences (black-box)", () => {
+  const habits = (n: number): string =>
+    Array.from({ length: n }, (_, i) => `- Habit ${i}: ${"spelled out at length ".repeat(5)}`).join(
+      "\n",
+    );
+
+  test("preferences.md in the crank home comes first, newest kept under the 400-token cap, then project conventions", () => {
+    const root = makeCrankProject({ "a.ts": "const a = 1;" });
+    fs.writeFileSync(
+      path.join(root, ".crank/cerebrum.md"),
+      "# Cerebrum\n\n## Project Conventions\n\n- Always use tabs\n\n## Memory\n\n- **Fact**: a memory bullet\n",
+    );
+    const home = makeCrankHome();
+    fs.writeFileSync(
+      path.join(home, "preferences.md"),
+      `# Preferences\n\n## User Preferences\n\n${habits(30)}\n`,
+    );
+    const ctx = injectIn(root, home);
+    const order = ["### User Preferences", "### Project Conventions", "### Memory"].map((h) =>
+      ctx.indexOf(h),
+    );
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(ctx).toContain("- Habit 29:");
+    expect(ctx).not.toContain("- Habit 0:");
+    expect(ctx).toContain("- Always use tabs");
+    expect(ctx).toContain("- **Fact**: a memory bullet");
+  });
+
+  test("no preferences.md, or one that cannot be read, adds no section and the hook still exits 0", () => {
+    const root = makeCrankProject({ "a.ts": "const a = 1;" });
+    fs.writeFileSync(
+      path.join(root, ".crank/cerebrum.md"),
+      "# Cerebrum\n\n## Project Conventions\n\n- Always use tabs\n",
+    );
+    const missing = makeCrankHome();
+    const unreadable = makeCrankHome();
+    fs.mkdirSync(path.join(unreadable, "preferences.md")); // the read fails with EISDIR
+    for (const home of [missing, unreadable]) {
+      const ctx = injectIn(root, home);
+      expect(ctx).not.toContain("### User Preferences");
+      expect(ctx).toContain("### Project Conventions");
+    }
+  });
+});
+
 describe("cited files (black-box)", () => {
   /** A repo whose `src/geometry.py` changed in March and `src/stable.py` never; `.crank/` stays out of it. */
   function repo(): { root: string; january: string; march: string } {

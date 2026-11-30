@@ -12,11 +12,18 @@ export const SEEN_DIR = "seen";
 /** The name a session's main agent has in its seen file's name; a subagent has its agent id. */
 export const MAIN_AGENT = "main";
 
+/** The user's own preferences, shared by every project: markdown bullets, oldest first. */
+const PREFERENCES_FILE = "preferences.md";
+
 export type StopState = { reason: "credential" | "login"; atMs: number; detail: string };
 
 /** `||`, not `??`: an empty CRANK_HOME would turn every path under it relative. */
 export function crankHome(): string {
   return process.env.CRANK_HOME || path.join(os.homedir(), ".crank");
+}
+
+export function preferencesFile(): string {
+  return path.join(crankHome(), PREFERENCES_FILE);
 }
 
 /** The seen file of one agent of a session; `stem` is the session transcript's stem. */

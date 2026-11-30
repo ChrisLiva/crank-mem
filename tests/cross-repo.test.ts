@@ -1225,6 +1225,25 @@ describe("cross-repo memory", () => {
     expect(fs.readFileSync(codeDb)).toEqual(before);
   });
 
+  test("another project's excerpt carries no user preference of the reader", () => {
+    const ws = workspace();
+    fs.writeFileSync(
+      path.join(ws.home, "preferences.md"),
+      "## User Preferences\n\n- Always answer in French\n",
+    );
+    const run = runHook(
+      "src/hooks/post-read.ts",
+      JSON.stringify(claudePostRead(ws.H, path.join(ws.payments, "src/a.ts"), TRANSCRIPT)),
+      ws.H,
+      { CRANK_HOME: ws.home },
+    );
+    const ctx = hookContext(run);
+    expect(sectionOf(ctx, "Excerpt of")).toBeDefined();
+    expect(ctx).toContain("project payments-api's memory");
+    expect(ctx).not.toContain("Always answer in French");
+    expect(ctx).not.toContain("### User Preferences");
+  });
+
   test("stats counts cited paths as the excerpt tags them, with and without the store", () => {
     const ws = workspace();
     seedMemory(ws.H, [], { links: ["payments-api"] });

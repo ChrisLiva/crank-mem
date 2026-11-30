@@ -7,6 +7,7 @@ import { hookBudget, type GitBudget } from "./git-changes.ts";
 import { graphCounts, readCodeDb, type GraphCounts } from "./code-db.ts";
 import { CEREBRUM_FILE } from "./cerebrum-files.ts";
 import { debugEvent } from "./debug.ts";
+import { preferencesFile } from "./user-state.ts";
 import { driftNote } from "./drift.ts";
 import { formatLine, readStoreSync, storeStatus, type StoreRead } from "./memory.ts";
 import { linkedProjects } from "./registry.ts";
@@ -21,7 +22,10 @@ import { STORE_TEXT, type ObservationLine } from "./wire.ts";
 
 /** Ceiling on the whole excerpt, set to catch a runaway file. */
 const CEREBRUM_INJECT_TOKEN_CAP = 1500;
-/** Sub-cap on Project Conventions, so prefs can't crowd memory out of the excerpt. */
+/**
+ * Sub-cap on each of User Preferences and Project Conventions, so neither can crowd memory out of
+ * the excerpt; together they still fit CEREBRUM_INJECT_TOKEN_CAP.
+ */
 export const PREFS_TOKEN_CAP = 400;
 export const ADR_RECENT_COUNT = 20;
 /** Recent memory bullets shown whole; older memory bullets go to the index. */
@@ -112,6 +116,8 @@ const PROOF_AND_ADR_BULLETS = `- Memory is not proof of current behavior; verify
 
 export interface InjectionSources {
   cerebrumMd: string | null;
+  /** The user's `preferences.md`, shown ahead of the cerebrum's sections. Absent: none. */
+  userPrefsMd?: string | null;
   adrFilenames: string[];
   /** What `code.db` holds, for the anatomy pointer. Absent: the pointer carries no count. */
   graph?: GraphCounts | null;
@@ -170,8 +176,11 @@ export interface Excerpt {
 }
 
 /**
- * The injected slice of cerebrum.md: Project Conventions, then the most recent
- * memory bullets, whole.
+ * The injected slice of cerebrum.md: the user's preferences from `userPrefsMd` when given,
+ * then Project Conventions, then the most recent memory bullets, whole.
+ *
+ * User Preferences keep the newest bullets under PREFS_TOKEN_CAP and trim the older ones with no
+ * index entry, since preferences.md is not cerebrum.md; they count in no `Excerpt` figure.
  *
  * Every bullet lands in one of two buckets by the `## ` heading above it, in
  * document order, so an unmigrated file's Key Learnings and Do-Not-Repeat
@@ -186,9 +195,10 @@ export interface Excerpt {
  * Over either the token cap or `budgetBytes`, the oldest memory index entry
  * goes first while the memory index is over MEMORY_INDEX_ALLOWANCE_BYTES, then
  * the oldest recent memory bullet, which joins the index, then the rest of the
- * memory index, then the preference index entries, then the oldest preference:
- * the newest bullets consolidation added are what the next session most needs,
- * and a user-stated preference outranks anything the agent inferred.
+ * memory index, then the preference index entries, then the oldest preference,
+ * then the oldest user preference: the newest bullets consolidation added are
+ * what the next session most needs, and a user-stated preference outranks
+ * anything the agent inferred.
  *
  * `balanced` drops both index lists first, then the oldest bullet of whichever
  * kind takes more bytes, so the SUBAGENT_EXCERPT_BYTES budget still carries a
@@ -199,8 +209,11 @@ export function excerptOf(
   budgetBytes: number,
   cited?: CitationCheck,
   balanced = false,
+  userPrefsMd?: string | null,
 ): Excerpt {
   const sections = cerebrumSections(md);
+  const userPrefs = parseBullets((userPrefsMd ?? "").split("\n"));
+  capPrefs(userPrefs);
   const allPrefs = parseBullets(sections.prefs);
   const allMemory = parseBullets(sections.memory);
   const prefs = [...allPrefs];
@@ -216,7 +229,7 @@ export function excerptOf(
       list.forEach((b, i) => (list[i] = b + citationTags(b, cited)));
   }
 
-  const state: ExcerptState = { prefs, memory, prefsIndex, memoryIndex, total };
+  const state: ExcerptState = { userPrefs, prefs, memory, prefsIndex, memoryIndex, total };
   let text = renderExcerpt(state);
   while (
     text &&
@@ -241,6 +254,7 @@ export function excerptOf(
 
 /** The excerpt's bullet and index lists; `shedOne` cuts each from the front in place. */
 interface ExcerptState {
+  userPrefs: string[];
   prefs: string[];
   memory: string[];
   prefsIndex: string[];
@@ -273,9 +287,17 @@ function capPrefs(prefs: string[]): string[] {
 }
 
 function renderExcerpt(state: ExcerptState): string {
-  const { prefs, memory, prefsIndex, memoryIndex, total } = state;
-  if (!prefs.length && !memory.length && !prefsIndex.length && !memoryIndex.length) return "";
+  const { userPrefs, prefs, memory, prefsIndex, memoryIndex, total } = state;
+  if (
+    !userPrefs.length &&
+    !prefs.length &&
+    !memory.length &&
+    !prefsIndex.length &&
+    !memoryIndex.length
+  )
+    return "";
   const parts: string[] = [CEREBRUM_HEADER];
+  if (userPrefs.length) parts.push("### User Preferences", ...userPrefs);
   if (prefs.length) parts.push("### Project Conventions", ...prefs);
   if (memory.length) parts.push("### Memory", ...memory);
   const hidden = total - prefs.length - memory.length;
@@ -290,7 +312,7 @@ function listBytes(list: string[]): number {
 
 /** One cut by the drop rule `excerptOf` documents. */
 function shedOne(state: ExcerptState, balanced: boolean): void {
-  const { prefs, memory, prefsIndex, memoryIndex } = state;
+  const { userPrefs, prefs, memory, prefsIndex, memoryIndex } = state;
   const indexOver =
     balanced || !memory.length || listBytes(memoryIndex) > MEMORY_INDEX_ALLOWANCE_BYTES;
   if (memoryIndex.length && indexOver) memoryIndex.shift();
@@ -299,7 +321,8 @@ function shedOne(state: ExcerptState, balanced: boolean): void {
     const dropped = memory.shift()!;
     if (!balanced) memoryIndex.push(indexEntry(dropped));
   } else if (prefsIndex.length) prefsIndex.shift();
-  else prefs.shift();
+  else if (prefs.length) prefs.shift();
+  else userPrefs.shift();
 }
 
 /**
@@ -408,6 +431,8 @@ export function composeInjection(
             resolve: () => links,
           })
         : undefined,
+      false,
+      sources.userPrefsMd,
     );
     if (excerpt.text) shown.cerebrum = fit(excerpt.text);
   }
@@ -490,7 +515,13 @@ export function subagentInjection(
 
   const md = readCerebrum(crankDir);
   const excerpt = md
-    ? excerptOf(md, SUBAGENT_EXCERPT_BYTES, citationCheck({ root }, hookBudget()), true).text
+    ? excerptOf(
+        md,
+        SUBAGENT_EXCERPT_BYTES,
+        citationCheck({ root }, hookBudget()),
+        true,
+        readUserPreferences(),
+      ).text
     : "";
 
   const lines = [INJECTION_HEADING];
@@ -513,6 +544,15 @@ export function subagentInjection(
 export function readCerebrum(crankDir: string): string | null {
   try {
     return fs.readFileSync(path.join(crankDir, CEREBRUM_FILE), "utf-8");
+  } catch {
+    return null;
+  }
+}
+
+/** The one read of the user's preferences.md; a missing or unreadable file reads as absent. */
+function readUserPreferences(): string | null {
+  try {
+    return fs.readFileSync(preferencesFile(), "utf-8");
   } catch {
     return null;
   }
@@ -542,6 +582,7 @@ export function sessionStartInjection(
   const sources = {
     git: hookBudget(),
     cerebrumMd: readCerebrum(crankDir),
+    userPrefsMd: readUserPreferences(),
     adrFilenames: listAdrFilenames(root, config.adr_path),
     graph,
     adrPath: config.adr_path,

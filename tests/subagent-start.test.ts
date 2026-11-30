@@ -104,6 +104,36 @@ describe("subagent-start hook (black-box)", () => {
     expect(Buffer.byteLength(runningExcerpt, "utf-8")).toBeLessThanOrEqual(2048);
   });
 
+  test("user preferences lead the excerpt and the whole stays inside 2 KB", () => {
+    const root = makeCrankProject();
+    writeCerebrum(
+      root,
+      ["- **Tabs**: user wants tabs, not spaces (2026-10-01)."],
+      ["- **Build**: `make -j8` OOMs on CI; use `-j4` (2026-10-02)."],
+    );
+    const home = makeCrankHome();
+    fs.writeFileSync(
+      path.join(home, "preferences.md"),
+      "## User Preferences\n\n" +
+        Array.from({ length: 12 }, (_, i) => `- Habit ${i}: answers stay short and plain`).join(
+          "\n",
+        ) +
+        "\n",
+    );
+    const run = runHook(HOOK, JSON.stringify(claudeSubagentStart(root, "Explore")), undefined, {
+      CRANK_HOME: home,
+    });
+    const ctx = hookContext(run, "SubagentStart");
+    const excerpt = ctx.slice(ctx.indexOf("## Cerebrum"));
+    expect(Buffer.byteLength(excerpt, "utf-8")).toBeLessThanOrEqual(2048);
+    expect(excerpt.split("\n").filter((l) => l.startsWith("### "))[0]).toBe("### User Preferences");
+    expect(ctx.indexOf("### User Preferences")).toBeLessThan(
+      ctx.indexOf("### Project Conventions"),
+    );
+    expect(ctx).toContain("- Habit 11:");
+    expect(ctx).toContain("- **Tabs**: user wants tabs");
+  });
+
   test("injects the code pointer wherever the project root is found, and stays silent outside one", () => {
     // The template cerebrum holds headings and no bullets.
     const fresh = makeCrankProject();
