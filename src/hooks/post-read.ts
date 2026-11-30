@@ -154,9 +154,10 @@ async function fetchPairs(found: Histories): Promise<Map<string, PairStore>> {
   for (const [key, { root, paths }] of wanted) {
     if (root === null) continue;
     const store = memoryPath(root);
+    const names = new Map([...paths].map((p) => [p, expandPaths(root, [p], LINKED_WAIT_MS)]));
     const files = await readStore(
       root,
-      (m) => new Map([...paths].map((p) => [p, linesOf(m, [p])])),
+      (m) => new Map([...names].map(([p, aliases]) => [p, linesOf(m, aliases)])),
     );
     if (files.status === "open")
       out.set(key, { root, name: projectName(root), store, files: files.value });

@@ -293,7 +293,7 @@ async function ownerPairs(
   return r.status === "open" ? r.value : [];
 }
 
-/** A target's `--file` filter: the owner-relative path in the owner's store, else the paired paths in its project. */
+/** A target's `--file` filter: the owner-relative path in the owner's store, else the paired paths in its project with the names its renames gave them. */
 function targetFiles(
   target: Target,
   file: Scope["file"],
@@ -302,7 +302,8 @@ function targetFiles(
 ): string[] | null {
   if (file === null) return null;
   if (target.root === file.root) return file.names;
-  return pairs.filter((p) => pairsRoot(p, resolve) === target.root).map((p) => p.path);
+  const stored = pairs.filter((p) => pairsRoot(p, resolve) === target.root).map((p) => p.path);
+  return expandPaths(target.root, stored, LINKED_WAIT_MS);
 }
 
 /**

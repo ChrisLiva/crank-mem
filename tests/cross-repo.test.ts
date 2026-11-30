@@ -30,6 +30,7 @@ import {
   runHook,
   seedMemory,
   setMtime,
+  stopDigests,
   userRecord,
   withEnv,
 } from "./helpers.ts";
@@ -760,6 +761,51 @@ describe("cross-repo memory", () => {
     const got = runCli(ws.storefront, ["get", handle], sessionless(ws));
     expect(got.status).toBe(0);
     expect(got.stdout).toContain("Payments fact");
+  }, 30_000);
+
+  test("a pair's stored path that its project later renamed still reaches the history under the old name, in post-read and in search", () => {
+    const ws = workspace();
+    stopDigests(ws.home);
+    const env = sessionless(ws);
+    fs.writeFileSync(path.join(ws.payments, "src/pay.ts"), "export const pay = 1;\n");
+    gitCommit(ws.payments, "add pay");
+    const before = git(ws.payments, "rev-parse", "HEAD").trim();
+    seedMemory(ws.payments, [{ title: "Pay fact", filesRead: ["src/pay.ts"] }], { head: before });
+    git(ws.payments, "mv", "src/pay.ts", "src/pay2.ts");
+    gitCommit(ws.payments, "rename pay");
+    expect(
+      runHook(
+        "src/hooks/session-start.ts",
+        JSON.stringify(claudeSessionStart(ws.payments)),
+        ws.payments,
+        env,
+      ).status,
+    ).toBe(0);
+    expect(runCli(ws.payments, ["graph-job", ws.payments], env).status).toBe(0);
+    seedMemory(ws.storefront, [
+      {
+        title: "Cart calls pay",
+        filesRead: ["src/a.ts"],
+        refs: [{ project: "payments-api", path: "src/pay2.ts", kind: "read" }],
+      },
+    ]);
+
+    const read = runHook(
+      "src/hooks/post-read.ts",
+      JSON.stringify(
+        claudePostRead(ws.storefront, path.join(ws.storefront, "src/a.ts"), TRANSCRIPT),
+      ),
+      ws.storefront,
+      env,
+    );
+    expect(read.status).toBe(0);
+    expect(hookContext(read)).toMatch(
+      /\n\nHistory of payments-api\/src\/pay2\.ts, paired with src\/a\.ts:\npayments-api#\d+ .* Pay fact$/,
+    );
+
+    const found = runCli(ws.storefront, ["search", "Pay fact", "--file", "src/a.ts"], env);
+    expect(found.status).toBe(0);
+    expect(found.stdout).toMatch(/^payments-api#\d+ .* Pay fact$/m);
   }, 30_000);
 
   test("journey 2: recall from the other side", () => {
