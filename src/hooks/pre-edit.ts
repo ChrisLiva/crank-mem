@@ -25,7 +25,7 @@ import {
 } from "./lib/hook-io.ts";
 import { byCodeUnit, TEST_PATH } from "./lib/indexable.ts";
 import { ownerOf } from "./lib/owner.ts";
-import { transcriptStem } from "./lib/spool.ts";
+import { safeStem, transcriptStem } from "./lib/spool.ts";
 import { agentOf, markSeen, readSeen, seenFile } from "./lib/user-state.ts";
 import { hookActor, recordUsage, type EditPushSymbol, type UsageEvent } from "./lib/usage.ts";
 
@@ -307,9 +307,7 @@ function place(payload: HookPayload, cwd: string, file: string, touch: Touch): E
   const owned = ownedPath(owner);
   if (owner.kind === "unowned" || owned === null) return null;
   const session = hookActor(payload).session;
-  const stem =
-    transcriptStem(payload.transcript_path) ??
-    (session !== null && /^[\w.-]+$/.test(session) ? session : null);
+  const stem = transcriptStem(payload.transcript_path) ?? safeStem(session);
   if (stem === null) return null;
   const tree = owner.kind === "worktree" ? owner.top : owner.root;
   return {
