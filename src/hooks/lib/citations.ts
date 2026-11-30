@@ -1,9 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ISO_DATE } from "./bullets.ts";
+import { CEREBRUM_FILE, cerebrumLinks } from "./cerebrum-files.ts";
 import { readCodeDb } from "./code-db.ts";
+import { CRANK_DIR } from "./config.ts";
 import { readStoreSync } from "./memory.ts";
-import { linkedProjects } from "./registry.ts";
+import { linkedProjects, resolveProject } from "./registry.ts";
 
 /** The linked projects a checker may consult. */
 type Links = () => { name: string; root: string }[];
@@ -39,24 +41,41 @@ function placement(root: string): Placement {
 
 /**
  * Linked projects' placements: `links` listed on the first lookup, each `code.db` opened on the
- * first citation that resolves in it, for read only.
+ * first citation that resolves in it, for read only. A name on the cerebrum's links line resolves
+ * first through its id and the registry, so a project renamed since the line was written is found;
+ * a name the line lacks, or holds with an id that matches nothing, resolves through `links`.
  */
 interface LinkedPlacements {
   rootOf(name: string): string | undefined;
   at(root: string): Placement;
 }
 
-function linkedPlacements(links: Links): LinkedPlacements {
+function linkedPlacements(links: Links, cerebrum: string): LinkedPlacements {
   let roots: Map<string, string> | undefined;
+  let line: Map<string, string | null> | undefined;
   const placements = new Map<string, Placement>();
+  const viaLine = (name: string): string | undefined => {
+    line ??= new Map(cerebrumLinks(readText(cerebrum)).map((l) => [l.name, l.id]));
+    const id = line.get(name);
+    return id === undefined ? undefined : (resolveProject({ name, id }) ?? undefined);
+  };
   return {
-    rootOf: (name) => (roots ??= new Map(links().map((p) => [p.name, p.root]))).get(name),
+    rootOf: (name) =>
+      viaLine(name) ?? (roots ??= new Map(links().map((p) => [p.name, p.root]))).get(name),
     at: (root) => {
       let linked = placements.get(root);
       if (!linked) placements.set(root, (linked = placement(root)));
       return linked;
     },
   };
+}
+
+function readText(file: string): string {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -79,7 +98,10 @@ export function citationCheck(
   linked: { resolve: Links } | { ignore: Links } = { resolve: () => storeLinks(home.root) },
 ): CitationCheck {
   const resolve = "resolve" in linked;
-  const placements = linkedPlacements(resolve ? linked.resolve : linked.ignore);
+  const placements = linkedPlacements(
+    resolve ? linked.resolve : linked.ignore,
+    path.join(home.root, CRANK_DIR, CEREBRUM_FILE),
+  );
   const own = placement(home.root);
   return {
     status(text, sinceMs) {

@@ -479,6 +479,64 @@ describe("bullets citing linked projects", () => {
   }, 30_000);
 });
 
+describe("cerebrum links line", () => {
+  const ID = "0123456789abcdef0123456789abcdef01234567";
+  const scenario = (edit: boolean) => [
+    { lines: okStream(SAMPLE_DIGEST) },
+    {
+      lines: okStreamOf({
+        edits: edit ? [{ op: "add", heading: "Memory", bullet: "**Added**: new" }] : [],
+        proposals: [],
+        stale: [],
+      }),
+    },
+  ];
+  const run = (ws: ReturnType<typeof workspace>, edit = true) => {
+    const start = runHook(
+      "src/hooks/session-start.ts",
+      JSON.stringify(claudeSessionStart(ws.H)),
+      ws.H,
+      { CRANK_HOME: ws.home },
+    );
+    expect(start.status).toBe(0);
+    expect(journey(ws.H, scenario(edit), { home: ws.home }).job.status).toBe(0);
+    return fs.readFileSync(path.join(ws.H, ".crank/cerebrum.md"), "utf8");
+  };
+  const setup = (bullet: string) => {
+    const ws = workspace();
+    const config = path.join(ws.payments, ".crank/config.json");
+    const raw = JSON.parse(fs.readFileSync(config, "utf8"));
+    fs.writeFileSync(config, JSON.stringify({ ...raw, id: ID }));
+    seedMemory(ws.H, [], { links: ["payments-api"] });
+    fs.appendFileSync(path.join(ws.H, ".crank/cerebrum.md"), `${bullet}\n`);
+    return ws;
+  };
+  const mixed = "- **Mixed**: `src/h.ts` and `payments-api/src/a.ts` (2020-01-01).";
+
+  test("a written cerebrum names the linked projects its citations lead with, and drops the line when none remain", () => {
+    const ws = setup(mixed);
+    const id = JSON.parse(fs.readFileSync(path.join(ws.payments, ".crank/config.json"), "utf8")).id;
+    const md = run(ws);
+    expect(md).toContain("**Added**: new");
+    expect(md.split("## ")[0]).toBe(`# Cerebrum\n\n<!-- links: payments-api=${id} -->\n\n`);
+  }, 30_000);
+
+  test("a line naming no cited linked project is removed, and a project with no id stays off it", () => {
+    const ws = setup("- **Own**: `src/h.ts` (2020-01-01). `storefront/src/a.ts` too.");
+    const cerebrum = path.join(ws.H, ".crank/cerebrum.md");
+    const md = fs.readFileSync(cerebrum, "utf8");
+    fs.writeFileSync(
+      cerebrum,
+      md.replace("\n\n## ", `\n\n<!-- links: payments-api=${ID} -->\n\n## `),
+    );
+    seedMemory(ws.H, [], { links: ["payments-api", "storefront"] });
+    const next = run(ws);
+    expect(next).toContain("**Added**: new");
+    expect(next).not.toContain("<!-- links:");
+    expect(next.startsWith("# Cerebrum\n\n## User Preferences")).toBe(true);
+  }, 30_000);
+});
+
 describe("consolidation edge outcomes", () => {
   const B1 = "- **Plain**: the bullet cites no file (2026-10-01)";
   const START = `# Cerebrum\n\n## User Preferences\n\n## Memory\n\n${B1}\n`;

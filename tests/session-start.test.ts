@@ -172,6 +172,46 @@ describe("cited files (black-box)", () => {
   });
 });
 
+describe("cerebrum links line (black-box)", () => {
+  const ID = "0123456789abcdef0123456789abcdef01234567";
+  const bullet = "- **Pay**: see `payments-api/src/a.ts`.";
+  const tag = "[cited file missing: payments-api/src/a.ts]";
+
+  /** `H`'s cerebrum holds `bullet` and a links line naming `payments-api` by `linkId`; `payments-api` is now `billing`. */
+  function linked(linkId: string) {
+    const ws = workspace();
+    configure(ws.payments, { id: ID, name: "billing" });
+    const cerebrum = path.join(ws.H, ".crank/cerebrum.md");
+    const md = fs.readFileSync(cerebrum, "utf8");
+    fs.writeFileSync(
+      cerebrum,
+      md.replace("## User", `<!-- links: payments-api=${linkId} -->\n\n## User`) + `${bullet}\n`,
+    );
+    const start = () => {
+      const run = runHook(HOOK, JSON.stringify(claudeSessionStart(ws.H)), ws.H, {
+        CRANK_HOME: ws.home,
+      });
+      return hookContext(run);
+    };
+    return { ws, start };
+  }
+
+  test("a citation resolves through the id on the line to a project renamed since, and a bad id is ignored", () => {
+    const { ws, start } = linked(ID);
+    const ctx = start();
+    expect(ctx).toContain(bullet);
+    expect(ctx).not.toContain("[cited file");
+    expect(ctx).not.toContain("links:");
+
+    fs.rmSync(path.join(ws.payments, "src/a.ts"));
+    expect(start()).toContain(`${bullet} ${tag}`);
+
+    const bad = linked("../x");
+    expect(bad.start()).toContain(`${bullet} ${tag}`);
+    expect(fs.existsSync(path.join(bad.ws.payments, "src/a.ts"))).toBe(true);
+  });
+});
+
 describe("vendored-hook drift (black-box)", () => {
   /** A stand-in clone: just the package.json the drift check reads. */
   function fakeClone(version: unknown): string {

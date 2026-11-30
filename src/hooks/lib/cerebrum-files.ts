@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { errorMessage } from "./config.ts";
+import { errorMessage, isProjectId } from "./config.ts";
 import { debugEvent } from "./debug.ts";
 
 // The memory files under .crank/: their names, cerebrum's size limits, and the
@@ -84,6 +84,40 @@ export function splitPreamble(md: string): { preamble: string; body: string | nu
   const cut = md.startsWith("## ") ? 0 : md.indexOf("\n## ") + 1;
   if (cut === 0 && !md.startsWith("## ")) return { preamble: md, body: null };
   return { preamble: md.slice(0, cut), body: md.slice(cut) };
+}
+
+const LINKS_LINE = /^<!-- links:([^\n]*)-->[ \t]*\n?/m;
+
+/**
+ * The preamble's `<!-- links: name=id … -->` line as pairs: the id is null when it fails
+ * `isProjectId`. Names cannot hold `=` or a space (`citations.ts` → `fileCitations`).
+ */
+export function cerebrumLinks(md: string): { name: string; id: string | null }[] {
+  const line = LINKS_LINE.exec(splitPreamble(md).preamble)?.[1];
+  const pairs: { name: string; id: string | null }[] = [];
+  for (const token of line?.trim().split(/\s+/) ?? []) {
+    const eq = token.indexOf("=");
+    if (eq > 0) pairs.push({ name: token.slice(0, eq), id: validId(token.slice(eq + 1)) });
+  }
+  return pairs;
+}
+
+const validId = (id: string): string | null => (isProjectId(id) ? id : null);
+
+/** Whether `id` survives a round trip through the links line: it holds no space and no `-->`. */
+export const linkable = (id: string): boolean => isProjectId(id) && !/\s|-->/.test(id);
+
+/**
+ * `md` with its links line replaced by one naming `links`, or with none when `links` is empty. The
+ * line closes the preamble; a text with no `## ` heading is returned as it is.
+ */
+export function withLinksLine(md: string, links: { name: string; id: string }[]): string {
+  const { preamble, body } = splitPreamble(md);
+  if (body === null || (links.length === 0 && !LINKS_LINE.test(preamble))) return md;
+  const rest = preamble.replace(LINKS_LINE, "").trimEnd();
+  const line = links.map((l) => `${l.name}=${l.id}`).join(" ");
+  const parts = [rest, line && `<!-- links: ${line} -->`].filter(Boolean);
+  return parts.map((p) => `${p}\n\n`).join("") + body;
 }
 
 // The names an audit backup dir may hold: the audit skill's backup step

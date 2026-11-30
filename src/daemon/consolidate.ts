@@ -1,10 +1,18 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ARCHIVE_FILE, CEREBRUM_FILE, backupCerebrum } from "../hooks/lib/cerebrum-files.ts";
-import { citationCheck, type CitationCheck } from "../hooks/lib/citations.ts";
+import {
+  ARCHIVE_FILE,
+  CEREBRUM_FILE,
+  backupCerebrum,
+  cerebrumLinks,
+  linkable,
+  withLinksLine,
+} from "../hooks/lib/cerebrum-files.ts";
+import { citationCheck, fileCitations, type CitationCheck } from "../hooks/lib/citations.ts";
 import { CRANK_DIR } from "../hooks/lib/config.ts";
+import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { localDate, type Memory, type PendingWork } from "../hooks/lib/memory.ts";
-import { linkedProjects } from "../hooks/lib/registry.ts";
+import { linkedProjects, projectRefOf, projectResolver } from "../hooks/lib/registry.ts";
 import { writeTextAtomic } from "../hooks/lib/user-state.ts";
 import type { ConsolidationOutcome } from "../hooks/lib/wire.ts";
 import { applyEdits, numberBullets, type CerebrumEdit } from "./cerebrum-edit.ts";
@@ -188,6 +196,28 @@ function applyOutputEdits(
 }
 
 /**
+ * `md` with its links line naming the projects its citations lead with, each by the name the
+ * citation uses and the id its root's config holds. A name resolves when the store links it by
+ * that name or the old line names it, through the registry; one whose root holds no id is left out.
+ */
+function withLinks(md: string, memory: Memory): string {
+  const resolve = projectResolver();
+  const roots = new Map<string, string | null>();
+  for (const ref of [...memory.links(), ...cerebrumLinks(md)]) {
+    if (!roots.has(ref.name)) roots.set(ref.name, resolve(ref));
+  }
+  const heads = new Set<string>();
+  for (const rel of fileCitations(md)) if (rel.indexOf("/") > 0) heads.add(rel.split("/")[0]!);
+  const links: { name: string; id: string }[] = [];
+  for (const name of [...heads].sort(byCodeUnit)) {
+    const root = roots.get(name);
+    const id = root ? projectRefOf(root).id : null;
+    if (id !== null && linkable(id)) links.push({ name, id });
+  }
+  return withLinksLine(md, links);
+}
+
+/**
  * Back up `md`, replace it with `next` unless cerebrum changed since it was read, then append the
  * archived bullets. "retry" when the backup failed, "conflict" when cerebrum changed.
  */
@@ -245,7 +275,9 @@ export async function consolidate(
   }
 
   const sentStale = new Set(work.stale.map((s) => s.id));
-  const { next, archived, failed } = applyOutputEdits(md, r.output.edits, sentProposals);
+  const applied = applyOutputEdits(md, r.output.edits, sentProposals);
+  const { archived, failed } = applied;
+  const next = applied.next === md ? md : withLinks(applied.next, memory);
 
   const run = { startedMs, model: r.model, costUsd: r.costUsd };
   if (next !== md) {
