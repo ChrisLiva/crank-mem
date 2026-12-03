@@ -243,7 +243,32 @@ describe("upgrade moves the cerebrum file into memory.db", () => {
     const retry = upgrade(root);
     expect(retry.status).toBe(0);
     expect(movedLines(retry.stdout)[0]).toContain("moved 5 bullets");
+    expect(fs.existsSync(archive)).toBe(false);
+    expect(importedCopies(root, "cerebrum-archive-")).toHaveLength(1);
   });
+
+  test.if(process.platform === "darwin")(
+    "a file that cannot be removed stays in place with nothing imported; the next upgrade moves it",
+    () => {
+      const root = projectWith(FIXTURE);
+      const flags = (flag: string) => Bun.spawnSync(["chflags", flag, cerebrumFile(root)]);
+      flags("uchg");
+      try {
+        const run = upgrade(root);
+        expect(run.status).toBe(1);
+        expect(run.stderr).toContain(
+          "crank-mem: could not move .crank/cerebrum.md into memory.db (",
+        );
+        expect(fs.readFileSync(cerebrumFile(root), "utf-8")).toBe(FIXTURE);
+        expect(got(root, "b1").status).toBe(1);
+      } finally {
+        flags("nouchg");
+      }
+      const retry = upgrade(root);
+      expect(retry.status).toBe(0);
+      expect(movedLines(retry.stdout)[0]).toContain("moved 5 bullets");
+    },
+  );
 
   test("a store the write cannot open leaves the file and fails", () => {
     const root = projectWith(FIXTURE);
@@ -346,9 +371,10 @@ describe("upgrade recovers a cerebrum a pull deleted from git history", () => {
     expect(importedCopies(root)).toEqual([]);
   });
 
-  test("a missing file that no commit deleted takes nothing and exits 0", () => {
+  test("a tracked file removed with no deleting commit takes nothing and exits 0", () => {
     const root = projectWith(FIXTURE);
     git(root, "init", "-q");
+    git(root, "add", "-f", ".crank/cerebrum.md");
     gitCommitAt(root, "start", "2026-01-01T00:00:00Z");
     fs.rmSync(cerebrumFile(root));
     const run = upgrade(root);

@@ -117,11 +117,18 @@ function bulletOf(kind: BulletKind, lines: string[], today: string, mode: Mode):
   };
 }
 
-/** Copies `file` into `copyDir` as `<prefix>-<stamp>.md`; returns the copy's path. The caller removes `file`. */
-function setAside(file: string, copyDir: string, prefix: string, stamp: string): string {
+/** Copies or renames `file` into `copyDir` as `<prefix>-<stamp>.md`; returns the copy's path. */
+function setAside(
+  file: string,
+  copyDir: string,
+  prefix: string,
+  stamp: string,
+  how: "copy" | "rename",
+): string {
   fs.mkdirSync(copyDir, { recursive: true });
   const copy = path.join(copyDir, `${prefix}-${stamp}.md`);
-  fs.copyFileSync(file, copy);
+  if (how === "copy") fs.copyFileSync(file, copy);
+  else fs.renameSync(file, copy);
   return copy;
 }
 
@@ -166,9 +173,10 @@ function insertIntoStore(root: string): Insert {
 }
 
 /**
- * The one move: `archive`, when present, is copied and deleted first and its contents stay out;
- * then `file` is copied, its bullets and links inserted through `insert` (not called with
- * neither), and `file` deleted. A throw returns `failed` with `file` in place and nothing imported.
+ * The one move: `archive`, when present, is copied aside and deleted first and its contents stay
+ * out; then `file` is renamed aside and its bullets and links inserted from the copy through
+ * `insert` (not called with neither), the copy renamed back when the insert throws. A throw
+ * returns `failed` with `file` in place and nothing imported.
  */
 function moveBullets(
   m: {
@@ -184,14 +192,18 @@ function moveBullets(
   try {
     const stamp = fileStamp();
     if (fs.existsSync(m.archive)) {
-      setAside(m.archive, m.copyDir, `${m.prefix}-archive`, stamp);
+      setAside(m.archive, m.copyDir, `${m.prefix}-archive`, stamp, "copy");
       fs.rmSync(m.archive);
     }
     if (!fs.existsSync(m.file)) return { status: "none" };
-    const copy = setAside(m.file, m.copyDir, m.prefix, stamp);
-    const { moved, leftOut } = insertFrom(m.file, m.mode, m.insert, today);
-    fs.rmSync(m.file);
-    return { status: "moved", moved, leftOut, copy };
+    const copy = setAside(m.file, m.copyDir, m.prefix, stamp, "rename");
+    try {
+      const { moved, leftOut } = insertFrom(copy, m.mode, m.insert, today);
+      return { status: "moved", moved, leftOut, copy };
+    } catch (err) {
+      fs.renameSync(copy, m.file);
+      throw err;
+    }
   } catch (err) {
     return { status: "failed", error: errorMessage(err) };
   }
@@ -222,13 +234,12 @@ export type RecoverResult =
 const GIT_RECOVER_TIMEOUT_MS = 10_000;
 
 /**
- * For a project whose `.crank/cerebrum.md` is missing and whose store holds no bullet row: imports
- * the file as the most recent commit that deleted it left it, saving that text as a copy under
- * `.crank/backups/imported/` first. Any git miss, and a file with no bullet, return `none`, with
- * no copy left.
+ * For a project whose `.crank/cerebrum.md` is missing, which the caller checks, and whose store
+ * holds no bullet row: imports the file as it stood before the most recent commit that deleted it,
+ * saving that text as a copy under `.crank/backups/imported/` first. Any git miss, and a file with
+ * no bullet, return `none`, with no copy left.
  */
 export function recoverCerebrum(root: string, crankDir: string): RecoverResult {
-  if (fs.existsSync(path.join(crankDir, CEREBRUM_FILE))) return { status: "none" };
   const store = readStoreSync(root, (m) => m.hasBullets());
   const empty = store.status === "missing" || (store.status === "open" && !store.value);
   if (!empty) return { status: "none" };
@@ -260,8 +271,8 @@ export function recoverCerebrum(root: string, crankDir: string): RecoverResult {
 }
 
 /**
- * Inserts the bullets and links of `file`, a copy `importCerebrum` set aside, into the project's
- * `memory.db` by the same rules; copies and deletes nothing.
+ * Inserts the bullets and links of `file`, a copy `importCerebrum` set aside or `recoverCerebrum`
+ * wrote from git, into the project's `memory.db` by the same rules; copies and deletes nothing.
  */
 export function importCerebrumCopy(root: string, file: string): ImportResult {
   try {
