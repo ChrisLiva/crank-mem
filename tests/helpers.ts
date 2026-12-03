@@ -17,6 +17,12 @@ import {
   type Position,
 } from "../src/hooks/lib/memory.ts";
 import { SCHEMA_VERSION } from "../src/hooks/lib/memory-schema.ts";
+import {
+  openPreferencesForWrite,
+  PREFERENCES_SCHEMA_VERSION,
+  preferencesPath,
+  readPreferencesSync,
+} from "../src/hooks/lib/preferences-store.ts";
 import { DAEMON_FILE, type DaemonState, type SpoolEntry } from "../src/hooks/lib/spool.ts";
 import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import { EMBED_MODEL } from "../src/daemon/embedder.ts";
@@ -471,6 +477,49 @@ export function seedBullets(
   } finally {
     memory.close();
   }
+}
+
+/** Import the preferences into `<home>/preferences.db` and return the ids of the ones it inserted, in input order. */
+export function seedPreferences(
+  home: string,
+  bullets: { text: string; checkedDate?: string }[],
+): number[] {
+  const opened = openPreferencesForWrite(home);
+  if (opened.status !== "open") throw new Error(`seedPreferences: store is ${opened.status}`);
+  try {
+    const before = readPreferencesSync((p) => p.liveBullets(), home);
+    const known = new Set(before.status === "open" ? before.value.map((b) => b.id) : []);
+    opened.store.importBullets(
+      bullets.map((b) => ({
+        kind: "user_preference" as const,
+        text: b.text,
+        checkedDate: b.checkedDate ?? "2026-01-02",
+        checkedSha: null,
+      })),
+    );
+    const after = readPreferencesSync((p) => p.liveBullets(), home);
+    return (after.status === "open" ? after.value : [])
+      .map((b) => b.id)
+      .filter((id) => !known.has(id));
+  } finally {
+    opened.store.close();
+  }
+}
+
+/** Write `<home>/preferences.db` in WAL mode at a schema version newer than this code's. */
+export function plantPreferences(home: string, _state: "newer"): void {
+  const file = preferencesPath(home);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(file);
+  db.exec("PRAGMA journal_mode=WAL");
+  db.exec(`PRAGMA user_version = ${PREFERENCES_SCHEMA_VERSION + 1}`);
+  db.close();
+}
+
+/** `YYYY-MM-DD` of the day `offsetDays` from now in `timeZone`. */
+export function localDate(offsetDays: number, timeZone: string): string {
+  return new Date(Date.now() + offsetDays * 86_400_000).toLocaleDateString("en-CA", { timeZone });
 }
 
 /** Store one vector so `search` embeds its query. */

@@ -20,8 +20,10 @@ import { toPosix } from "../hooks/lib/indexable.ts";
 import { normalizedHash } from "../hooks/lib/memory-write.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
 import { linkedProjects, projectResolver, rootsOfName } from "../hooks/lib/registry.ts";
+import { readPreferencesSync } from "../hooks/lib/preferences-store.ts";
 import { relatedFiles } from "../hooks/lib/related-files.ts";
 import { cliActor, recordUsage, type UsageEvent } from "../hooks/lib/usage.ts";
+import { crankHome } from "../hooks/lib/user-state.ts";
 import {
   isObservationType,
   type Observation,
@@ -237,7 +239,8 @@ function storeHits(
     hash: hashes.get(hit.line.id) ?? `${root}#${hit.line.id}`,
     createdAtMs: hit.line.createdAtMs,
   }));
-  const withBullets = query.bullets && query.files === null && !query.stale;
+  const withBullets =
+    query.bullets && query.files === null && !query.stale && query.bulletKind !== "user_preference";
   const bullets = withBullets
     ? memory
         .searchBullets({
@@ -419,10 +422,46 @@ async function federatedSearch(
     const r = await readStore(target.root, (m) => storeHits(m, target.name, target.root, query));
     if (r.status === "open") hits.push(...r.value);
   }
+  if (scope.file === null) hits.push(...preferenceHits(base));
   // A stable sort keeps the current store's hits, listed first, ahead of equal scores.
   hits.sort((a, b) => b.score - a.score);
   const seen = new Set<string>();
   return hits.filter((hit) => !seen.has(hit.hash) && seen.add(hit.hash)).slice(0, base.limit);
+}
+
+/**
+ * The preferences store's bullet hits, listed after every project store's so equal scores keep the
+ * project first; none for a search that `--file`, `--stale` or a project bullet type narrows away.
+ */
+function preferenceHits(query: Omit<StoreQuery, "files" | "related">): StoreHit[] {
+  const wanted =
+    query.bullets &&
+    !query.stale &&
+    (query.bulletKind === null || query.bulletKind === "user_preference");
+  if (!wanted) return [];
+  const home = crankHome();
+  const r = readPreferencesSync(
+    (p) =>
+      p.searchBullets({
+        text: query.text,
+        vector: query.vector,
+        limit: query.limit,
+        kind: query.bulletKind,
+        sinceMs: query.sinceMs,
+      }),
+    home,
+  );
+  if (r.status !== "open") return [];
+  return r.value.map(({ bullet, score }) => ({
+    kind: "bullet",
+    name: "",
+    root: home,
+    score,
+    bullet,
+    handle: `#u${bullet.id}`,
+    hash: normalizedHash(bullet.text),
+    createdAtMs: bullet.createdAtMs,
+  }));
 }
 
 type SearchEvent = Omit<Extract<UsageEvent, { channel: "search" }>, "ids">;
@@ -457,8 +496,13 @@ export async function queryVector(
 
 type Handle = NonNullable<ReturnType<typeof parseHandle>>;
 
-/** A store the handles name: `handles` in the order given, each with its kind. */
-type HandleStore = { name: string; root: string; handles: { id: number; kind: Handle["kind"] }[] };
+/** A store the handles name, the user's preferences store (rooted at the crank home) for the `u` handles: `handles` in the order given, each with its kind. */
+type HandleStore = {
+  name: string;
+  root: string;
+  preferences: boolean;
+  handles: { id: number; kind: Handle["kind"] }[];
+};
 
 function parseHandles(args: string[]): Handle[] | null {
   const handles = args.map(parseHandle);
@@ -473,14 +517,22 @@ function routeHandles(handles: Handle[], current: string): HandleStore[] | null 
   const stores = new Map<string, HandleStore>();
   const targets = new Map<string, Target | null>([["", { name: "", root: current }]]);
   for (const h of handles) {
+    if (h.kind === "preference") {
+      const home = crankHome();
+      const store = stores.get(home) ?? { name: "", root: home, preferences: true, handles: [] };
+      store.handles.push({ id: h.id, kind: h.kind });
+      stores.set(home, store);
+      continue;
+    }
     let target = targets.get(h.project);
     if (target === undefined) targets.set(h.project, (target = namedStore(h.project, current)));
     if (target === null) return null;
-    const store = stores.get(target.root) ?? { ...target, handles: [] };
+    const store = stores.get(target.root) ?? { ...target, preferences: false, handles: [] };
     store.handles.push({ id: h.id, kind: h.kind });
     stores.set(target.root, store);
   }
-  if (!stores.has(current)) stores.set(current, { name: "", root: current, handles: [] });
+  if (!stores.has(current))
+    stores.set(current, { name: "", root: current, preferences: false, handles: [] });
   return [...stores.values()];
 }
 
@@ -601,6 +653,7 @@ export async function get(args: string[]): Promise<number> {
  * only; null once the current store's note is printed.
  */
 async function getFrom(store: HandleStore, current: string): Promise<string[] | null> {
+  if (store.preferences) return getPreferences(store);
   const idsOf = (kind: Handle["kind"]) =>
     store.handles.filter((h) => h.kind === kind).map((h) => h.id);
   const [observationIds, bulletIds] = [idsOf("observation"), idsOf("bullet")];
@@ -629,5 +682,16 @@ async function getFrom(store: HandleStore, current: string): Promise<string[] | 
     const b = h.kind === "bullet" ? bulletById.get(h.id) : undefined;
     if (o) return [store.name + formatObservation(o, store.root)];
     return b ? [formatBullet(b, `${store.name}#b${b.id}`)] : [];
+  });
+}
+
+/** The preferences store's blocks for its `u` handles in the order given; none when it does not open. It records no usage line. */
+function getPreferences(store: HandleStore): string[] {
+  const r = readPreferencesSync((p) => p.bulletsById(store.handles.map((h) => h.id)), store.root);
+  if (r.status !== "open") return [];
+  const byId = new Map(r.value.map((b) => [b.id, b]));
+  return store.handles.flatMap((h) => {
+    const b = byId.get(h.id);
+    return b ? [formatBullet(b, `#u${b.id}`)] : [];
   });
 }

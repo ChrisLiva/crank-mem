@@ -7,6 +7,7 @@ import {
   committedProject,
   git,
   gitCommit,
+  localDate,
   makeCrankHome,
   plantMemory,
   runCli,
@@ -174,10 +175,6 @@ describe("graph search over call edges", () => {
     expect(ids(runCli(root, ["search", "src/Other.java"]).stdout)).toEqual([other]);
   });
 });
-
-function localDate(offsetDays: number, timeZone: string): string {
-  return new Date(Date.now() + offsetDays * 86_400_000).toLocaleDateString("en-CA", { timeZone });
-}
 
 const SEARCH_USAGE =
   "Usage: crank-mem search <query> [--limit n] [--type t] [--since YYYY-MM-DD] [--file path]";

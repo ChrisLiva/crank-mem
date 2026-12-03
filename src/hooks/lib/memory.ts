@@ -256,7 +256,7 @@ export function memoryPath(root: string): string {
  * Opens a store to read, or returns null when the file is missing (node:sqlite creates a missing file on open).
  * Read-write: under bun a read-only open of a closed WAL store with no -shm fails.
  */
-function openForRead(mod: typeof sqlite, file: string): sqlite.DatabaseSync | null {
+export function openForRead(mod: typeof sqlite, file: string): sqlite.DatabaseSync | null {
   if (!fs.existsSync(file)) return null;
   const db = new mod.DatabaseSync(file, { timeout: 200 });
   try {
@@ -342,7 +342,7 @@ function writerAt(db: sqlite.DatabaseSync, file: string, v: number): MemoryWrite
  * A query that failed on a store that opened (a missing table, a damaged page, a lock past the
  * timeout) reads as "unreadable"; any other error is a bug in the reader and propagates.
  */
-function unreadableOr(err: unknown): { status: "unreadable" } {
+export function unreadableOr(err: unknown): { status: "unreadable" } {
   if ((err as { code?: unknown } | null)?.code === "ERR_SQLITE_ERROR")
     return { status: "unreadable" };
   throw err;
