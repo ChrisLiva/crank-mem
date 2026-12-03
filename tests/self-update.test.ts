@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { cleanup, plantMemory, tempDir } from "./helpers.ts";
+import { cleanup, plantMemory, plantPreferences, tempDir } from "./helpers.ts";
 import {
   type Call,
   fakeTool,
@@ -224,6 +224,61 @@ describe("rollback", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("cannot read the schema version");
     expect(current(H)).toBe("versions/1.1.0");
+  }, 60_000);
+
+  test("a preferences store newer than the previous version's schema refuses and names it", async () => {
+    const { H, env } = await updated();
+    plantPreferences(H, "newer");
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["rollback"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("cannot go back to 1.0.0");
+    expect(result.stderr.split("\n").some((line) => line.endsWith("preferences.db"))).toBe(true);
+    expect(result.stderr).toContain("restore-memory --user");
+    expect(current(H)).toBe("versions/1.1.0");
+
+    const older = runInstalled(H, tempDir("crank-cwd-"), ["self-update", "--to", "v1.0.0"], env);
+    expect(older.status).toBe(1);
+    expect(older.stderr).toContain("cannot go back to 1.0.0");
+    expect(older.stderr.split("\n").some((line) => line.endsWith("preferences.db"))).toBe(true);
+    expect(current(H)).toBe("versions/1.1.0");
+  }, 60_000);
+
+  test("a previous version without a preferences store file is not refused for it", async () => {
+    const { H, env } = await updated();
+    plantPreferences(H, "newer");
+    fs.rmSync(path.join(H, "versions/1.0.0/src/hooks/lib/preferences-store.ts"));
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["rollback"], env);
+    expect(result.stderr).not.toContain("cannot go back");
+    expect(result.stderr).not.toContain("cannot read the schema version");
+    expect(current(H)).toBe("versions/1.0.0");
+  }, 60_000);
+
+  test("a preferences store file without its version line reads as unreadable", async () => {
+    const { H, env } = await updated();
+    plantPreferences(H, "newer");
+    const file = path.join(H, "versions/1.0.0/src/hooks/lib/preferences-store.ts");
+    fs.writeFileSync(
+      file,
+      fs
+        .readFileSync(file, "utf-8")
+        .split("\n")
+        .filter((line) => !line.startsWith("export const PREFERENCES_SCHEMA_VERSION"))
+        .join("\n"),
+    );
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["rollback"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "crank-mem: cannot read the schema version of 1.0.0; staying on 1.1.0",
+    );
+    expect(current(H)).toBe("versions/1.1.0");
+  }, 60_000);
+
+  test("no preferences store on disk refuses nothing on its account", async () => {
+    const { H, env } = await updated();
+    expect(fs.existsSync(path.join(H, "preferences.db"))).toBe(false);
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["rollback"], env);
+    expect(result.status).toBe(0);
+    expect(current(H)).toBe("versions/1.0.0");
   }, 60_000);
 
   test("self-update --to an older tag goes through the same guard", async () => {

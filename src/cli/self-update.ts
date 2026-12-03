@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { errorMessage } from "../hooks/lib/config.ts";
 import { storeVersion } from "../hooks/lib/memory.ts";
+import { preferencesPath, preferencesVersion } from "../hooks/lib/preferences-store.ts";
 import { registeredRoots } from "../hooks/lib/registry.ts";
 import { parseArgs, stringFlag } from "./args.ts";
 import { COMMANDS } from "./commands.ts";
@@ -29,25 +30,45 @@ function repairFromCurrent(): number {
   return result.status ?? 1;
 }
 
-type Blockers = { ok: true } | { ok: false; roots: string[] } | { ok: false; unreadable: true };
+type Blockers =
+  | { ok: true }
+  | { ok: false; roots: string[]; preferences: boolean }
+  | { ok: false; unreadable: true };
 
-/** The registered roots whose memory.db schema is newer than the copy at `targetDir` reads. */
-function schemaBlockers(targetDir: string): Blockers {
-  let target: number;
+/** The N in the `export const <name> = N;` line of the file at `file`; null when it has none or cannot be read. */
+function declaredVersion(file: string, name: string): number | null {
   try {
-    const text = fs.readFileSync(path.join(targetDir, "src/hooks/lib/memory-schema.ts"), "utf-8");
-    const match = /export const SCHEMA_VERSION = (\d+);/.exec(text);
-    if (!match) return { ok: false, unreadable: true };
-    target = Number(match[1]);
+    const match = new RegExp(`export const ${name} = (\\d+);`).exec(fs.readFileSync(file, "utf-8"));
+    return match ? Number(match[1]) : null;
   } catch {
-    return { ok: false, unreadable: true };
+    return null;
   }
+}
+
+/**
+ * Whether the preferences store on disk is newer than the copy at `lib` reads; null when the copy
+ * cannot say. A copy with no preferences-store.ts predates the store, and no store on disk blocks nothing.
+ */
+function preferencesBlock(lib: string): boolean | null {
+  const onDisk = preferencesVersion();
+  const file = path.join(lib, "preferences-store.ts");
+  if (onDisk === null || !fs.existsSync(file)) return false;
+  const target = declaredVersion(file, "PREFERENCES_SCHEMA_VERSION");
+  return target === null ? null : onDisk > target;
+}
+
+/** The registered roots whose memory.db schema, and whether the preferences store's, is newer than the copy at `targetDir` reads. */
+function schemaBlockers(targetDir: string): Blockers {
+  const lib = path.join(targetDir, "src/hooks/lib");
+  const target = declaredVersion(path.join(lib, "memory-schema.ts"), "SCHEMA_VERSION");
+  const preferences = preferencesBlock(lib);
+  if (target === null || preferences === null) return { ok: false, unreadable: true };
   const roots = registeredRoots().filter((root) => {
     const v = storeVersion(root);
     // A store that is not a database, the older version reports itself.
     return v !== null && v > target;
   });
-  return roots.length === 0 ? { ok: true } : { ok: false, roots };
+  return roots.length === 0 && !preferences ? { ok: true } : { ok: false, roots, preferences };
 }
 
 /** Prints why going back to `version` at `dir` is refused; true when it is. */
@@ -60,11 +81,19 @@ function refuseOlder(version: string, dir: string): boolean {
     );
     return true;
   }
+  const { roots, preferences } = blockers;
   console.error(
     [
-      `crank-mem: cannot go back to ${version}: the memory store of these projects is newer than ${version} reads:`,
-      ...blockers.roots.map((root) => `  ${root}`),
-      `Restore an older snapshot in each with crank-mem restore-memory, or stay on ${cliVersion()}.`,
+      `crank-mem: cannot go back to ${version}: these stores are newer than ${version} reads:`,
+      ...roots.map((root) => `  ${root}`),
+      ...(preferences ? [`  ${preferencesPath()}`] : []),
+      ...(roots.length > 0
+        ? ["Restore an older snapshot in each project with crank-mem restore-memory."]
+        : []),
+      ...(preferences
+        ? ["Restore an older snapshot of the preferences with crank-mem restore-memory --user."]
+        : []),
+      `Or stay on ${cliVersion()}.`,
     ].join("\n"),
   );
   return true;

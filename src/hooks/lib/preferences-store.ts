@@ -32,6 +32,21 @@ export function preferencesPath(home?: string): string {
   return path.join(home ?? crankHome(), PREFERENCES_DB);
 }
 
+/** The store's `user_version`; null when there is no store or it cannot be read. */
+export function preferencesVersion(home?: string): number | null {
+  const mod = sqliteModule();
+  if (!mod) return null;
+  let db: sqlite.DatabaseSync | null = null;
+  try {
+    db = openForRead(mod, preferencesPath(home));
+    return db === null ? null : userVersion(db);
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+
 export type PreferencesReader = {
   liveBullets(): Bullet[];
   bulletsById(ids: number[]): Bullet[];
