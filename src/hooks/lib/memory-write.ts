@@ -168,8 +168,8 @@ export function putVectors(
 
 /**
  * An ok run's writes: its bullet edits, then its proposal decisions, and its stale verdicts. An accepted
- * decision is held back when its proposal is in `run.unlanded` or its edit here was skipped and did not
- * land (a skip because a live bullet already holds the text counts as landed).
+ * decision is held back when its proposal is in `run.unlanded` or among the `unlandedProposals` of the
+ * edits skipped here.
  */
 function applyOkRun(
   db: sqlite.DatabaseSync,

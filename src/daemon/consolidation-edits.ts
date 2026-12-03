@@ -103,8 +103,8 @@ function splitEdits(
 
 /**
  * Apply `edits` to the preferences store, which they create when it does not exist, and return the
- * proposals that did not land: those of an edit skipped as anything but a duplicate of a live
- * preference, or all of them when the store does not open or the write throws.
+ * proposals that did not land: the `unlandedProposals` of the skipped edits, or all of them when the
+ * store does not open or the write throws.
  */
 function writeUserEdits(edits: BulletEdit[], today: string): number[] {
   const opened = openPreferencesForWrite();
