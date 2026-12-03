@@ -434,11 +434,16 @@ export function otherNames(root: string, paths: string[], busyMs: number): Map<s
   );
 }
 
+/** `paths` deduped in order, then every other name `groups` holds for them, in code-unit order. */
+export function withOtherNames(paths: string[], groups: Map<string, string[]>): string[] {
+  const given = [...new Set(paths)];
+  const aliases = new Set([...groups.values()].flat());
+  return [...given, ...[...aliases].filter((p) => !given.includes(p)).sort(byCodeUnit)];
+}
+
 /** `paths`, then every other name of their files, in code-unit order. */
 function pathAliases(db: sqlite.DatabaseSync, paths: string[]): string[] {
-  const given = [...new Set(paths)];
-  const aliases = new Set([...aliasGroups(db, given).values()].flat());
-  return [...given, ...[...aliases].filter((p) => !given.includes(p)).sort(byCodeUnit)];
+  return withOtherNames(paths, aliasGroups(db, paths));
 }
 
 /** A stored symbol anchor as `root`'s code graph reads it now; `resolved` is null when the graph cannot say. */

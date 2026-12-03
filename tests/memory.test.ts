@@ -468,6 +468,21 @@ describe("a store opened by root follows renames", () => {
         expect(got.search).toEqual([ids.get("src/a.ts")!]);
         expect(got.paired).toEqual(["lib/src/a.ts"]);
       }
+      const graphList = readStoreSync(root, (m) =>
+        m
+          .search({
+            text: "",
+            vector: null,
+            limit: 10,
+            type: null,
+            sinceMs: null,
+            files: null,
+            stale: false,
+            related: { seeds: ["src/a.ts"], neighbours: [] },
+          })
+          .map((h) => h.line.id),
+      );
+      expect(graphList).toEqual({ status: "open", value: [ids.get("src/a.ts")!] });
       expect(readStoreSync(root, (m) => m.namesOf(["src/a.ts"]))).toEqual({
         status: "open",
         value: ["src/a.ts"],

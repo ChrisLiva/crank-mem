@@ -97,15 +97,15 @@ type PairLine = { line: ObservationLine; hash: string | undefined };
 type History = { lines: PairLine[]; names: string[]; pairs: Pair[] };
 type Histories = Map<string, Map<string, History>>;
 
-function linesOf(m: MemoryReader, names: string[]): PairLine[] {
-  const lines = m.fileHistory(names, HISTORY_LINES);
+function linesOf(m: MemoryReader, rel: string): PairLine[] {
+  const lines = m.fileHistory([rel], HISTORY_LINES);
   const hashes = m.contentHashes(lines.map((l) => l.id));
   return lines.map((line) => ({ line, hash: hashes.get(line.id) }));
 }
 
 /** The lines and paired files of the file `rel`, stored under any of its names: the files its lines cite, then the providers of the tables it reads. */
 function historyOf(m: MemoryReader, rel: string, contract: Pair[]): History {
-  const lines = linesOf(m, [rel]);
+  const lines = linesOf(m, rel);
   const stored = lines.length === 0 ? [] : m.pairedPaths([rel], PAIRED_FILES);
   const extra = contract.filter(
     (c) => !stored.some((p) => p.project === c.project && p.path === c.path),
@@ -159,7 +159,7 @@ async function fetchPairs(found: Histories): Promise<Map<string, PairStore>> {
     const store = memoryPath(root);
     const files = await readStore(
       root,
-      (m) => new Map([...paths].map((p) => [p, linesOf(m, [p])])),
+      (m) => new Map([...paths].map((p) => [p, linesOf(m, p)])),
       LINKED_WAIT_MS,
     );
     if (files.status === "open")

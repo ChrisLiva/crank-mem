@@ -16,11 +16,10 @@ import {
   type NewBullet,
   type SkippedEdit,
 } from "./bullet-store.ts";
-import { otherNames } from "./code-graph.ts";
+import { otherNames, withOtherNames } from "./code-graph.ts";
 import { GRAPH_READ_BUSY_MS } from "./code-db.ts";
 import { errorMessage } from "./config.ts";
 import { localUserId } from "./identity.ts";
-import { byCodeUnit } from "./indexable.ts";
 import * as queries from "./memory-read.ts";
 import { isInstalled, storeDir } from "./owner.ts";
 import {
@@ -303,7 +302,7 @@ const NO_RENAMES: RenameGroups = () => new Map();
 
 /**
  * Answers `root`'s renames for one handle. Each path is looked up once, a failed lookup included, so a
- * hook's reads on one handle wait on `code.db` once however many reads follow.
+ * hook's reads on one handle wait on `code.db` once per path however many reads follow.
  */
 function renamesOf(root: string, busyMs: number): RenameGroups {
   const known = new Map<string, string[]>();
@@ -653,11 +652,7 @@ export function localDate(ms: number): string {
 }
 
 function createMemory(db: sqlite.DatabaseSync, file: string, renames: RenameGroups): Memory {
-  const namesOf = (relPaths: string[]): string[] => {
-    const given = [...new Set(relPaths)];
-    const others = new Set([...renames(given).values()].flat());
-    return [...given, ...[...others].filter((p) => !given.includes(p)).sort(byCodeUnit)];
-  };
+  const namesOf = (relPaths: string[]): string[] => withOtherNames(relPaths, renames(relPaths));
   return {
     position: (sessionId) => queries.position(db, sessionId),
     latestSummary: (sessionId) => queries.latestSummary(db, sessionId),
