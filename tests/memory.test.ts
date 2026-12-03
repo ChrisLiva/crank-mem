@@ -18,10 +18,11 @@ import {
   type Position,
   type SearchQuery,
 } from "../src/hooks/lib/memory.ts";
+import { openCodeDb } from "../src/hooks/lib/code-db.ts";
 import { SCHEMA_VERSION } from "../src/hooks/lib/memory-schema.ts";
 import type { StoreStatus } from "../src/hooks/lib/wire.ts";
 import { V1_DDL } from "./fixtures/schema-v1.ts";
-import { closeWritables, openWritable, plantMemory, seedMemory } from "./helpers.ts";
+import { closeWritables, openWritable, plantCodeDb, plantMemory, seedMemory } from "./helpers.ts";
 import { workspace } from "./workspace.ts";
 
 afterEach(closeWritables);
@@ -304,6 +305,189 @@ describe("store by root", () => {
     if (Date.now() < 0) {
       // @ts-expect-error an async reader would outlive the store
       readStoreSync("", async (m) => m.recent(1));
+    }
+  });
+});
+
+describe("a store opened by root follows renames", () => {
+  /** A project whose `code.db` records each `[old, new]` rename. */
+  function renamedRoot(renames: [string, string][]): string {
+    const root = tmpRoot();
+    fs.mkdirSync(path.join(root, ".crank"));
+    const opened = openCodeDb(root, "write");
+    const insert = opened.db!.prepare(
+      "INSERT INTO renames (commit_sha, old_path, new_path) VALUES (?, ?, ?)",
+    );
+    for (const [from, to] of renames) insert.run("a".repeat(40), from, to);
+    opened.db!.close();
+    return root;
+  }
+
+  /** One row per path, titled `chain <path>` and citing the path, plus another project's file cited by each. */
+  function seedPaths(root: string, paths: string[]): Map<string, number> {
+    const found = seedMemory(
+      root,
+      paths.map((p) => ({
+        title: `chain ${p}`,
+        filesRead: [p],
+        refs: [{ project: "other", path: `lib/${p}`, kind: "read" as const }],
+      })),
+    );
+    return new Map(paths.map((p, i) => [p, found[i]!]));
+  }
+
+  type Answers = { history: number[]; list: number[]; search: number[]; paired: string[] };
+
+  const answers = (m: MemoryReader, given: string[]): Answers => ({
+    history: m.fileHistory(given, 10).map((l) => l.id),
+    list: m
+      .list({ limit: 10, type: null, files: given, stale: false, before: null })
+      .map((l) => l.id),
+    search: m
+      .search({
+        text: "chain",
+        vector: null,
+        limit: 10,
+        type: null,
+        sinceMs: null,
+        files: given,
+        stale: false,
+        related: { seeds: [], neighbours: [] },
+      })
+      .map((h) => h.line.id),
+    paired: m.pairedPaths(given, 10).map((p) => p.path),
+  });
+
+  /** `answers` for `given` through each of the three root-keyed opens. */
+  async function throughEveryOpen(root: string, given: string[]): Promise<Answers[]> {
+    const sync = readStoreSync(root, (m) => answers(m, given));
+    const async = await readStore(root, (m) => answers(m, given));
+    const writer = openStoreForWrite(root);
+    if (sync.status !== "open" || async.status !== "open" || writer.status !== "open")
+      throw new Error("a store did not open");
+    try {
+      return [sync.value, async.value, answers(writer.memory, given)];
+    } finally {
+      writer.memory.close();
+    }
+  }
+
+  const sorted = (ids: number[]) => [...ids].sort((x, y) => x - y);
+
+  test("a name of a renamed file reaches the rows stored under every name, chains and a rename back included", async () => {
+    const chain = renamedRoot([
+      ["src/a.ts", "src/b.ts"],
+      ["src/b.ts", "src/c.ts"],
+    ]);
+    const chainIds = seedPaths(chain, ["src/a.ts", "src/b.ts", "src/c.ts"]);
+    const back = renamedRoot([
+      ["src/a.ts", "src/b.ts"],
+      ["src/b.ts", "src/a.ts"],
+    ]);
+    const backIds = seedPaths(back, ["src/a.ts", "src/b.ts"]);
+    for (const [root, ids] of [
+      [chain, chainIds],
+      [back, backIds],
+    ] as const) {
+      for (const name of ids.keys()) {
+        for (const got of await throughEveryOpen(root, [name])) {
+          const all = sorted([...ids.values()]);
+          expect(sorted(got.history)).toEqual(all);
+          expect(sorted(got.list)).toEqual(all);
+          expect(sorted(got.search)).toEqual(all);
+          expect([...got.paired].sort()).toEqual([...ids.keys()].map((p) => `lib/${p}`).sort());
+        }
+      }
+    }
+  });
+
+  test("a file with no rename answers for its own rows only", async () => {
+    const root = renamedRoot([["src/a.ts", "src/b.ts"]]);
+    const ids = seedPaths(root, ["src/a.ts", "src/b.ts", "src/other.ts"]);
+    for (const got of await throughEveryOpen(root, ["src/other.ts"]))
+      expect(got.history).toEqual([ids.get("src/other.ts")!]);
+  });
+
+  test("a renamed file counts once in the graph list: its weight splits over its names' rows, and other seeds keep theirs", () => {
+    const root = renamedRoot([["src/a_old.ts", "src/a.ts"]]);
+    const [x, y, y2] = seedMemory(root, [
+      { title: "other seed row", filesRead: ["src/b.ts"] },
+      { title: "old name row", filesRead: ["src/a_old.ts"] },
+      { title: "new name row", filesRead: ["src/a.ts"] },
+    ]) as [number, number, number];
+    const found = readStoreSync(root, (m) =>
+      m
+        .search({
+          text: "nomatch",
+          vector: null,
+          limit: 10,
+          type: null,
+          sinceMs: null,
+          files: null,
+          stale: false,
+          related: { seeds: ["src/a.ts", "src/b.ts"], neighbours: [] },
+        })
+        .map((h) => h.line.id),
+    );
+    expect(found).toEqual({ status: "open", value: [x, y2, y] });
+  });
+
+  test("namesOf lists the given paths, then every other name of their files in code-unit order", async () => {
+    const root = renamedRoot([
+      ["src/a.ts", "src/b.ts"],
+      ["src/b.ts", "src/c.ts"],
+      ["lib/z.ts", "lib/y.ts"],
+    ]);
+    seedMemory(root, [{ title: "any" }]);
+    const names = (given: string[]) => readStoreSync(root, (m) => m.namesOf(given));
+    expect(names(["src/b.ts"])).toEqual({
+      status: "open",
+      value: ["src/b.ts", "src/a.ts", "src/c.ts"],
+    });
+    expect(names(["src/c.ts", "src/a.ts", "src/c.ts"])).toEqual({
+      status: "open",
+      value: ["src/c.ts", "src/a.ts", "src/b.ts"],
+    });
+    expect(names(["src/b.ts", "lib/z.ts"])).toEqual({
+      status: "open",
+      value: ["src/b.ts", "lib/z.ts", "lib/y.ts", "src/a.ts", "src/c.ts"],
+    });
+    expect(names(["src/none.ts"])).toEqual({ status: "open", value: ["src/none.ts"] });
+    expect(await readStore(root, (m) => m.namesOf([]))).toEqual({ status: "open", value: [] });
+  });
+
+  test("a code.db that is missing or at another version leaves paths as written, and the store open", async () => {
+    const missing = tmpRoot();
+    const newer = tmpRoot();
+    plantCodeDb(newer, "newer");
+    for (const root of [missing, newer]) {
+      const ids = seedPaths(root, ["src/a.ts", "src/b.ts"]);
+      for (const got of await throughEveryOpen(root, ["src/a.ts"])) {
+        expect(got.history).toEqual([ids.get("src/a.ts")!]);
+        expect(got.list).toEqual([ids.get("src/a.ts")!]);
+        expect(got.search).toEqual([ids.get("src/a.ts")!]);
+        expect(got.paired).toEqual(["lib/src/a.ts"]);
+      }
+      expect(readStoreSync(root, (m) => m.namesOf(["src/a.ts"]))).toEqual({
+        status: "open",
+        value: ["src/a.ts"],
+      });
+      expect(storeStatus(root)).toBe("open");
+    }
+  });
+
+  test("a handle from openMemory on a bare file matches paths exactly", () => {
+    const root = renamedRoot([["src/a.ts", "src/b.ts"]]);
+    const ids = seedPaths(root, ["src/a.ts", "src/b.ts"]);
+    const opened = openMemory(memoryPath(root), "read");
+    if (opened.status !== "open") throw new Error(`expected open, got ${opened.status}`);
+    try {
+      const got = answers(opened.memory, ["src/b.ts"]);
+      expect(got.history).toEqual([ids.get("src/b.ts")!]);
+      expect(got.search).toEqual([ids.get("src/b.ts")!]);
+      expect(opened.memory.namesOf(["src/b.ts", "src/b.ts"])).toEqual(["src/b.ts"]);
+    } finally {
+      opened.memory.close();
     }
   });
 });
@@ -1328,21 +1512,6 @@ describe("search", () => {
     ]) as [number, number, number, number];
     const related = { seeds: ["src/wide.ts"], neighbours: [{ path: "src/rare.ts", weight: 0.5 }] };
     expect(ids(memory.search(query({ text: "nomatch", related })))).toEqual([lone, w3, w2, w1]);
-  });
-
-  test("a renamed file's names act as one file: its weight splits over their rows, and other seeds keep theirs", () => {
-    const memory = writable();
-    const [x, y, y2] = seed(memory, [
-      obs({ title: "other seed row", narrative: "plain", filesRead: ["src/b.ts"] }),
-      obs({ title: "old name row", narrative: "plain", filesRead: ["src/a_old.ts"] }),
-      obs({ title: "new name row", narrative: "plain", filesRead: ["src/a.ts"] }),
-    ]) as [number, number, number];
-    const related = {
-      seeds: ["src/a.ts", "src/b.ts"],
-      neighbours: [],
-      names: { "src/a.ts": ["src/a_old.ts"] },
-    };
-    expect(ids(memory.search(query({ text: "nomatch", related })))).toEqual([x, y2, y]);
   });
 
   test("the graph list honours since and stale", async () => {

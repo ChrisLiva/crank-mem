@@ -71,9 +71,11 @@ export function fuse<T>(
   return [...fused.values()];
 }
 
+/** `names` maps a seed or neighbour path to the other names of its file; a path with none has no entry. */
 export function search(
   db: sqlite.DatabaseSync,
   query: Parameters<Memory["search"]>[0],
+  names: Map<string, string[]>,
 ): ReturnType<Memory["search"]> {
   const { filters, params } = lineFilters(query);
   const where = filters.map((f) => ` AND ${f}`).join("");
@@ -108,17 +110,14 @@ export function search(
   // over the rows linked to any of its names; a row scores the sum its files pass on, so a file linked
   // to many rows counts for little toward each, and a renamed file counts once.
   const walked = (): ObservationLine[] => {
-    const { seeds, neighbours, names = {} } = query.related;
+    const { seeds, neighbours } = query.related;
     const weighted: [string, number][] = [
       ...seeds.map((s): [string, number] => [s, 1 / seeds.length]),
       ...neighbours.map((n): [string, number] => [n.path, n.weight]),
     ];
     if (weighted.length === 0) return [];
     const known = [...new Set(weighted.map(([file]) => file))].flatMap((file) =>
-      [file, ...(Object.hasOwn(names, file) ? names[file]! : [])].map((path): [string, string] => [
-        path,
-        file,
-      ]),
+      [file, ...(names.get(file) ?? [])].map((path): [string, string] => [path, file]),
     );
     return all(
       db,

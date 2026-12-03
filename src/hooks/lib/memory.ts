@@ -16,8 +16,11 @@ import {
   type NewBullet,
   type SkippedEdit,
 } from "./bullet-store.ts";
+import { otherNames } from "./code-graph.ts";
+import { GRAPH_READ_BUSY_MS } from "./code-db.ts";
 import { errorMessage } from "./config.ts";
 import { localUserId } from "./identity.ts";
+import { byCodeUnit } from "./indexable.ts";
 import * as queries from "./memory-read.ts";
 import { isInstalled, storeDir } from "./owner.ts";
 import {
@@ -138,15 +141,15 @@ export type SearchQuery = {
   limit: number;
   type: ObservationType | null;
   sinceMs: number | null;
-  /** Rows linked to any of these paths; null means no file filter. */
+  /** Rows linked to any of these paths or the other names of their files; null means no file filter. */
   files: string[] | null;
   stale: boolean;
   /**
    * Files whose linked rows form the graph list, ranked by the weight the files pass on; both empty means no
-   * graph list. `names` maps a seed or neighbour path to the file's other names, which share its weight;
-   * absent, each file stands for itself.
+   * graph list. A store opened by root gives each seed and neighbour its file's other names, which share its
+   * weight, so a renamed file counts once.
    */
-  related: { seeds: string[]; neighbours: Neighbour[]; names?: Record<string, string[]> };
+  related: { seeds: string[]; neighbours: Neighbour[] };
 };
 type MemoryStats = {
   observations: number;
@@ -215,13 +218,19 @@ export interface Memory {
   get(ids: number[]): Observation[];
   recent(limit: number): ObservationLine[];
   latestNextSteps(): string | null;
-  /** Lines on any of `relPaths`, newest first; the caller passes a file's every known name. */
+  /** Lines on any of `relPaths` or the other names of their files (see `namesOf`), newest first. */
   fileHistory(relPaths: string[], limit: number): ObservationLine[];
   /** Each existing id's dedupe key (normalized title and narrative), equal across stores for equal text. */
   contentHashes(ids: number[]): Map<number, string>;
+  /**
+   * `relPaths` deduped in order, then every other name of their files in code-unit order. Only a store opened by
+   * root knows renames (`readStore`, `readStoreSync`, `openStoreForWrite`); `openMemory` on a bare file returns
+   * `relPaths` deduped, and matches every path exactly.
+   */
+  namesOf(relPaths: string[]): string[];
   /** Distinct projects in the stored links and the observations' refs, sorted by name then id. */
   links(): ProjectRef[];
-  /** Other projects' files cited by observations on any of `relPaths`, by the newest citing observation first. */
+  /** Other projects' files cited by observations on any of `relPaths` or their files' other names, by the newest citing observation first. */
   pairedPaths(
     relPaths: string[],
     limit: number,
@@ -287,9 +296,39 @@ export function openForRead(mod: typeof sqlite, file: string): sqlite.DatabaseSy
   return db;
 }
 
-export function openMemory(file: string, mode: "read"): MemoryRead;
-export function openMemory(file: string, mode: "write"): MemoryWrite;
-export function openMemory(file: string, mode: "read" | "write"): MemoryRead | MemoryWrite {
+/** Each given path's other names; a path with none has no entry. */
+type RenameGroups = (paths: string[]) => Map<string, string[]>;
+
+const NO_RENAMES: RenameGroups = () => new Map();
+
+/**
+ * Answers `root`'s renames for one handle. Each path is looked up once, a failed lookup included, so a
+ * hook's reads on one handle wait on `code.db` once however many reads follow.
+ */
+function renamesOf(root: string, busyMs: number): RenameGroups {
+  const known = new Map<string, string[]>();
+  return (paths) => {
+    const fresh = [...new Set(paths)].filter((p) => !known.has(p));
+    if (fresh.length > 0) {
+      const found = otherNames(root, fresh, busyMs);
+      for (const p of fresh) known.set(p, found.get(p) ?? []);
+    }
+    return new Map(
+      paths.flatMap((p): [string, string[]][] => {
+        const names = known.get(p)!;
+        return names.length === 0 ? [] : [[p, names]];
+      }),
+    );
+  };
+}
+
+export function openMemory(file: string, mode: "read", renames?: RenameGroups): MemoryRead;
+export function openMemory(file: string, mode: "write", renames?: RenameGroups): MemoryWrite;
+export function openMemory(
+  file: string,
+  mode: "read" | "write",
+  renames: RenameGroups = NO_RENAMES,
+): MemoryRead | MemoryWrite {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
   if (!mod) return { status: "unreadable" };
   const read = mode === "read";
@@ -308,7 +347,7 @@ export function openMemory(file: string, mode: "read" | "write"): MemoryRead | M
       db.close();
       return { status: "newer" };
     }
-    return read ? readerAt(db, file, v) : writerAt(db, file, v);
+    return read ? readerAt(db, file, v, renames) : writerAt(db, file, v, renames);
   } catch {
     db?.close();
     return { status: "unreadable" };
@@ -316,12 +355,17 @@ export function openMemory(file: string, mode: "read" | "write"): MemoryRead | M
 }
 
 /** The reader over `db` at user_version `v`, at most SCHEMA_VERSION; an older store closes `db`. */
-function readerAt(db: sqlite.DatabaseSync, file: string, v: number): MemoryRead {
+function readerAt(
+  db: sqlite.DatabaseSync,
+  file: string,
+  v: number,
+  renames: RenameGroups,
+): MemoryRead {
   if (v < SCHEMA_VERSION) {
     db.close();
     return { status: v === 0 ? "missing" : "older" };
   }
-  return { status: "open", memory: createMemory(db, file) };
+  return { status: "open", memory: createMemory(db, file, renames) };
 }
 
 /** The registry's id for a project name; a store beside no `.crank/config.json` resolves none. */
@@ -335,9 +379,14 @@ function stepContext(file: string, fresh: boolean): StepContext {
 }
 
 /** The writer over `db` at user_version `v`, at most SCHEMA_VERSION, migrated first when older. */
-function writerAt(db: sqlite.DatabaseSync, file: string, v: number): MemoryWrite {
+function writerAt(
+  db: sqlite.DatabaseSync,
+  file: string,
+  v: number,
+  renames: RenameGroups,
+): MemoryWrite {
   if (v === SCHEMA_VERSION)
-    return { status: "open", memory: createMemory(db, file), migratedFrom: null };
+    return { status: "open", memory: createMemory(db, file, renames), migratedFrom: null };
   if (v === 0) {
     db.exec("PRAGMA journal_mode=WAL");
   } else {
@@ -354,7 +403,7 @@ function writerAt(db: sqlite.DatabaseSync, file: string, v: number): MemoryWrite
     db.close();
     return { status: "newer" };
   }
-  return { status: "open", memory: createMemory(db, file), migratedFrom: from };
+  return { status: "open", memory: createMemory(db, file, renames), migratedFrom: from };
 }
 
 /**
@@ -370,13 +419,16 @@ export function unreadableOr(err: unknown): { status: "unreadable" } {
 /**
  * `fn`'s answer over the store of the project at `root`, opened to read and closed after; `fn` never
  * runs for a store that does not open, and a SQLite error from `fn` reads as "unreadable". An async
- * `fn` fails to compile: the store closes before it settles.
+ * `fn` fails to compile: the store closes before it settles. The handle applies `root`'s renames to
+ * the paths it is asked about, waiting at most `busyMs` on `<root>/.crank/code.db` for them; a
+ * `code.db` it cannot read leaves paths as written.
  */
 export function readStoreSync<T>(
   root: string,
   fn: (memory: MemoryReader) => T extends PromiseLike<unknown> ? never : T,
+  busyMs = GRAPH_READ_BUSY_MS,
 ): StoreRead<T> {
-  const opened = openMemory(memoryPath(root), "read");
+  const opened = openMemory(memoryPath(root), "read", renamesOf(root, busyMs));
   if (opened.status !== "open") return { status: opened.status };
   try {
     return { status: "open", value: fn(opened.memory) };
@@ -391,8 +443,9 @@ export function readStoreSync<T>(
 export async function readStore<T>(
   root: string,
   fn: (memory: MemoryReader) => T | Promise<T>,
+  busyMs = GRAPH_READ_BUSY_MS,
 ): Promise<StoreRead<T>> {
-  const opened = openMemory(memoryPath(root), "read");
+  const opened = openMemory(memoryPath(root), "read", renamesOf(root, busyMs));
   if (opened.status !== "open") return { status: opened.status };
   try {
     return { status: "open", value: await fn(opened.memory) };
@@ -423,9 +476,9 @@ export function storeVersion(root: string): number | null {
   }
 }
 
-/** The project's store opened to write, created or migrated first; the caller closes it. */
-export function openStoreForWrite(root: string): MemoryWrite {
-  return openMemory(memoryPath(root), "write");
+/** The project's store opened to write, created or migrated first, with `readStoreSync`'s rename rule; the caller closes it. */
+export function openStoreForWrite(root: string, busyMs = GRAPH_READ_BUSY_MS): MemoryWrite {
+  return openMemory(memoryPath(root), "write", renamesOf(root, busyMs));
 }
 
 /**
@@ -599,7 +652,12 @@ export function localDate(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function createMemory(db: sqlite.DatabaseSync, file: string): Memory {
+function createMemory(db: sqlite.DatabaseSync, file: string, renames: RenameGroups): Memory {
+  const namesOf = (relPaths: string[]): string[] => {
+    const given = [...new Set(relPaths)];
+    const others = new Set([...renames(given).values()].flat());
+    return [...given, ...[...others].filter((p) => !given.includes(p)).sort(byCodeUnit)];
+  };
   return {
     position: (sessionId) => queries.position(db, sessionId),
     latestSummary: (sessionId) => queries.latestSummary(db, sessionId),
@@ -608,16 +666,25 @@ function createMemory(db: sqlite.DatabaseSync, file: string): Memory {
     unembedded: (model, limit) => queries.unembedded(db, model, limit),
     putVectors: (model, rows) => writes.putVectors(db, model, rows),
     hasVectors: (model) => queries.hasVectors(db, model),
-    search: (query) => searching.search(db, query),
-    list: (q) => queries.list(db, q),
+    search: (query) => {
+      const { seeds, neighbours } = query.related;
+      const names = renames([...seeds, ...neighbours.map((n) => n.path)]);
+      return searching.search(
+        db,
+        { ...query, files: query.files === null ? null : namesOf(query.files) },
+        names,
+      );
+    },
+    list: (q) => queries.list(db, { ...q, files: q.files === null ? null : namesOf(q.files) }),
     timeline: (id, depth) => queries.timeline(db, id, depth),
     get: (ids) => queries.get(db, ids),
     recent: (limit) => queries.recent(db, limit),
     latestNextSteps: () => queries.latestNextSteps(db),
-    fileHistory: (relPaths, limit) => queries.fileHistory(db, relPaths, limit),
+    fileHistory: (relPaths, limit) => queries.fileHistory(db, namesOf(relPaths), limit),
+    namesOf,
     contentHashes: (ids) => queries.contentHashes(db, ids),
     links: () => queries.links(db),
-    pairedPaths: (relPaths, limit) => queries.pairedPaths(db, relPaths, limit),
+    pairedPaths: (relPaths, limit) => queries.pairedPaths(db, namesOf(relPaths), limit),
     digestHeads: () => queries.digestHeads(db),
     stats: (model, sinceMs) => queries.stats(db, model, sinceMs),
     pending: (limit) => queries.pending(db, limit),

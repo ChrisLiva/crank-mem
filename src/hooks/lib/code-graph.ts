@@ -426,6 +426,15 @@ function aliasGroups(db: sqlite.DatabaseSync, paths: string[]): Map<string, stri
   return groups;
 }
 
+/** Each path's other names (`aliasGroups`) over `root`'s code.db; empty when it is missing, busy past `busyMs`, at another version or unreadable. */
+export function otherNames(root: string, paths: string[], busyMs: number): Map<string, string[]> {
+  return readCodeDb(
+    root,
+    (db) => (db === null ? new Map<string, string[]>() : aliasGroups(db, paths)),
+    busyMs,
+  );
+}
+
 /** `paths`, then every other name of their files, in code-unit order. */
 function pathAliases(db: sqlite.DatabaseSync, paths: string[]): string[] {
   const given = [...new Set(paths)];
