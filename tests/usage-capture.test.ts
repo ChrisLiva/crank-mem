@@ -501,6 +501,16 @@ describe("usage capture: the search, timeline and get lines", () => {
     expect(usageLines(root)[4]!.query).toBe("q".repeat(500));
   }, 30_000);
 
+  test("a search records observation ids only", () => {
+    const root = makeCrankProject();
+    seedMemory(root, [{ title: "Sprocket torque note" }]);
+    seedBullets(root, [{ kind: "memory", text: "Sprocket torque rule" }]);
+    const run = claudeCli(root, ["search", "sprocket torque"]);
+    expect(printedIds(run.stdout)).toEqual([1]);
+    expect(run.stdout).toStartWith("#b1 ");
+    expect(usageLines(root)).toEqual([expect.objectContaining({ channel: "search", ids: [1] })]);
+  }, 30_000);
+
   test("a search records its shell's actor, and writes no line before its store opens", () => {
     const root = makeCrankProject();
     seedMemory(root, [{ title: "Beta note" }]);

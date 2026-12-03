@@ -5,8 +5,10 @@ import {
   bulletsById,
   importBullets,
   liveBullets,
+  searchBullets,
   type Bullet,
   type BulletKind,
+  type BulletQuery,
   type NewBullet,
 } from "./bullet-store.ts";
 import { errorMessage } from "./config.ts";
@@ -232,6 +234,8 @@ export interface Memory {
   liveBullets(): Bullet[];
   /** The bullets of `ids`, live or archived, in `ids` order; an unknown id has none. */
   bulletsById(ids: number[]): Bullet[];
+  /** Live bullets matching the query, by fused score; equal scores to the newest. */
+  searchBullets(query: BulletQuery): { bullet: Bullet; score: number }[];
   /** Inserts the bullets whose text no stored bullet or earlier one of the call matches, and returns how many. */
   importBullets(bullets: NewBullet[]): number;
   recordConsolidation(run: ConsolidationRecord): void;
@@ -536,7 +540,7 @@ export function formatLine(line: ObservationLine): string {
   return `#${line.id} ${localDate(line.createdAtMs)} ${line.type} ${line.stale ? "[stale] " : ""}${line.title}`;
 }
 
-const BULLET_TYPES: Record<BulletKind, "convention" | "memory" | "preference"> = {
+export const BULLET_TYPES: Record<BulletKind, "convention" | "memory" | "preference"> = {
   project_convention: "convention",
   memory: "memory",
   user_preference: "preference",
@@ -604,6 +608,7 @@ function createMemory(db: sqlite.DatabaseSync, file: string): Memory {
     activity: (sinceMs) => queries.activity(db, sinceMs),
     liveBullets: () => liveBullets(db),
     bulletsById: (ids) => bulletsById(db, ids),
+    searchBullets: (query) => searchBullets(db, query),
     importBullets: (bullets) => transaction(db, () => importBullets(db, bullets)),
     recordConsolidation: (run) => writes.recordConsolidation(db, run),
     maintain: (nowMs) => writes.maintain(db, file, nowMs),

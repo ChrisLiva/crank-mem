@@ -1,5 +1,6 @@
 import type * as sqlite from "node:sqlite";
-import { all } from "./memory-read.ts";
+import { all, one } from "./memory-read.ts";
+import { contentTerms, dot, fuse, ftsQuery, LIST_DEPTH, OR_MIN_TERMS } from "./memory-search.ts";
 import { normalizedHash } from "./memory-write.ts";
 import type { ProposalKind } from "./wire.ts";
 
@@ -19,6 +20,14 @@ export type NewBullet = {
   text: string;
   checkedDate: string;
   checkedSha: string | null;
+};
+
+export type BulletQuery = {
+  text: string;
+  vector: { model: string; values: Float32Array } | null;
+  limit: number;
+  kind: BulletKind | null;
+  sinceMs: number | null;
 };
 
 type BulletRow = Record<string, unknown>;
@@ -58,6 +67,98 @@ export function bulletsById(db: sqlite.DatabaseSync, ids: number[]): Bullet[] {
   return ids.flatMap((id) =>
     all(db, `SELECT ${BULLET_COLUMNS} FROM bullets WHERE id = ?`, id).map(toBullet),
   );
+}
+
+const SEARCH_COLUMNS = BULLET_COLUMNS.split(", ")
+  .map((column) => `b.${column}`)
+  .join(", ");
+
+function newestFirst(a: Bullet, b: Bullet): number {
+  return b.createdAtMs - a.createdAtMs || b.id - a.id;
+}
+
+/**
+ * The live bullets matching `query`, by the fused rank of a keyword list and, when the store holds vectors
+ * for the query's model, a vector list: equal scores go to the newest bullet. The keyword list is the AND
+ * match of every term; when no bullet matches, it falls back to the OR match of every term, or with vectors
+ * to the bullets matching at least OR_MIN_TERMS content terms.
+ */
+export function searchBullets(
+  db: sqlite.DatabaseSync,
+  query: BulletQuery,
+): { bullet: Bullet; score: number }[] {
+  const filters = ["b.archived_at IS NULL"];
+  const params: sqlite.SQLInputValue[] = [];
+  if (query.kind !== null) {
+    filters.push("b.kind = ?");
+    params.push(query.kind);
+  }
+  if (query.sinceMs !== null) {
+    filters.push("b.created_at >= ?");
+    params.push(query.sinceMs);
+  }
+  const where = filters.map((f) => ` AND ${f}`).join("");
+  const keyword = (
+    match: string,
+    restrict = { clause: "", params: [] as sqlite.SQLInputValue[] },
+  ) =>
+    match
+      ? all(
+          db,
+          `SELECT ${SEARCH_COLUMNS} FROM bullets_fts JOIN bullets b ON b.id = bullets_fts.rowid
+             WHERE bullets_fts MATCH ?${restrict.clause}${where}
+             ORDER BY bm25(bullets_fts), b.created_at DESC, b.id DESC LIMIT ?`,
+          match,
+          ...restrict.params,
+          ...params,
+          LIST_DEPTH,
+        ).map(toBullet)
+      : [];
+  const partial = (): Bullet[] => {
+    const terms = contentTerms(query.text);
+    const arms = terms
+      .map(() => "SELECT rowid FROM bullets_fts WHERE bullets_fts MATCH ?")
+      .join(" UNION ALL ");
+    return keyword(ftsQuery(terms.join(" "), " OR "), {
+      clause: ` AND b.id IN (SELECT rowid FROM (${arms}) GROUP BY rowid HAVING count(*) >= ?)`,
+      params: [...terms.map((t) => ftsQuery(t, " ")), Math.min(OR_MIN_TERMS, terms.length)],
+    });
+  };
+  const vector = query.vector;
+  const hasVectors =
+    vector !== null &&
+    one(db, "SELECT 1 FROM bullet_vectors WHERE model = ? LIMIT 1", vector.model) !== undefined;
+  const and = keyword(ftsQuery(query.text, " "));
+  const lists: { rows: Bullet[]; weight: number }[] = [
+    {
+      rows: and.length > 0 ? and : hasVectors ? partial() : keyword(ftsQuery(query.text, " OR ")),
+      weight: 1,
+    },
+  ];
+  if (vector !== null && hasVectors) {
+    const scored = all(
+      db,
+      `SELECT ${SEARCH_COLUMNS}, v.vector FROM bullet_vectors v JOIN bullets b ON b.id = v.bullet_id
+         WHERE v.model = ?${where}`,
+      vector.model,
+      ...params,
+    ).map((row) => {
+      const bytes = row.vector as Uint8Array;
+      const stored = new Float32Array(
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      );
+      return { bullet: toBullet(row), score: dot(stored, vector.values) };
+    });
+    const rows = scored
+      .sort((x, y) => y.score - x.score || newestFirst(x.bullet, y.bullet))
+      .slice(0, LIST_DEPTH)
+      .map((s) => s.bullet);
+    lists.push({ rows, weight: 1 });
+  }
+  return fuse(lists, (bullet) => bullet.id)
+    .sort((x, y) => y.score - x.score || newestFirst(x.row, y.row))
+    .map(({ row, score }) => ({ bullet: row, score }))
+    .slice(0, query.limit);
 }
 
 /**

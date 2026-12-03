@@ -13,8 +13,8 @@ import type { ObservationLine } from "./wire.ts";
 // OR over every term.
 const RRF_K = 60;
 const GRAPH_WEIGHT = 0.3;
-const LIST_DEPTH = 50;
-const OR_MIN_TERMS = 2;
+export const LIST_DEPTH = 50;
+export const OR_MIN_TERMS = 2;
 const OR_MAX_TERMS = 32;
 const STOP_WORDS = new Set(
   "a an and are as at be but by can did do does for from had has have how i if in into is it its me my not of on or our so that the their them then there these this to us was we were what when where which who why will with would you your".split(
@@ -27,7 +27,7 @@ function newestFirst(a: ObservationLine, b: ObservationLine): number {
 }
 
 /** Quotes every whitespace-separated term so raw input never parses as FTS5 syntax; "" when there are none. */
-function ftsQuery(text: string, joiner: " " | " OR "): string {
+export function ftsQuery(text: string, joiner: " " | " OR "): string {
   return text
     .split(/\s+/)
     .filter(Boolean)
@@ -36,7 +36,7 @@ function ftsQuery(text: string, joiner: " " | " OR "): string {
 }
 
 /** The first spelling of each distinct content term (normal form not empty, not a stop word), at most OR_MAX_TERMS. */
-function contentTerms(text: string): string[] {
+export function contentTerms(text: string): string[] {
   const seen = new Set<string>();
   const terms: string[] = [];
   for (const term of text.split(/\s+/)) {
@@ -48,10 +48,27 @@ function contentTerms(text: string): string[] {
   return terms.slice(0, OR_MAX_TERMS);
 }
 
-function dot(a: Float32Array, b: Float32Array): number {
+export function dot(a: Float32Array, b: Float32Array): number {
   let sum = 0;
   for (let i = 0; i < Math.min(a.length, b.length); i++) sum += a[i]! * b[i]!;
   return Number.isNaN(sum) ? -Infinity : sum;
+}
+
+/** Each row of `lists` with the sum over the lists holding it of weight / (RRF_K + index + 1), unsorted; `keyOf` identifies a row across lists. */
+export function fuse<T>(
+  lists: { rows: T[]; weight: number }[],
+  keyOf: (row: T) => number,
+): { row: T; score: number }[] {
+  const fused = new Map<number, { row: T; score: number }>();
+  for (const { rows, weight } of lists) {
+    rows.forEach((row, i) => {
+      const key = keyOf(row);
+      const entry = fused.get(key) ?? { row, score: 0 };
+      entry.score += weight / (RRF_K + i + 1);
+      fused.set(key, entry);
+    });
+  }
+  return [...fused.values()];
 }
 
 export function search(
@@ -149,15 +166,8 @@ export function search(
   }
   const graph = walked();
   if (graph.length > 0) lists.push({ rows: graph, weight: GRAPH_WEIGHT });
-  const fused = new Map<number, { line: ObservationLine; score: number }>();
-  for (const { rows, weight } of lists) {
-    rows.forEach((line, i) => {
-      const entry = fused.get(line.id) ?? { line, score: 0 };
-      entry.score += weight / (RRF_K + i + 1);
-      fused.set(line.id, entry);
-    });
-  }
-  return [...fused.values()]
-    .sort((x, y) => y.score - x.score || newestFirst(x.line, y.line))
+  return fuse(lists, (line) => line.id)
+    .sort((x, y) => y.score - x.score || newestFirst(x.row, y.row))
+    .map(({ row, score }) => ({ line: row, score }))
     .slice(0, query.limit);
 }

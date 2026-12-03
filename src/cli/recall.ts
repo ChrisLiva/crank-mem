@@ -1,11 +1,12 @@
 import * as path from "node:path";
 import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
 import { redact } from "../daemon/redact.ts";
-import type { Bullet } from "../hooks/lib/bullet-store.ts";
+import type { Bullet, BulletKind } from "../hooks/lib/bullet-store.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { anchorStates, expandPaths, expandRelated } from "../hooks/lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "../hooks/lib/contracts.ts";
 import {
+  BULLET_TYPES,
   formatBulletLine,
   formatLine,
   localDate,
@@ -16,6 +17,7 @@ import {
 } from "../hooks/lib/memory.ts";
 import { localUserId } from "../hooks/lib/identity.ts";
 import { toPosix } from "../hooks/lib/indexable.ts";
+import { normalizedHash } from "../hooks/lib/memory-write.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
 import { linkedProjects, projectResolver, rootsOfName } from "../hooks/lib/registry.ts";
 import { relatedFiles } from "../hooks/lib/related-files.ts";
@@ -91,7 +93,8 @@ export async function search(args: string[]): Promise<number> {
   if (limit === null || type === null || since === null || file === null || named === null)
     return usage();
   if (limit !== undefined && !/^[1-9]\d*$/.test(limit)) return usage();
-  if (type !== undefined && !isObservationType(type)) return usage();
+  const kinds = type === undefined ? null : searchKinds(type);
+  if (type !== undefined && kinds === null) return usage();
   const sinceMs = since === undefined ? null : localMidnight(since);
   if (since !== undefined && sinceMs === null) return usage();
   const project = openNearestProject();
@@ -103,6 +106,7 @@ export async function search(args: string[]): Promise<number> {
     host: flags["model-host"],
     limit,
     type,
+    kinds,
     since,
     sinceMs,
     stale: flags.stale === true,
@@ -110,12 +114,41 @@ export async function search(args: string[]): Promise<number> {
   });
 }
 
+/** What a `--type` value selects: the observation type to search (null for all), whether observations and bullets are searched, and the bullet kind (null for all). */
+type SearchKinds = {
+  observationType: ObservationType | null;
+  observations: boolean;
+  bullets: boolean;
+  bulletKind: BulletKind | null;
+};
+
+/** The kinds `--type` selects: an observation type, or a bullet type (`BULLET_TYPES` read in reverse); null for any other value. */
+function searchKinds(type: string): SearchKinds | null {
+  if (isObservationType(type)) {
+    return { observationType: type, observations: true, bullets: false, bulletKind: null };
+  }
+  const bulletKind = (Object.keys(BULLET_TYPES) as BulletKind[]).find(
+    (kind) => BULLET_TYPES[kind] === type,
+  );
+  return bulletKind === undefined
+    ? null
+    : { observationType: null, observations: false, bullets: true, bulletKind };
+}
+
+const ALL_KINDS: SearchKinds = {
+  observationType: null,
+  observations: true,
+  bullets: true,
+  bulletKind: null,
+};
+
 /** A checked search request: the flags as typed, `--since` as local midnight, and when the command started. */
 type SearchRequest = {
   text: string;
   host: string | boolean | undefined;
   limit: string | undefined;
-  type: ObservationType | undefined;
+  type: string | undefined;
+  kinds: SearchKinds | null;
   since: string | undefined;
   sinceMs: number | null;
   stale: boolean;
@@ -151,9 +184,16 @@ async function runSearch(current: string, scope: Scope, req: SearchRequest): Pro
     if ((!embeddable && !modelPresent()) || (embeddable && vector === null)) {
       console.error(KEYWORD_ONLY_NOTE);
     }
-    const query = { text, vector, limit, type, sinceMs, stale };
+    const { observationType, ...wanted } = req.kinds ?? ALL_KINDS;
+    const query = { text, vector, limit, type: observationType, sinceMs, stale, ...wanted };
     const hits = await federatedSearch(memory, searched, scope, query);
-    for (const hit of hits) console.log(hit.name + formatLine(hit.line));
+    for (const hit of hits) {
+      console.log(
+        hit.kind === "bullet"
+          ? formatBulletLine(hit.bullet, hit.handle)
+          : hit.name + formatLine(hit.line),
+      );
+    }
     recordSearch(current, hits, event(vector === null ? "keyword" : "hybrid"));
     recorded = true;
     return 0;
@@ -162,23 +202,66 @@ async function runSearch(current: string, scope: Scope, req: SearchRequest): Pro
   return status;
 }
 
-/** One store's search hit: `hash` is its dedupe key. */
-type StoreHit = { name: string; root: string; line: ObservationLine; score: number; hash: string };
+/** One store's search hit: `hash` is its dedupe key; a bullet's `handle` is its whole printed prefix. */
+type StoreHit = {
+  name: string;
+  root: string;
+  score: number;
+  hash: string;
+  createdAtMs: number;
+} & (
+  | { kind: "observation"; line: ObservationLine }
+  | { kind: "bullet"; bullet: Bullet; handle: string }
+);
 
+/** The kinds a search reads, beside the query the observation search takes. */
+type StoreQuery = SearchQuery & Omit<SearchKinds, "observationType">;
+
+/**
+ * The store's observation hits and, unless `--file` or `--stale` narrows the search to observations, its
+ * bullet hits, by score with equal scores to the newer row and then to the bullet.
+ */
 function storeHits(
   memory: MemoryReader,
   name: string,
   root: string,
-  query: SearchQuery,
+  query: StoreQuery,
 ): StoreHit[] {
-  const hits = memory.search(query);
-  const hashes = memory.contentHashes(hits.map((hit) => hit.line.id));
-  return hits.map((hit) => ({
+  const found = query.observations ? memory.search(query) : [];
+  const hashes = memory.contentHashes(found.map((hit) => hit.line.id));
+  const observations = found.map((hit): StoreHit => ({
+    kind: "observation",
     name,
     root,
     ...hit,
     hash: hashes.get(hit.line.id) ?? `${root}#${hit.line.id}`,
+    createdAtMs: hit.line.createdAtMs,
   }));
+  const withBullets = query.bullets && query.files === null && !query.stale;
+  const bullets = withBullets
+    ? memory
+        .searchBullets({
+          text: query.text,
+          vector: query.vector,
+          limit: query.limit,
+          kind: query.bulletKind,
+          sinceMs: query.sinceMs,
+        })
+        .map(({ bullet, score }): StoreHit => ({
+          kind: "bullet",
+          name,
+          root,
+          score,
+          bullet,
+          handle: `${name}#b${bullet.id}`,
+          hash: normalizedHash(bullet.text),
+          createdAtMs: bullet.createdAtMs,
+        }))
+    : [];
+  const rank = (hit: StoreHit) => (hit.kind === "bullet" ? 0 : 1);
+  return [...observations, ...bullets].sort(
+    (a, b) => b.score - a.score || b.createdAtMs - a.createdAtMs || rank(a) - rank(b),
+  );
 }
 
 const PAIRED_PATHS = 50;
@@ -318,7 +401,7 @@ async function federatedSearch(
   memory: MemoryReader,
   current: string,
   scope: Scope,
-  base: Omit<SearchQuery, "files" | "related">,
+  base: Omit<StoreQuery, "files" | "related">,
 ): Promise<StoreHit[]> {
   const pairs = scope.file === null ? [] : await ownerPairs(memory, current, scope.file);
   const resolve = projectResolver();
@@ -344,11 +427,12 @@ async function federatedSearch(
 
 type SearchEvent = Omit<Extract<UsageEvent, { channel: "search" }>, "ids">;
 
-/** One search usage line per store with that store's bare ids: the current project's always, each other's when it shows ids. */
+/** One search usage line per store with that store's bare observation ids: the current project's always, each other's when it shows an observation id. */
 function recordSearch(current: string, hits: StoreHit[], event: SearchEvent): void {
-  const roots = new Set([current, ...hits.map((hit) => hit.root)]);
+  const shown = hits.filter((hit) => hit.kind === "observation");
+  const roots = new Set([current, ...shown.map((hit) => hit.root)]);
   for (const root of roots) {
-    const ids = hits.filter((hit) => hit.root === root).map((hit) => hit.line.id);
+    const ids = shown.filter((hit) => hit.root === root).map((hit) => hit.line.id);
     recordUsage(root, cliActor(), { ...event, ids });
   }
 }

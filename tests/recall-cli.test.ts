@@ -35,6 +35,71 @@ describe("search", () => {
   });
 });
 
+describe("search returns bullets", () => {
+  test("a bullet hit is dated in the local zone and prints no project name", () => {
+    const root = initedCopy();
+    seedBullets(root, [{ kind: "memory", text: "Gizmo torque limit" }]);
+    for (const TZ of ZONES) {
+      expect(runCli(root, ["search", "torque"], { TZ })).toMatchObject({
+        status: 0,
+        stdout: `#b1 ${localDate(0, TZ)} memory Gizmo torque limit\n`,
+      });
+    }
+  });
+
+  test("bullets and observations rank in one list, each leading its own", () => {
+    const root = initedCopy();
+    seedMemory(root, [{ title: "Sprocket torque note" }]);
+    seedBullets(root, [{ kind: "memory", text: "Sprocket torque rule" }]);
+    const lines = runCli(root, ["search", "sprocket torque"]).stdout.trimEnd().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^#b1 \S+ memory Sprocket torque rule$/);
+    expect(lines[1]).toMatch(/^#1 \S+ discovery Sprocket torque note$/);
+  });
+
+  test("a query no bullet matches in full still finds the bullets matching some of its terms", () => {
+    const root = initedCopy();
+    seedBullets(root, [{ kind: "memory", text: "Flange torque limit" }]);
+    expect(runCli(root, ["search", "flange nonexistent"]).stdout).toMatch(
+      /^#b1 \S+ memory Flange torque limit\n$/,
+    );
+  });
+
+  test("--type picks bullets by kind or observations by type, and --stale, --file and --since narrow them", () => {
+    const root = initedCopy({ "src/a.ts": "export const a = 1;\n" });
+    seedMemory(root, [{ title: "Widget alpha" }]);
+    seedBullets(root, [
+      { kind: "project_convention", text: "Widget beta" },
+      { kind: "memory", text: "Widget gamma" },
+    ]);
+    const lines = (...args: string[]) =>
+      runCli(root, ["search", "widget", ...args])
+        .stdout.split("\n")
+        .filter(Boolean);
+    expect(lines("--type", "convention")).toEqual([
+      expect.stringMatching(/^#b1 \S+ convention Widget beta$/),
+    ]);
+    expect(lines("--type", "memory")).toEqual([
+      expect.stringMatching(/^#b2 \S+ memory Widget gamma$/),
+    ]);
+    expect(lines("--type", "discovery")).toEqual([
+      expect.stringMatching(/^#1 \S+ discovery Widget alpha$/),
+    ]);
+    expect(lines().filter((l) => l.startsWith("#b"))).toHaveLength(2);
+    expect(lines("--stale").filter((l) => l.startsWith("#b"))).toEqual([]);
+    expect(lines("--file", "src/a.ts").filter((l) => l.startsWith("#b"))).toEqual([]);
+    for (const TZ of ZONES) {
+      const tomorrow = runCli(root, ["search", "widget", "--since", localDate(1, TZ)], { TZ });
+      expect(tomorrow).toMatchObject({ status: 0, stdout: "" });
+      const today = runCli(root, ["search", "widget", "--since", localDate(0, TZ)], { TZ });
+      expect(today.stdout.split("\n").filter((l) => l.startsWith("#b"))).toHaveLength(2);
+    }
+    const bad = runCli(root, ["search", "widget", "--type", "nonsense"]);
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toContain(SEARCH_USAGE);
+  });
+});
+
 describe("store placement", () => {
   test("a commit-mode linked worktree reads its main checkout's store, from a subdirectory", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "crank-recall-git-"));
