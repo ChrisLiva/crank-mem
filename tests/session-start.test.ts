@@ -881,7 +881,7 @@ describe("linked projects (black-box)", () => {
     linkedProjectCitationScenario(
       (root, env) =>
         runHook(HOOK, JSON.stringify(claudeSessionStart(root)), root, { ...env, TZ: "UTC" }),
-      { linkedIndexUnchanged: true, source: "store" },
+      { linkedIndexUnchanged: true },
     );
   });
 });

@@ -92,7 +92,7 @@ async function main(): Promise<void> {
   const ctx = projectContext(payload);
   if (!ctx) return;
   resetSeen(payload);
-  const { root, crankDir, config } = ctx;
+  const { root, config } = ctx;
   try {
     // findProjectRoot keeps a symlinked cwd; the CLI registers the realpath.
     registerProject(fs.realpathSync(root));
@@ -102,7 +102,7 @@ async function main(): Promise<void> {
 
   const stalenessNote = writeGraph(root, config, Date.now() + REFRESH_BUDGET_MS);
 
-  const result = sessionStartInjection(root, crankDir, config, {
+  const result = sessionStartInjection(root, config, {
     codex: isCodexPayload(payload),
     source: typeof payload.source === "string" ? payload.source : null,
     stalenessNote,

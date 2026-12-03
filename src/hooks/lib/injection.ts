@@ -8,9 +8,8 @@ import { hookBudget, type GitBudget } from "./git-changes.ts";
 import { graphCounts, readCodeDb, type GraphCounts } from "./code-db.ts";
 import { CEREBRUM_FILE } from "./cerebrum-files.ts";
 import { debugEvent } from "./debug.ts";
-import { preferencesFile } from "./user-state.ts";
 import { driftNote } from "./drift.ts";
-import { formatLine, readStoreSync, storeStatus, type StoreRead } from "./memory.ts";
+import { formatLine, readStoreSync, type StoreRead } from "./memory.ts";
 import { readPreferencesSync } from "./preferences-store.ts";
 import { linkedProjects } from "./registry.ts";
 import { digestGate, type DigestGate } from "./spool.ts";
@@ -553,7 +552,7 @@ function listAdrFilenames(projectRoot: string, adrPath: string): string[] {
 /** Excerpt budget per spawn: a quarter of the session injection, paid per subagent. */
 const SUBAGENT_EXCERPT_BYTES = 2048;
 const SUBAGENT_EXCERPT_LABEL =
-  "- Excerpt of `.crank/cerebrum.md`, this project's memory; grep it for more. Memory is not proof: verify a claim against the cited file before relying on it.";
+  "- Excerpt of this project's cerebrum; `crank-mem search <query>` finds the rest. Memory is not proof: verify a claim against the cited file before relying on it.";
 
 type SubagentStartUsage = Extract<UsageEvent, { channel: "subagent-start" }>;
 
@@ -565,22 +564,16 @@ type SubagentStartUsage = Extract<UsageEvent, { channel: "subagent-start" }>;
  */
 export function subagentInjection(
   root: string,
-  crankDir: string,
   config: CrankConfig,
   opts: { agentType: string | null },
 ): { text: string; usage: SubagentStartUsage } {
   const running = digestGate(config, false, root).running;
-  const recall = recallApplies(running, storeStatus(root));
+  const read = readStoreSync(root, (memory) => memory.liveBullets());
+  const recall = recallApplies(running, read.status);
 
-  const md = readCerebrum(crankDir);
-  const excerpt = md
-    ? fileExcerpt(
-        md,
-        SUBAGENT_EXCERPT_BYTES,
-        citationCheck({ root }, hookBudget()),
-        true,
-        readUserPreferences(),
-      ).text
+  const lists = excerptLists(read.status === "open" ? read.value : [], storedPreferences());
+  const excerpt = lists
+    ? excerptOf(lists, SUBAGENT_EXCERPT_BYTES, citationCheck({ root }, hookBudget()), true).text
     : "";
 
   const lines = [INJECTION_HEADING];
@@ -608,24 +601,14 @@ export function readCerebrum(crankDir: string): string | null {
   }
 }
 
-/** The one read of the user's preferences.md; a missing or unreadable file reads as absent. */
-function readUserPreferences(): string | null {
-  try {
-    return fs.readFileSync(preferencesFile(), "utf-8");
-  } catch {
-    return null;
-  }
-}
-
 /** The user's live preferences from `preferences.db`; a store that does not open holds none. */
 function storedPreferences(): Bullet[] {
   const read = readPreferencesSync((p) => p.liveBullets());
   return read.status === "open" ? read.value : [];
 }
 
-/** The excerpt's lists from the project's live bullets (none unless its store opened) and the user's; null when all are empty. */
-function excerptLists(recall: Recall, preferences: Bullet[]): ExcerptLists | null {
-  const bullets = recall.status === "open" ? recall.value.bullets : [];
+/** The excerpt's lists from the project's live bullets and the user's; null when all are empty. */
+function excerptLists(bullets: Bullet[], preferences: Bullet[]): ExcerptLists | null {
   const lists = {
     conventions: excerptItems(bullets.filter((b) => b.kind === "project_convention")),
     memory: excerptItems(bullets.filter((b) => b.kind === "memory")),
@@ -644,7 +627,6 @@ type SessionStartUsage = Extract<UsageEvent, { channel: "session-start" }>;
  */
 export function sessionStartInjection(
   root: string,
-  _crankDir: string,
   config: CrankConfig,
   opts: { codex: boolean; source: string | null; stalenessNote: string | null },
 ): { text: string; excerpt: Excerpt | null; usage: SessionStartUsage } {
@@ -657,7 +639,10 @@ export function sessionStartInjection(
   );
   const sources = {
     git: hookBudget(),
-    bullets: excerptLists(recall, storedPreferences()),
+    bullets: excerptLists(
+      recall.status === "open" ? recall.value.bullets : [],
+      storedPreferences(),
+    ),
     adrFilenames: listAdrFilenames(root, config.adr_path),
     graph,
     adrPath: config.adr_path,

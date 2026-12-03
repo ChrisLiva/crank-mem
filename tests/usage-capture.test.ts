@@ -190,10 +190,10 @@ function postRead(root: string, payload: object, home = makeCrankHome()) {
 describe("usage capture: the subagent-start line", () => {
   test("a SubagentStart records its agent type, excerpt bytes and recall pointer", () => {
     const root = makeCrankProject();
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## Project Conventions\n- p1\n\n## Memory\n- m1\n",
-    );
+    seedBullets(root, [
+      { kind: "project_convention", text: "p1" },
+      { kind: "memory", text: "m1" },
+    ]);
     seedMemory(root, [{ title: "one" }]);
     const run = subagentStart(root, claudeSubagentStart(root, "Explore"));
     expect(run.status).toBe(0);
@@ -224,7 +224,6 @@ describe("usage capture: the subagent-start line", () => {
     expect(blank!.recallPointer).toBe(false);
 
     const recalled = makeCrankProject();
-    fs.rmSync(path.join(recalled, ".crank/cerebrum.md"));
     seedMemory(recalled, [{ title: "one" }]);
     expect(subagentStart(recalled, claudeSubagentStart(recalled, "Explore")).status).toBe(0);
     const [noFile] = usageLines(recalled);
@@ -232,9 +231,7 @@ describe("usage capture: the subagent-start line", () => {
     expect(noFile!.recallPointer).toBe(true);
 
     const unreadable = makeCrankProject();
-    const cerebrum = path.join(unreadable, ".crank/cerebrum.md");
-    fs.rmSync(cerebrum);
-    fs.mkdirSync(cerebrum); // the read fails with EISDIR
+    plantMemory(unreadable, "unreadable");
     expect(subagentStart(unreadable, claudeSubagentStart(unreadable, "Explore")).status).toBe(0);
     const [dir] = usageLines(unreadable);
     expect(dir!.excerptBytes).toBe(0);

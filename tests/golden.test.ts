@@ -14,7 +14,7 @@ import { defaultConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { claudeSessionStart, claudeStop, claudeSubagentStart } from "./fixtures/payloads.ts";
 
 // Byte-identical to tests/fixtures/golden/ with digest off. The project's memory.db holds one bullet,
-// which session-start prints; subagent-start still reads the same bullet from cerebrum.md.
+// which both hooks print.
 
 const GOLDEN = path.join(REPO_ROOT, "tests/fixtures/golden");
 
@@ -24,10 +24,6 @@ function goldenProject(): string {
   };
   for (let i = 0; i < 25; i++) files[`src/f${i}.ts`] = `export const a${i} = ${i};\n`;
   const root = makeCrankProject(files);
-  fs.appendFileSync(
-    path.join(root, ".crank/cerebrum.md"),
-    "\n- **Sample**: a memory bullet (2026-01-02)\n",
-  );
   seedBullets(root, [
     { kind: "memory", text: "**Sample**: a memory bullet", checkedDate: "2026-01-02" },
   ]);

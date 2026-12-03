@@ -20,9 +20,9 @@ async function main(): Promise<void> {
 
   const ctx = projectContext(payload);
   if (!ctx) return;
-  const { root, crankDir, config } = ctx;
+  const { root, config } = ctx;
 
-  const result = subagentInjection(root, crankDir, config, {
+  const result = subagentInjection(root, config, {
     agentType: typeof payload.agent_type === "string" ? payload.agent_type : null,
   });
   emitAdditionalContext("SubagentStart", result.text);

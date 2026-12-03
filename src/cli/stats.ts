@@ -46,7 +46,7 @@ const ageOf = (ms: number): string => age(new Date(ms).toISOString());
  * cuts bullets is the real one. A store that does not open has no cerebrum row.
  */
 function memoryLines(root: string, crankDir: string, config: CrankConfig): string[] {
-  const { excerpt: e } = sessionStartInjection(root, crankDir, config, {
+  const { excerpt: e } = sessionStartInjection(root, config, {
     codex: false,
     source: null,
     stalenessNote: null,
