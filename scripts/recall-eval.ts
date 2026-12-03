@@ -9,7 +9,6 @@ import { parseArgs, stringFlag } from "../src/cli/args.ts";
 import { openNearestProject } from "../src/cli/project.ts";
 import { queryVector } from "../src/cli/recall.ts";
 import { readCodeDb } from "../src/hooks/lib/code-db.ts";
-import { expandRelated } from "../src/hooks/lib/code-graph.ts";
 import {
   memoryPath,
   readStore,
@@ -114,7 +113,7 @@ async function evaluate(
     const b = runArm(memory, q, vector, { seeds: [], neighbours: [] });
     const related = readCodeDb(root, (db) => relatedFiles(db, q.text));
     if (related.seeds.length > 0) seeded++;
-    const g = runArm(memory, q, vector, expandRelated(root, related));
+    const g = runArm(memory, q, vector, related);
     base.push(b);
     graph.push(g);
     if (b.top10.some((id) => q.relevant.has(id) && !g.top10.includes(id))) lost++;
