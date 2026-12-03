@@ -779,6 +779,33 @@ describe("consolidation edge outcomes", () => {
     expect(statsOf(j)).toContain("\n  proposals:        1\n");
   }, 30_000);
 
+  test("an add or replace whose bullet is only a marker and stamp lands nothing, and its proposal stays pending", () => {
+    const { root, a } = project(STORE_BULLETS, { git: true });
+    const empty = "- (2020-01-01 @deadbeef1)";
+    const j = run(
+      root,
+      a,
+      [
+        {
+          lines: okStreamOf({
+            edits: [
+              { op: "add", heading: "Memory", bullet: empty, proposal: 1 },
+              { op: "replace", bullet_id: 2, bullet: empty, reason: "r", proposal: 2 },
+            ],
+            proposals: [1, 2].map((id) => ({ id, verdict: "accepted", reason: "r" })),
+            stale: [],
+          }),
+        },
+      ],
+      { proposals: THREE_PROPOSALS.slice(0, 2), env: UTC },
+    );
+    expect(getOf(root, "b4").status).toBe(1);
+    const kept = getOf(root, "b2").stdout;
+    expect(kept).toContain("**Old**: stale fact");
+    expect(kept).not.toContain("archived:");
+    expect(statsOf(j)).toContain("\n  proposals:        2\n");
+  }, 30_000);
+
   test("a run adds, replaces and removes bullets as rows, and the next request lists what is live", () => {
     const { root, a } = project(STORE_BULLETS, { git: true });
     const reply = okStreamOf({

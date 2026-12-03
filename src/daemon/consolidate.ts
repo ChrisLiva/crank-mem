@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Bullet, BulletEdit, BulletKind } from "../hooks/lib/bullet-store.ts";
+import type { Bullet, BulletEdit } from "../hooks/lib/bullet-store.ts";
 import { joinLines, KIND_HEADINGS, renderBullet, splitStamp } from "../hooks/lib/bullets.ts";
 import {
   PREFERENCES_ARCHIVE_FILE,
@@ -14,7 +14,7 @@ import { commitAtOrBefore, headCommit, UNCAPPED } from "../hooks/lib/git-changes
 import { localDate, type Memory, type PendingWork } from "../hooks/lib/memory.ts";
 import { linkedProjects } from "../hooks/lib/registry.ts";
 import { crankHome, preferencesFile, writeTextAtomic } from "../hooks/lib/user-state.ts";
-import type { ConsolidationOutcome } from "../hooks/lib/wire.ts";
+import { PROPOSAL_KINDS, type ConsolidationOutcome } from "../hooks/lib/wire.ts";
 import { applyEdits, numberBullets, type CerebrumEdit } from "./cerebrum-edit.ts";
 import { oneLine } from "./digest-prompt.ts";
 import { askClaude, type ModelRequest } from "./gateway.ts";
@@ -44,8 +44,6 @@ Keep the file within 150 lines and 3,000 tokens, about 12,000 characters. When i
 Each bullet is one telegram-style line of about 200 characters at most, starts with a short bold subject, and cites code by backticked repo path and symbol. A project_convention proposal goes under the project conventions heading.
 A preference about the user themselves, not this project, goes in preferences.md: accept its proposal with an add under the heading "${USER_HEADING.toLowerCase()}", or merge it into the [U<n>] it extends with a replace that names user_bullet_id; either one must name its proposal, and an edit to preferences.md with no proposal is dropped. Remove a [U<n>] with user_bullet_id, which needs no proposal. A proposal's kind is a first guess: the heading of the edit that accepts it decides which file it lands in. Name a [B<n>] bullet with bullet_id and a [U<n>] bullet with user_bullet_id, never both. Preferences cite no code and need no check against it; keep them to one line each.
 Return a verdict for every proposal and flag, and only the edits you are sure of.`;
-
-const KINDS: readonly BulletKind[] = ["user_preference", "project_convention", "memory"];
 
 const EDIT_OPS = ["add", "replace", "remove"] as const;
 const PROPOSAL_VERDICTS = ["accepted", "rejected"] as const;
@@ -194,7 +192,7 @@ function narrow(e: OutputEdit, sent: Set<number>): BulletEdit | null {
   const text = e.bullet === undefined ? "" : bulletText(e.bullet);
   if (e.op === "add") {
     const heading = e.heading?.trim().toLowerCase();
-    const kind = KINDS.find((k) => KIND_HEADINGS[k].toLowerCase() === heading);
+    const kind = PROPOSAL_KINDS.find((k) => KIND_HEADINGS[k].toLowerCase() === heading);
     return kind !== undefined && text !== "" ? { op: "add", kind, text, proposal } : null;
   }
   if (e.bullet_id === undefined || e.reason === undefined) return null;
