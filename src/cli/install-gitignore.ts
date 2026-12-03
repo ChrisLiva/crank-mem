@@ -3,7 +3,7 @@ import {
   addIgnoreLines,
   ensureCrankGitignore,
   removeIgnoreLines,
-  unignoreCerebrum,
+  unignoreCrank,
 } from "./settings.ts";
 import {
   attemptRemoval,
@@ -40,16 +40,16 @@ export const crankGitignore: InstallItem = {
   remove: () => report(),
 };
 
-// Commit mode loses a stale crank-mem ignore block, which keeps cerebrum out of
+// Commit mode loses a stale crank-mem ignore block, which keeps config.json out of
 // git, and warns when another ignore rule still hides it.
 function unignoreForCommit(r: Report, root: string, backup: (file: string) => void): void {
-  const ignoredBy = unignoreCerebrum(root, (f) => {
+  const ignoredBy = unignoreCrank(root, (f) => {
     backup(f);
     r.lines.push(`  removed the crank-mem .crank/ ignore block from ${path.relative(root, f)}`);
   });
   if (ignoredBy)
     r.warnings.push(
-      `crank-mem: warning: git ignores .crank/cerebrum.md via ${ignoredBy}, so commit mode cannot track it.`,
+      `crank-mem: warning: git ignores .crank/config.json via ${ignoredBy}, so commit mode cannot track it.`,
     );
 }
 
@@ -79,7 +79,7 @@ export const gitIgnoreState: InstallItem = {
     const ignoreFile = modeIgnoreFile(root, config.git);
     const action =
       ignoreFile === null
-        ? "check .crank/cerebrum.md against git ignores"
+        ? "check .crank/config.json against git ignores"
         : `write ${path.relative(root, ignoreFile)}`;
     attemptRepair(r, action, () => {
       const added = ensureGitIgnoreState(ctx, r);

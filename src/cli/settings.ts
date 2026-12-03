@@ -333,8 +333,7 @@ export function removeIgnoreLines(file: string, block: string = IGNORE_BLOCK): v
 // An allowlist: in commit mode only crank-mem's tracked files enter git, never
 // backups, memory.db, usage.jsonl, the lockfile, the debug log, or another
 // tool's files.
-const CRANK_GITIGNORE =
-  "/*\n!/.gitignore\n!/config.json\n!/cerebrum.md\n!/cerebrum-archive.md\n!/journal.md\n!/hooks/\n";
+const CRANK_GITIGNORE = "/*\n!/.gitignore\n!/config.json\n!/journal.md\n!/hooks/\n";
 
 /**
  * Write CRANK_GITIGNORE to .crank/.gitignore unless it is already there. Only
@@ -355,18 +354,18 @@ export function ensureCrankGitignore(
 }
 
 /**
- * Commit mode needs .crank/cerebrum.md in git. Strip crank-mem's own ignore
+ * Commit mode needs .crank/config.json in git. Strip crank-mem's own ignore
  * block from each file that makes git ignore it (left by an earlier ignore or
  * exclude-mode init), calling `beforeStrip` first. Returns the foreign rule
  * that still ignores it as `source:line (pattern)`, or null.
  */
-export function unignoreCerebrum(root: string, beforeStrip: (file: string) => void): string | null {
+export function unignoreCrank(root: string, beforeStrip: (file: string) => void): string | null {
   const git = (...args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf-8" });
   const top = git("rev-parse", "--show-toplevel").stdout?.trim();
   if (!top) return null;
   for (;;) {
     const [, source, line, pattern] =
-      git("check-ignore", "-v", "--", ".crank/cerebrum.md").stdout?.match(/^(.*):(\d+):(.*)\t/) ??
+      git("check-ignore", "-v", "--", ".crank/config.json").stdout?.match(/^(.*):(\d+):(.*)\t/) ??
       [];
     // No match, or a re-including `!` match, which -v also reports with exit 0.
     if (!source || !pattern || pattern.startsWith("!")) return null;

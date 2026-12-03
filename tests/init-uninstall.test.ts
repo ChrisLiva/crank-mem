@@ -100,16 +100,15 @@ describe("init → uninstall round-trip", () => {
     expect(fs.existsSync(path.join(root, ".claude/settings.local.json"))).toBe(false);
     const shared = JSON.parse(fs.readFileSync(path.join(root, ".claude/settings.json"), "utf-8"));
     expect(shared.permissions.allow).toEqual(ALLOW_RULES);
-    for (const rel of [
-      ".crank/cerebrum.md",
-      ".crank/cerebrum-archive.md",
-      ".crank/journal.md",
-      ".crank/config.json",
-      ".crank/hooks/stop.ts",
-    ]) {
+    expect(fs.readFileSync(path.join(root, ".crank/.gitignore"), "utf-8")).toBe(
+      "/*\n!/.gitignore\n!/config.json\n!/journal.md\n!/hooks/\n",
+    );
+    for (const rel of [".crank/journal.md", ".crank/config.json", ".crank/hooks/stop.ts"]) {
       expect(ignored(root, rel)).toBe(false);
     }
     for (const rel of [
+      ".crank/cerebrum.md",
+      ".crank/cerebrum-archive.md",
       ".crank/backups/x/manifest.json",
       ".crank/backups/cerebrum/c.md",
       ".crank/debug.log",
@@ -155,20 +154,22 @@ describe("init → uninstall round-trip", () => {
       expect(ignored(bare.root, rel)).toBe(true);
   });
 
-  test("commit-mode init strips crank-mem's own ignore block that hides cerebrum", () => {
+  test("commit-mode init strips crank-mem's own ignore block that hides config.json", () => {
     const { root, codexHome } = makeProject({ ".gitignore": "dist/\n# crank-mem\n.crank/\n" });
     const init = cli(root, codexHome, "init", "--yes", "--git", "commit", "--codex", "skip");
     expect(init.status).toBe(0);
     expect(init.stdout).toContain("removed the crank-mem .crank/ ignore block from .gitignore");
     expect(fs.readFileSync(path.join(root, ".gitignore"), "utf-8")).toBe("dist/\n");
-    expect(ignored(root, ".crank/cerebrum.md")).toBe(false);
+    expect(ignored(root, ".crank/config.json")).toBe(false);
   });
 
-  test("commit-mode init warns about a foreign rule that hides cerebrum and leaves it alone", () => {
+  test("commit-mode init warns about a foreign rule that hides config.json and leaves it alone", () => {
     const { root, codexHome } = makeProject({ ".gitignore": ".crank\n" });
     const init = cli(root, codexHome, "init", "--yes", "--git", "commit", "--codex", "skip");
     expect(init.status).toBe(0);
-    expect(init.stderr).toContain("git ignores .crank/cerebrum.md via .gitignore:1 (.crank)");
+    expect(init.stderr).toContain(
+      "crank-mem: warning: git ignores .crank/config.json via .gitignore:1 (.crank), so commit mode cannot track it.",
+    );
     expect(fs.readFileSync(path.join(root, ".gitignore"), "utf-8")).toBe(".crank\n");
   });
 
@@ -177,14 +178,14 @@ describe("init → uninstall round-trip", () => {
     cli(root, codexHome, "init", "--yes", "--git", "commit", "--codex", "skip");
     const exclude = path.join(root, ".git/info/exclude");
     fs.appendFileSync(exclude, "# crank-mem\n.crank/\n");
-    expect(ignored(root, ".crank/cerebrum.md")).toBe(true);
+    expect(ignored(root, ".crank/config.json")).toBe(true);
     const up = cli(root, codexHome, "upgrade");
     expect(up.status).toBe(0);
     expect(up.stdout).toContain(
       "removed the crank-mem .crank/ ignore block from .git/info/exclude",
     );
     expect(fs.readFileSync(exclude, "utf-8")).not.toContain(".crank/");
-    expect(ignored(root, ".crank/cerebrum.md")).toBe(false);
+    expect(ignored(root, ".crank/config.json")).toBe(false);
   });
 
   test("ignore-mode upgrade adds back a missing ignore block, once", () => {
@@ -194,12 +195,12 @@ describe("init → uninstall round-trip", () => {
     expect(fs.readFileSync(gitignore, "utf-8")).toBe("dist/\n# crank-mem\n.crank/\n");
     expect(fs.existsSync(path.join(root, ".codex"))).toBe(false);
     fs.writeFileSync(gitignore, "dist/\n");
-    expect(ignored(root, ".crank/cerebrum.md")).toBe(false);
+    expect(ignored(root, ".crank/config.json")).toBe(false);
     const up = cli(root, codexHome, "upgrade");
     expect(up.status).toBe(0);
     expect(up.stdout).toContain("added the crank-mem .crank/ ignore block to .gitignore");
     expect(fs.readFileSync(gitignore, "utf-8")).toBe("dist/\n# crank-mem\n.crank/\n");
-    expect(ignored(root, ".crank/cerebrum.md")).toBe(true);
+    expect(ignored(root, ".crank/config.json")).toBe(true);
     expect(cli(root, codexHome, "upgrade").stdout).not.toContain("ignore block");
     cli(root, codexHome, "uninstall", "--yes", "--keep-crank");
     expect(fs.readFileSync(gitignore, "utf-8")).toBe("dist/\n");
@@ -218,10 +219,28 @@ describe("init → uninstall round-trip", () => {
     expect(up.stdout).toContain("wrote the allowlist .crank/.gitignore");
     for (const rel of [".crank/cerebrum-dedup.json", ".crank/efforts/run1/data.bin"])
       expect(ignored(root, rel)).toBe(true);
-    expect(ignored(root, ".crank/cerebrum.md")).toBe(false);
+    expect(ignored(root, ".crank/config.json")).toBe(false);
     expect(cli(root, codexHome, "upgrade").stdout).not.toContain(".crank/.gitignore");
     cli(root, codexHome, "uninstall", "--yes", "--restore", "--keep-crank");
     expect(fs.readFileSync(crankGitignore, "utf-8")).toBe(denylist);
+  });
+
+  test("upgrade converges the seven-line allowlist that listed the cerebrum files", () => {
+    const { root, codexHome } = makeProject();
+    cli(root, codexHome, "init", "--yes", "--git", "commit", "--codex", "skip");
+    const crankGitignore = path.join(root, ".crank/.gitignore");
+    fs.writeFileSync(
+      crankGitignore,
+      "/*\n!/.gitignore\n!/config.json\n!/cerebrum.md\n!/cerebrum-archive.md\n!/journal.md\n!/hooks/\n",
+    );
+    expect(ignored(root, ".crank/cerebrum.md")).toBe(false);
+    const up = cli(root, codexHome, "upgrade");
+    expect(up.status).toBe(0);
+    expect(fs.readFileSync(crankGitignore, "utf-8")).toBe(
+      "/*\n!/.gitignore\n!/config.json\n!/journal.md\n!/hooks/\n",
+    );
+    expect(ignored(root, ".crank/cerebrum.md")).toBe(true);
+    expect(ignored(root, ".crank/config.json")).toBe(false);
   });
 
   test("--delete-crank deletes only crank-mem's files and keeps another tool's", () => {
