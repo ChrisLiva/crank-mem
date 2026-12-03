@@ -38,11 +38,12 @@ import { V3_DDL } from "./fixtures/schema-v3.ts";
 import { V4_DDL } from "./fixtures/schema-v4.ts";
 import { V5_DDL } from "./fixtures/schema-v5.ts";
 import { V6_DDL } from "./fixtures/schema-v6.ts";
+import { V7_DDL } from "./fixtures/schema-v7.ts";
 
 afterEach(cleanup);
 
 const UTC = { TZ: "UTC" };
-const MIGRATED_LINE = "  migrated memory.db v1 → v7";
+const MIGRATED_LINE = "  migrated memory.db v1 → v8";
 /** `get 1 2` on the two rows writeV1Store seeds, run in the crank home that migrated the store. */
 const V1_GET =
   "#1 2026-01-02 discovery Lock retry is two seconds\n" +
@@ -106,6 +107,20 @@ function writeV6Store(root: string): void {
   );
   proposal.run("preference", "- **Quiet**: keep é commits small", "v6-hash-1", 1767355200000);
   proposal.run("memory", "- **Lock**: `src/lock.ts` retries", "v6-hash-2", 1767441600000);
+  db.close();
+}
+
+/** Writes .crank/memory.db at version 7, with two observations, one pending `memory` proposal and one `ok` consolidation. */
+function writeV7Store(root: string): void {
+  writeOldStore(root, [V1_DDL, V2_DDL, V3_DDL, V4_DDL, V5_DDL, V6_DDL, V7_DDL], 7);
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(memoryPath(root));
+  db.prepare(
+    "INSERT INTO proposals (digest_id, kind, bullet, bullet_hash, created_at) VALUES (1, 'memory', ?, 'v7-hash-1', 1767441600000)",
+  ).run("- **Lock**: `src/lock.ts` retries");
+  db.exec(
+    "INSERT INTO consolidations (started_at, finished_at, outcome, model, cost_usd) VALUES (1767441600000, 1767441660000, 'ok', 'haiku', 0)",
+  );
   db.close();
 }
 
@@ -421,7 +436,7 @@ describe("restore-memory", () => {
 
     for (const [file, ending] of [
       [text, "file is not a database\n"],
-      [memoryPath(newer), "user_version 8 is not 1 to 7\n"],
+      [memoryPath(newer), "user_version 9 is not 1 to 8\n"],
       [half, "\n"],
     ] as const) {
       const run = runCli(root, ["restore-memory", file]);
@@ -541,7 +556,7 @@ db.close();
     }
   });
 
-  test("a version-3 store migrates to v7 with every row, names its registered projects by id, and keeps an unregistered name", () => {
+  test("a version-3 store migrates to v8 with every row, names its registered projects by id, and keeps an unregistered name", () => {
     const home = makeCrankHome();
     stopDigests(home);
     const env = { CRANK_HOME: home };
@@ -560,7 +575,7 @@ db.close();
     const up = runCli(root, ["upgrade"], env);
     expect(up.status).toBe(0);
     const lines = up.stdout.split("\n");
-    const at = lines.indexOf("  migrated memory.db v3 → v7");
+    const at = lines.indexOf("  migrated memory.db v3 → v8");
     expect(at).toBeGreaterThanOrEqual(0);
     expect(lines[at + 1]).toBe("  orphaned project ghost: 3 refs resolve to no registered project");
     expect(runCli(root, ["get", "1", "2"], { ...env, ...UTC }).stdout).toBe(V1_GET);
@@ -585,13 +600,13 @@ db.close();
     expect(runCli(root, ["stats"], env).stdout).toContain("  linked projects:  2 of 2 resolve\n");
   });
 
-  test("a version-6 store migrates to v7 and its preference proposals become project conventions", async () => {
+  test("a version-6 store migrates to v8 and its preference proposals become project conventions", async () => {
     const root = project();
     writeV6Store(root);
     const env = sharedHome();
     const up = runCli(root, ["upgrade"], env);
     expect(up.status).toBe(0);
-    expect(up.stdout.split("\n")).toContain("  migrated memory.db v6 → v7");
+    expect(up.stdout.split("\n")).toContain("  migrated memory.db v6 → v8");
 
     const dash = await startDashboard(env.CRANK_HOME, ["--port", "0"]);
     const res = await dash.get(`/api/projects/${projectId(root)}/proposals`);
@@ -611,6 +626,27 @@ db.close();
     const v6 = snapshots(root);
     expect(v6).toHaveLength(1);
     expect(v6[0]).toMatch(/-v6\.db$/);
+  });
+
+  test("a version-7 store migrates to v8 and keeps every row", () => {
+    const root = project();
+    writeV7Store(root);
+    const env = sharedHome();
+    const up = runCli(root, ["upgrade"], env);
+    expect(up.status).toBe(0);
+    expect(up.stdout).toContain("  migrated memory.db v7 → v8");
+
+    expect(snapshots(root).filter((n) => n.endsWith("-v7.db"))).toHaveLength(1);
+    const headers = runCli(root, ["get", "1", "2"], { ...env, ...UTC })
+      .stdout.split("\n")
+      .filter((line) => line.startsWith("#"));
+    expect(headers).toEqual([
+      "#1 2026-01-02 discovery Lock retry is two seconds",
+      "#2 2026-01-03 bugfix Scanner skips symlinks",
+    ]);
+    const stats = runCli(root, ["stats"], env).stdout;
+    expect(stats).toContain("  proposals:        1\n");
+    expect(stats).toMatch(/^  consolidation:    .* \(ok\)$/m);
   });
 
   test("a damaged store is moved aside, then restored over", () => {

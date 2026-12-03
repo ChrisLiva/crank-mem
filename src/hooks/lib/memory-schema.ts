@@ -1,9 +1,10 @@
 import type * as sqlite from "node:sqlite";
+import { bulletTablesDdl } from "./bullet-store.ts";
 import { transaction } from "./transaction.ts";
 
 // memory.db's schema: one forward step per version, applied by `migrate`.
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 const SCHEMA_V1 = `
 CREATE TABLE sessions (
@@ -145,6 +146,7 @@ const STEPS: readonly Step[] = [
   SCHEMA_V5,
   SCHEMA_V6,
   SCHEMA_V7,
+  bulletTablesDdl(["project_convention", "memory"]),
 ];
 
 export function userVersion(db: sqlite.DatabaseSync): number {
