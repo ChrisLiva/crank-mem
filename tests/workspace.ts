@@ -7,6 +7,7 @@ import {
   git,
   gitCommit,
   makeCrankHome,
+  seedBullets,
   tempDir,
   withEnv,
   writeFiles,
@@ -45,6 +46,11 @@ function install(root: string, home: string): void {
     `${template.trimEnd()}\n- **Marker**: project ${path.basename(root)}.\n`,
   );
   withEnv({ CRANK_HOME: home }, () => registerProject(root));
+}
+
+/** Seeds the one memory bullet that makes `root`'s excerpt non-empty; call it just before the read that must show it. */
+export function seedMarker(root: string): void {
+  seedBullets(root, [{ kind: "memory", text: `**Marker**: project ${path.basename(root)}.` }]);
 }
 
 /**

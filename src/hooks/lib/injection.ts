@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { estimateProseTokens } from "./tokens.ts";
-import { parseBullets, renderBullet } from "./bullets.ts";
+import { renderBullet } from "./bullets.ts";
 import type { Bullet } from "./bullet-store.ts";
 import { citationCheck, type CitationCheck } from "./citations.ts";
 import { hookBudget, type GitBudget } from "./git-changes.ts";
@@ -54,16 +54,7 @@ export const CODE_BULLET =
 export const SUBAGENT_BULLET =
   "- Subagents: when you write a subagent's prompt for code exploration or a question about earlier work, name the `crank-mem` commands above that fit its task.";
 
-/**
- * Cerebrum sections read as memory bullets, lowercased. `## Memory` is the
- * canonical heading; the other two are read for the installs that predate it.
- * Legacy headings are read as-is: consolidation edits bullets, never headings.
- */
-const MEMORY_HEADINGS = new Set(["memory", "key learnings", "do-not-repeat"]);
-const PREFS_HEADING = "project conventions";
-
 const CEREBRUM_HEADER = "## Cerebrum";
-const FILE_CEREBRUM_HEADER = "## Cerebrum (.crank/cerebrum.md)";
 
 /** Unsupported source extensions named in the pointer, most indexed files first. */
 const SYMBOL_GAPS_NAMED = 3;
@@ -185,15 +176,6 @@ export type ExcerptLists = {
   userPrefs: ExcerptItem[];
 };
 
-/** How an excerpt words the parts that differ between the store's and the file's reading. */
-interface ExcerptFormat {
-  header: string;
-  /** The index line of a bullet left out. */
-  entry(item: ExcerptItem): string;
-  /** The heading over the index lines. */
-  notShown(hidden: number, total: number): string;
-}
-
 function excerptItems(bullets: Bullet[]): ExcerptItem[] {
   return bullets.map((b) => ({ id: b.id, line: renderBullet(b), text: b.text }));
 }
@@ -229,64 +211,22 @@ export function excerptOf(
   balanced = false,
   name = "",
 ): Excerpt {
-  return buildExcerpt(lists, budgetBytes, cited, balanced, {
-    header: CEREBRUM_HEADER,
-    entry: (item) => `- ${name}#b${item.id} ${cutText(item.text)}`,
-    notShown: (hidden, total) =>
-      `### Not shown (${hidden} of ${total}; open one: crank-mem get ${name ? `${name}#b<id>` : "<id>"})`,
-  });
-}
-
-/**
- * `excerptOf` over the text of a `cerebrum.md` and the user's `preferences.md`, for the readers that
- * have not moved to the stores: its bullets carry no id, and its index lines read as the file's
- * bullets did.
- */
-export function fileExcerpt(
-  md: string,
-  budgetBytes: number,
-  cited?: CitationCheck,
-  balanced = false,
-  userPrefsMd?: string | null,
-): Excerpt {
-  const sections = cerebrumSections(md);
-  const items = (lines: string[]): ExcerptItem[] =>
-    parseBullets(lines).map((b) => ({ id: 0, line: b, text: b }));
-  const lists = {
-    conventions: items(sections.prefs),
-    memory: items(sections.memory),
-    userPrefs: items((userPrefsMd ?? "").split("\n")),
-  };
-  return buildExcerpt(lists, budgetBytes, cited, balanced, {
-    header: FILE_CEREBRUM_HEADER,
-    entry: (item) => `- ${cutText(item.text.replace(/^- /, ""))}`,
-    notShown: (hidden, total) => `### Not shown (${hidden} of ${total}; grep .crank/cerebrum.md)`,
-  });
-}
-
-function buildExcerpt(
-  lists: ExcerptLists,
-  budgetBytes: number,
-  cited: CitationCheck | undefined,
-  balanced: boolean,
-  format: ExcerptFormat,
-): Excerpt {
   const userPrefs = [...lists.userPrefs];
-  capPrefs(userPrefs, format);
+  capPrefs(userPrefs, name);
   const prefs = [...lists.conventions];
   const memory = [...lists.memory];
   const total = prefs.length + memory.length;
   const prefsTotal = prefs.length;
-  const prefsIndex = capPrefs(prefs, format);
+  const prefsIndex = capPrefs(prefs, name);
   const memoryIndex = memory
     .splice(0, Math.max(0, memory.length - MEMORY_RECENT_COUNT))
-    .map(format.entry);
+    .map((item) => indexEntry(item, name));
   if (cited) {
     for (const list of [prefs, memory])
       list.forEach((b, i) => (list[i] = { ...b, line: b.line + citationTags(b.line, cited) }));
   }
 
-  const state: ExcerptState = { userPrefs, prefs, memory, prefsIndex, memoryIndex, total, format };
+  const state: ExcerptState = { userPrefs, prefs, memory, prefsIndex, memoryIndex, total, name };
   let text = renderExcerpt(state);
   while (
     text &&
@@ -317,37 +257,26 @@ interface ExcerptState {
   prefsIndex: string[];
   memoryIndex: string[];
   total: number;
-  format: ExcerptFormat;
+  name: string;
 }
 
-/** The lines under the preferences heading and under every memory heading, headings included. */
-function cerebrumSections(md: string): { prefs: string[]; memory: string[] } {
-  const prefs: string[] = [];
-  const memory: string[] = [];
-  let bucket: string[] | null = null;
-  for (const line of md.split("\n")) {
-    if (line.startsWith("## ")) {
-      const heading = line.slice(3).trim().toLowerCase();
-      bucket = heading === PREFS_HEADING ? prefs : MEMORY_HEADINGS.has(heading) ? memory : null;
-    }
-    bucket?.push(line);
-  }
-  return { prefs, memory };
-}
+/** The index line of a bullet left out: its id, prefixed by `name` for another project's store, and its opening words. */
+const indexEntry = (item: ExcerptItem, name: string): string =>
+  `- ${name}#b${item.id} ${cutText(item.text)}`;
 
 const linesOf = (list: ExcerptItem[]): string[] => list.map((item) => item.line);
 
 /** Moves the oldest preferences into index entries until the rest fit PREFS_TOKEN_CAP. */
-function capPrefs(prefs: ExcerptItem[], format: ExcerptFormat): string[] {
+function capPrefs(prefs: ExcerptItem[], name: string): string[] {
   const prefsIndex: string[] = [];
   while (prefs.length && estimateProseTokens(linesOf(prefs).join("\n")) > PREFS_TOKEN_CAP) {
-    prefsIndex.push(format.entry(prefs.shift()!));
+    prefsIndex.push(indexEntry(prefs.shift()!, name));
   }
   return prefsIndex;
 }
 
 function renderExcerpt(state: ExcerptState): string {
-  const { userPrefs, prefs, memory, prefsIndex, memoryIndex, total, format } = state;
+  const { userPrefs, prefs, memory, prefsIndex, memoryIndex, total, name } = state;
   if (
     !userPrefs.length &&
     !prefs.length &&
@@ -356,12 +285,15 @@ function renderExcerpt(state: ExcerptState): string {
     !memoryIndex.length
   )
     return "";
-  const parts: string[] = [format.header];
+  const parts: string[] = [CEREBRUM_HEADER];
   if (userPrefs.length) parts.push("### User Preferences", ...linesOf(userPrefs));
   if (prefs.length) parts.push("### Project Conventions", ...linesOf(prefs));
   if (memory.length) parts.push("### Memory", ...linesOf(memory));
   const hidden = total - prefs.length - memory.length;
-  if (hidden) parts.push(format.notShown(hidden, total));
+  if (hidden) {
+    const open = name ? `${name}#b<id>` : "<id>";
+    parts.push(`### Not shown (${hidden} of ${total}; open one: crank-mem get ${open})`);
+  }
   parts.push(...prefsIndex, ...memoryIndex);
   return parts.join("\n");
 }
@@ -372,14 +304,14 @@ function listBytes(list: string[]): number {
 
 /** One cut by the drop rule `excerptOf` documents. */
 function shedOne(state: ExcerptState, balanced: boolean): void {
-  const { userPrefs, prefs, memory, prefsIndex, memoryIndex, format } = state;
+  const { userPrefs, prefs, memory, prefsIndex, memoryIndex, name } = state;
   const indexOver =
     balanced || !memory.length || listBytes(memoryIndex) > MEMORY_INDEX_ALLOWANCE_BYTES;
   if (memoryIndex.length && indexOver) memoryIndex.shift();
   else if (balanced && prefsIndex.length) prefsIndex.shift();
   else if (memory.length && !(balanced && listBytes(linesOf(prefs)) > listBytes(linesOf(memory)))) {
     const dropped = memory.shift()!;
-    if (!balanced) memoryIndex.push(format.entry(dropped));
+    if (!balanced) memoryIndex.push(indexEntry(dropped, name));
   } else if (prefsIndex.length) prefsIndex.shift();
   else if (prefs.length) prefs.shift();
   else userPrefs.shift();
@@ -608,7 +540,7 @@ function storedPreferences(): Bullet[] {
 }
 
 /** The excerpt's lists from the project's live bullets and the user's; null when all are empty. */
-function excerptLists(bullets: Bullet[], preferences: Bullet[]): ExcerptLists | null {
+export function excerptLists(bullets: Bullet[], preferences: Bullet[]): ExcerptLists | null {
   const lists = {
     conventions: excerptItems(bullets.filter((b) => b.kind === "project_convention")),
     memory: excerptItems(bullets.filter((b) => b.kind === "memory")),

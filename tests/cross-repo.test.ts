@@ -33,6 +33,7 @@ import {
   runHook,
   seedBullets,
   seedMemory,
+  seedPreferences,
   setMtime,
   stopDigests,
   userRecord,
@@ -42,7 +43,7 @@ import { journey, rerun } from "./fake-claude.ts";
 import { projectId, realModelsDir, startDashboard } from "./release-fixtures.ts";
 import { V1_DDL } from "./fixtures/schema-v1.ts";
 import { V2_DDL } from "./fixtures/schema-v2.ts";
-import { workspace } from "./workspace.ts";
+import { seedMarker, workspace } from "./workspace.ts";
 
 const SESSION = "a46b6073-1111-2222-3333-444455556666";
 const TRANSCRIPT = "/u/.claude/projects/-proj/551be959.jsonl";
@@ -222,21 +223,25 @@ describe("cross-repo memory", () => {
         claudePostRead(ws.H, file, `/u/.claude/projects/-h/${stem}.jsonl`, agentId),
       );
     const payFile = path.join(ws.payments, "src/a.ts");
+    seedMarker(ws.payments);
+    fs.writeFileSync(
+      path.join(ws.payments, ".crank/cerebrum.md"),
+      "## Memory\n- FILEMARKER zebra (2026-01-01)\n",
+    );
     const first = read(payFile, "9c000001");
     expect(first.status).toBe(0);
     const block = hookContext(first);
-    expect(block).toStartWith(
-      `Excerpt of \`${ws.payments}/.crank/cerebrum.md\`, project payments-api's memory; grep it for more.\n` +
-        "Recall there: `crank-mem search --project payments-api <query>`; its ids show as `payments-api#<id>`.\n\n",
-    );
-    expect(block).toContain("project payments-api.");
+    const head =
+      "Excerpt of project `payments-api`'s cerebrum.\n" +
+      "Recall there: `crank-mem search --project payments-api <query>`; its ids show as `payments-api#<id>`.\n\n";
+    expect(block).toStartWith(head);
+    expect(block).toContain("- **Marker**: project payments-api. (2026-01-02)");
+    expect(block).not.toContain("FILEMARKER");
     expect(block).not.toContain("History of");
     const marker = fs.readFileSync(path.join(ws.home, "seen/9c000001-main.seen"), "utf-8");
     expect(marker.split("\n")).toContain(`cerebrum:${ws.payments}`);
     expect(read(payFile, "9c000001").stdout).not.toContain("Excerpt of");
-    expect(hookContext(read(payFile, "9c000001", "sub1"))).toStartWith(
-      `Excerpt of \`${ws.payments}/.crank/cerebrum.md\``,
-    );
+    expect(hookContext(read(payFile, "9c000001", "sub1"))).toStartWith(head);
 
     expect(read(path.join(ws.H, "src/h.ts"), "9c000002").stdout).not.toContain("Excerpt of");
     const untouchedFile = path.join(ws.home, "untouched.json");
@@ -250,13 +255,11 @@ describe("cross-repo memory", () => {
     const absent = read(path.join(ws.payments, "src/none.ts"), "9c000005").stdout;
     expect(absent).not.toContain("Excerpt of");
 
+    const noStore = read(storefrontFile, "9c000006");
+    expect(noStore.status).toBe(0);
+    expect(noStore.stdout).not.toContain("Excerpt of");
+
     const storefrontCerebrum = path.join(ws.storefront, ".crank/cerebrum.md");
-    const cerebrumText = fs.readFileSync(storefrontCerebrum, "utf-8");
-    fs.rmSync(storefrontCerebrum);
-    const noCerebrum = read(storefrontFile, "9c000006");
-    expect(noCerebrum.status).toBe(0);
-    expect(noCerebrum.stdout).not.toContain("Excerpt of");
-    fs.writeFileSync(storefrontCerebrum, cerebrumText);
 
     const { sid, hid, job, fake } = proposalJourney(ws);
     expect(job.status).toBe(0);
@@ -966,6 +969,7 @@ describe("cross-repo memory", () => {
 
     const fresh = "/u/.claude/projects/-h/9d000001.jsonl";
     const paymentsFile = path.join(ws.payments, "src/a.ts");
+    seedMarker(ws.storefront);
     const both = runHook(
       "src/hooks/post-read.ts",
       JSON.stringify(claudePostBash(ws.H, `cat ${storefrontFile} ${paymentsFile}`, fresh)),
@@ -973,17 +977,26 @@ describe("cross-repo memory", () => {
       { CRANK_HOME: ws.home },
     );
     const bothCtx = hookContext(both);
-    expect(bothCtx.split(`Excerpt of \`${ws.storefront}/.crank/cerebrum.md\``)).toHaveLength(2);
-    expect(bothCtx).not.toContain("payments-api's memory");
+    expect(bothCtx.split("Excerpt of project `storefront`'s cerebrum.")).toHaveLength(2);
+    expect(bothCtx).not.toContain("Excerpt of project `payments-api`");
+    seedMarker(ws.payments);
+    seedBullets(
+      ws.payments,
+      Array.from({ length: 9 }, (_, i) => ({
+        kind: "memory",
+        text: `**Item ${i}**: stored entry.`,
+      })),
+    );
     const next = runHook(
       "src/hooks/post-read.ts",
       JSON.stringify(claudePostRead(ws.H, paymentsFile, fresh)),
       ws.H,
       { CRANK_HOME: ws.home },
     );
-    expect(hookContext(next)).toStartWith(
-      `Excerpt of \`${ws.payments}/.crank/cerebrum.md\`, project payments-api's memory;`,
-    );
+    const nextCtx = hookContext(next);
+    expect(nextCtx).toStartWith("Excerpt of project `payments-api`'s cerebrum.");
+    expect(nextCtx).toContain("- payments-api#b1 ");
+    expect(nextCtx).toContain("open one: crank-mem get payments-api#b<id>)");
 
     const lines = (cwd: string, args: string[]) =>
       runCli(cwd, ["search", ...args], sessionless(ws))
@@ -994,6 +1007,14 @@ describe("cross-repo memory", () => {
       expect.stringMatching(new RegExp(`^payments-api#${payFactId} .* Pay fact$`)),
     ]);
     expect(lastLine(ws.H)).toMatchObject({ channel: "search", query: "Pay fact", ids: [] });
+    expect(lines(ws.H, ["Marker", "--project", "storefront"])).toEqual([
+      expect.stringMatching(/^storefront#b1 /),
+    ]);
+    const got = runCli(ws.H, ["get", "storefront#b1"], sessionless(ws)).stdout.split("\n");
+    expect(got[0]).toMatch(
+      /^storefront#b1 \d{4}-\d{2}-\d{2} memory \*\*Marker\*\*: project storefront\.$/,
+    );
+    expect(got[1]).toBe("checked: 2026-01-02");
 
     const [homeId] = seedMemory(ws.H, [{ title: "Home only note", filesRead: ["src/h.ts"] }], {
       links: ["storefront"],
@@ -1213,13 +1234,14 @@ describe("cross-repo memory", () => {
 
   test("history plus an excerpt stays under 4,096 bytes", () => {
     const ws = workspace();
-    const cerebrum = path.join(ws.payments, ".crank/cerebrum.md");
-    const pad = Array.from(
-      { length: 10 },
-      (_, i) => `- **Pad ${i}**: ${"y".repeat(600)} (2026-11-12)\n`,
-    ).join("");
-    fs.appendFileSync(cerebrum, pad);
-    expect(fs.statSync(cerebrum).size).toBeGreaterThan(4096);
+    seedBullets(
+      ws.payments,
+      Array.from({ length: 10 }, (_, i) => ({
+        kind: "memory",
+        text: `**Pad ${i}**: ${"y".repeat(600)}`,
+        checkedDate: "2026-11-12",
+      })),
+    );
     const payFile = path.join(ws.payments, "src/a.ts");
     seedMemory(
       ws.payments,
@@ -1236,7 +1258,9 @@ describe("cross-repo memory", () => {
     );
     const ctx = hookContext(run);
     expect(Buffer.byteLength(ctx)).toBeLessThan(4096);
-    const [history, ...rest] = ctx.split(`\n\nExcerpt of \`${ws.payments}/.crank/cerebrum.md\``);
+    expect(ctx).not.toContain("cerebrum.md");
+    expect(ctx).not.toContain("grep");
+    const [history, ...rest] = ctx.split("\n\nExcerpt of project `payments-api`'s cerebrum.");
     expect(history).toStartWith("History of src/a.ts (open one: `crank-mem get <id>`):\n");
     expect(Buffer.byteLength(history!)).toBeGreaterThan(1000);
     expect(rest).toHaveLength(1);
@@ -1254,19 +1278,23 @@ describe("cross-repo memory", () => {
         { CRANK_HOME: makeCrankHome() },
       );
 
+    seedMarker(ws.storefront);
     plantMemory(ws.storefront, "unreadable");
     const garbage = read();
     expect([garbage.status, garbage.stderr]).toEqual([0, ""]);
     expect(garbage.stdout).not.toContain("History of");
+    expect(garbage.stdout).not.toContain("Excerpt of");
 
     const db = memoryPath(ws.storefront);
     fs.rmSync(db);
     seedMemory(ws.storefront, [{ title: "Hidden fact", filesRead: ["src/a.ts"] }]);
+    seedMarker(ws.storefront);
     fs.chmodSync(db, 0o000);
     try {
       const locked = read();
       expect([locked.status, locked.stderr]).toEqual([0, ""]);
       expect(locked.stdout).not.toContain("History of");
+      expect(locked.stdout).not.toContain("Excerpt of");
     } finally {
       fs.chmodSync(db, 0o644);
     }
@@ -1276,8 +1304,10 @@ describe("cross-repo memory", () => {
     const ws = workspace();
     seedMemory(ws.payments, [], { links: ["storefront"] });
     sessionStart(ws, ws.storefront);
-    const bullet = `- **Front**: see \`storefront/src/a.ts\` (${localDate(Date.now())}).`;
-    fs.appendFileSync(path.join(ws.payments, ".crank/cerebrum.md"), `${bullet}\n`);
+    const date = localDate(Date.now());
+    const text = "**Front**: see `storefront/src/a.ts`.";
+    seedBullets(ws.payments, [{ kind: "memory", text, checkedDate: date }]);
+    const bullet = `- ${text} (${date})`;
     gitCommit(ws.storefront, "base");
     commitLaterChange(ws.storefront, "src/a.ts");
     const codeDb = path.join(ws.storefront, ".crank/code.db");
@@ -1301,10 +1331,8 @@ describe("cross-repo memory", () => {
 
   test("another project's excerpt carries no user preference of the reader", () => {
     const ws = workspace();
-    fs.writeFileSync(
-      path.join(ws.home, "preferences.md"),
-      "## User Preferences\n\n- Always answer in French\n",
-    );
+    seedMarker(ws.payments);
+    seedPreferences(ws.home, [{ text: "Always answer in French" }]);
     const run = runHook(
       "src/hooks/post-read.ts",
       JSON.stringify(claudePostRead(ws.H, path.join(ws.payments, "src/a.ts"), TRANSCRIPT)),
@@ -1313,7 +1341,7 @@ describe("cross-repo memory", () => {
     );
     const ctx = hookContext(run);
     expect(sectionOf(ctx, "Excerpt of")).toBeDefined();
-    expect(ctx).toContain("project payments-api's memory");
+    expect(ctx).toContain("Excerpt of project `payments-api`'s cerebrum.");
     expect(ctx).not.toContain("Always answer in French");
     expect(ctx).not.toContain("### User Preferences");
   });

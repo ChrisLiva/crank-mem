@@ -24,7 +24,7 @@ import {
   stopDigests,
   type HookRun,
 } from "./helpers.ts";
-import { workspace } from "./workspace.ts";
+import { seedMarker, workspace } from "./workspace.ts";
 import {
   claudePostBash,
   claudePostRead,
@@ -525,6 +525,7 @@ describe("post-read Used by", () => {
       })),
     );
     buildGraph(ws.payments);
+    seedMarker(ws.payments);
     const read = () =>
       run(ws.H, claudePostRead(ws.H, lib, TRANSCRIPT), { CRANK_HOME: makeCrankHome() });
 

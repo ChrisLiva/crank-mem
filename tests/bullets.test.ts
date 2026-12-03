@@ -1,10 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  parseBlocks,
-  parseBullets,
-  renderBullet,
-  renderCerebrum,
-} from "../src/hooks/lib/bullets.ts";
+import { parseBlocks, renderBullet, renderCerebrum } from "../src/hooks/lib/bullets.ts";
 import type { Bullet } from "../src/hooks/lib/bullet-store.ts";
 
 const lines = (text: string): string[] => text.split("\n");
@@ -50,20 +45,6 @@ describe("parseBlocks", () => {
     expect(blocks[0]!.kind).toBe("other");
     expect(blocks[0]!.lines).toEqual(["# Journal", "", "Session log, newest last.", ""]);
     expect(blocks[1]!.lines).toEqual(["- entry one"]);
-  });
-});
-
-describe("parseBullets", () => {
-  test("returns whole bullets, oldest first, with trailing blanks dropped", () => {
-    expect(parseBullets(lines("preamble\n- one\n  wrapped\n\n- two\n\n"))).toEqual([
-      "- one\n  wrapped",
-      "- two",
-    ]);
-  });
-
-  test("a lone dash is not a bullet", () => {
-    // `- ` requires the space: a horizontal rule or a stray `-` is prose.
-    expect(parseBullets(lines("-\n---\n-not a bullet"))).toEqual([]);
   });
 });
 

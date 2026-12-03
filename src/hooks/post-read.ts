@@ -10,16 +10,20 @@ import {
   isProjectFile,
   type HookPayload,
 } from "./lib/hook-io.ts";
-import { CEREBRUM_FILE } from "./lib/cerebrum-files.ts";
-import { CRANK_DIR } from "./lib/config.ts";
 import { debugEvent, safePath } from "./lib/debug.ts";
 import { citationCheck } from "./lib/citations.ts";
 import { changesSince, hookBudget, type GitBudget } from "./lib/git-changes.ts";
 import { readCodeDb } from "./lib/code-db.ts";
 import { callerFiles, expandPaths, parsedAt } from "./lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "./lib/contracts.ts";
-import { fileExcerpt, readCerebrum } from "./lib/injection.ts";
-import { formatLine, memoryPath, readStore, type MemoryReader } from "./lib/memory.ts";
+import { excerptLists, excerptOf } from "./lib/injection.ts";
+import {
+  formatLine,
+  memoryPath,
+  readStore,
+  readStoreSync,
+  type MemoryReader,
+} from "./lib/memory.ts";
 import { ownerOf, projectName } from "./lib/owner.ts";
 import { projectResolver } from "./lib/registry.ts";
 import { recordUntouched } from "./lib/untouched.ts";
@@ -415,7 +419,7 @@ type Block = { text: string; mark: string };
 /**
  * The excerpt of the first read's owner that is not the start project and not yet shown,
  * sized so the call's whole context stays under MAX_CALL_BYTES; null when there is none
- * or its cerebrum does not read.
+ * or its store holds no bullet or does not open.
  */
 function excerptBlock(
   startRoot: string,
@@ -428,17 +432,16 @@ function excerptBlock(
     .map((r) => r.owner)
     .find((o) => o !== startRoot && !seen.includes(CEREBRUM_MARK + o));
   if (root === undefined) return null;
-  const crankDir = path.join(root, CRANK_DIR);
-  const md = readCerebrum(crankDir);
-  if (!md) return null;
+  const stored = readStoreSync(root, (m) => m.liveBullets());
+  const lists = excerptLists(stored.status === "open" ? stored.value : [], []);
+  if (!lists) return null;
   const name = projectName(root);
   const head =
-    `Excerpt of \`${path.join(crankDir, CEREBRUM_FILE)}\`, project ${name}'s memory; grep it for more.\n` +
+    `Excerpt of project \`${name}\`'s cerebrum.\n` +
     `Recall there: \`crank-mem search --project ${name} <query>\`; its ids show as \`${name}#<id>\`.`;
   const used = Buffer.byteLength([...sections, head].join(SEP)) + SEP.length;
   const budget = Math.min(EXCERPT_BYTES, MAX_CALL_BYTES - 1 - used);
-  const check = citationCheck({ root }, git);
-  const text = fileExcerpt(md, budget, check, true).text;
+  const text = excerptOf(lists, budget, citationCheck({ root }, git), true, name).text;
   return text ? { text: head + SEP + text, mark: CEREBRUM_MARK + root } : null;
 }
 

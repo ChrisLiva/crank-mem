@@ -60,13 +60,6 @@ export function parseBlocks(lines: string[]): Block[] {
   return blocks;
 }
 
-/** Whole bullets, oldest first: block lines joined, trailing blanks dropped. */
-export function parseBullets(lines: string[]): string[] {
-  return parseBlocks(lines)
-    .filter((b) => b.kind === "bullet")
-    .map((b) => b.lines.join("\n").trimEnd());
-}
-
 const KIND_HEADINGS: Record<BulletKind, string> = {
   user_preference: "User Preferences",
   project_convention: "Project Conventions",
