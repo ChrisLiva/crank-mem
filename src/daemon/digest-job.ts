@@ -293,10 +293,22 @@ async function upkeep(
   await consolidateQuietly(root, memory, opts);
 }
 
-/** The store's daily pass; a failure prints one line and never changes the exit code. */
+/** The daily pass of the project's store and of preferences.db; a failure prints one line and never changes the exit code. */
 function maintainQuietly(memory: Memory): void {
+  quietly(() => memory.maintain());
+  quietly(() => {
+    const user = openUserStore();
+    try {
+      user?.maintain();
+    } finally {
+      user?.close();
+    }
+  });
+}
+
+function quietly(pass: () => void): void {
   try {
-    memory.maintain();
+    pass();
   } catch (err) {
     console.error(`crank-mem: maintenance skipped (${errorMessage(err)})`);
   }

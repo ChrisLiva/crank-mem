@@ -92,10 +92,10 @@ export const COMMANDS = {
     bool: [],
   },
   "restore-memory": {
-    summary: "Put a memory.db snapshot back",
-    usage: "Usage: crank-mem restore-memory [<file>]",
+    summary: "Put a memory.db or preferences.db snapshot back",
+    usage: "Usage: crank-mem restore-memory [--user] [<file>]",
     value: [],
-    bool: [],
+    bool: ["user"],
   },
   setup: {
     summary: "Install packages, build the dashboard and download the local search model",

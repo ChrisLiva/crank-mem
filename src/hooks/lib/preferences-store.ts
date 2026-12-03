@@ -18,6 +18,7 @@ import {
 } from "./bullet-store.ts";
 import { openForRead, unreadableOr, type StoreRead } from "./memory.ts";
 import { userVersion } from "./memory-schema.ts";
+import { dailyUpkeep } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
 import { crankHome } from "./user-state.ts";
 
@@ -41,6 +42,7 @@ export type PreferencesWriter = {
   unembeddedBullets(model: string, limit: number): { id: number; text: string }[];
   putBulletVectors(model: string, rows: { id: number; vector: Float32Array }[]): void;
   applyBulletEdits(edits: BulletEdit[], today: string): SkippedEdit[];
+  maintain(nowMs?: number): { snapshot: string; deleted: number } | null;
   close(): void;
 };
 /** migratedFrom: the version the open migrated from (0 for a fresh store), null when it applied no step. */
@@ -118,6 +120,7 @@ export function openPreferencesForWrite(home?: string): PreferencesWrite {
         putBulletVectors: (model, rows) =>
           transaction(open, () => putBulletVectors(open, model, rows)),
         applyBulletEdits: (edits, today) => applyPreferenceEdits(open, edits, today),
+        maintain: (nowMs = Date.now()) => dailyUpkeep(open, file, nowMs, () => 0),
         close: () => open.close(),
       },
     };

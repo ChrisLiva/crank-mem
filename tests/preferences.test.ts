@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
   appendRecords,
@@ -253,6 +254,13 @@ describe("consolidation keeps preferences in preferences.db", () => {
     30_000,
   );
 
+  const DAILY = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db$/;
+  const snapshotsOf = (home: string) => path.join(home, "backups/preferences");
+  const dailySnapshots = (home: string) =>
+    fs.existsSync(snapshotsOf(home))
+      ? fs.readdirSync(snapshotsOf(home)).filter((n) => DAILY.test(n))
+      : [];
+
   const SPACES = "**Spaces**: two wide";
   const TABS = { kind: "user_preference", bullet: "Prefers spaces" } as const;
   const statsOf = (j: { root: string; home: string }) =>
@@ -310,7 +318,77 @@ describe("consolidation keeps preferences in preferences.db", () => {
     const other = digestProject({}, temps);
     expect(start(other, home)).toContain(`### User Preferences\n- ${SPACES} (${day})`);
     expect(start(other, makeCrankHome())).not.toContain("### User Preferences");
+
+    // The job's daily pass ran before consolidation: the one snapshot holds u1 live and no u2.
+    expect(dailySnapshots(home)).toHaveLength(1);
+    const again = journey(j.root, [{ lines: okStreamOf(digestOf([])) }, empty], {
+      home,
+      stem: "s2",
+    });
+    expect(again.job.status).toBe(0);
+    const [snapshot] = dailySnapshots(home);
+    expect(snapshot).toMatch(DAILY);
+    expect(dailySnapshots(home)).toHaveLength(1);
+
+    // restore-memory --user runs from a directory that is no project.
+    const away = fs.mkdtempSync(path.join(os.tmpdir(), "crank-away-"));
+    temps.push(away);
+    const restore = (...args: string[]) =>
+      runCli(away, ["restore-memory", ...args], { CRANK_HOME: home, ...UTC });
+    const lines = restore("--user");
+    expect(lines.status).toBe(0);
+    const [first, second, ...more] = lines.stdout.split("\n");
+    expect(first).toBe(`restored preferences.db from ${path.join(snapshotsOf(home), snapshot!)}`);
+    expect(more).toEqual([""]);
+    const saved = second!.replace("  the previous store is at ", "");
+    expect(second).toBe(`  the previous store is at ${saved}`);
+    expect(fs.existsSync(saved)).toBe(true);
+    const u1 = getOf(j, "u1").stdout;
+    expect(u1).toContain("Prefers tabs");
+    expect(u1).not.toContain("archived:");
+    expect(getOf(j, "u2").status).toBe(1);
+
+    expect(restore("--user", saved).status).toBe(0);
+    expect(getOf(j, "u2").stdout).toContain(SPACES);
+
+    const fresh = makeCrankHome();
+    expect(runCli(away, ["restore-memory", "--user"], { CRANK_HOME: fresh })).toMatchObject({
+      status: 1,
+      stdout: "",
+      stderr: `crank-mem: no snapshot in ${snapshotsOf(fresh)}.\n`,
+    });
+    const bogus = restore("--bogus");
+    expect(bogus.status).toBe(1);
+    expect(bogus.stderr).toContain("crank-mem: unknown flag --bogus");
   }, 30_000);
+
+  test("the daily pass trims preferences snapshots to 7, creates nothing for a missing store, and runs in upkeep-job", () => {
+    const planted = makeCrankHome();
+    seedPreferences(planted, [{ text: "Prefers tabs" }]);
+    fs.mkdirSync(snapshotsOf(planted), { recursive: true });
+    const old = [...Array(8).keys()].map((d) => `2026-01-0${d + 1}T00-00-00-000Z.db`);
+    for (const name of old) {
+      const file = path.join(snapshotsOf(planted), name);
+      fs.writeFileSync(file, "x");
+      const past = new Date(Date.parse("2026-01-01T00:00:00Z"));
+      fs.utimesSync(file, past, past);
+    }
+    run(planted, [empty]);
+    const kept = dailySnapshots(planted);
+    expect(kept).toHaveLength(7);
+    expect(kept).not.toContain(old[0]);
+
+    const bare = makeCrankHome();
+    run(bare, [empty]);
+    expect(fs.existsSync(preferencesPath(bare))).toBe(false);
+    expect(fs.existsSync(snapshotsOf(bare))).toBe(false);
+
+    const fresh = makeCrankHome();
+    seedPreferences(fresh, [{ text: "Prefers tabs" }]);
+    const root = digestProject({}, temps);
+    expect(runCli(root, ["upkeep-job", root], { CRANK_HOME: fresh }).status).toBe(0);
+    expect(dailySnapshots(fresh)).toHaveLength(1);
+  }, 60_000);
 
   test.each([
     [

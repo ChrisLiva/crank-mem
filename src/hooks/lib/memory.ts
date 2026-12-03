@@ -492,28 +492,28 @@ const RESTORE_WAIT_MS = 10_000;
 const RESTORE_RETRY_MS = 100;
 
 /** Why a snapshot cannot be restored, or null when it passes the integrity check at a version this code reads or migrates. */
-function snapshotProblem(src: sqlite.DatabaseSync): string | null {
+function snapshotProblem(src: sqlite.DatabaseSync, maxVersion: number): string | null {
   try {
     const check = String(Object.values(src.prepare("PRAGMA integrity_check").get() ?? {})[0]);
     if (check !== "ok") return `integrity_check: ${check}`;
     const v = userVersion(src);
-    return v < 1 || v > SCHEMA_VERSION ? `user_version ${v} is not 1 to ${SCHEMA_VERSION}` : null;
+    return v < 1 || v > maxVersion ? `user_version ${v} is not 1 to ${maxVersion}` : null;
   } catch (err) {
     return errorMessage(err);
   }
 }
 
 /**
- * Copies `snapshotFile` over the store of the project at `root`, first saving the current store as a daily snapshot.
- * savedAs: where the previous store went, null when there was none.
+ * Copies `snapshotFile` over `storeFile`, first saving the current store as a daily snapshot; the snapshot's
+ * `user_version` must be 1 to `maxVersion`. savedAs: where the previous store went, null when there was none.
  */
 export async function restoreMemory(
-  root: string,
+  storeFile: string,
   snapshotFile: string,
+  maxVersion: number,
 ): Promise<
   { status: "restored"; savedAs: string | null } | { status: "invalid" | "busy"; detail: string }
 > {
-  const storeFile = memoryPath(root);
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
   if (!mod) throw new Error("node:sqlite is unavailable");
   let src: sqlite.DatabaseSync;
@@ -525,7 +525,7 @@ export async function restoreMemory(
     return { status: "invalid", detail: errorMessage(err) };
   }
   try {
-    const problem = snapshotProblem(src);
+    const problem = snapshotProblem(src, maxVersion);
     if (problem !== null) return { status: "invalid", detail: problem };
     const savedAs = saveCurrentStore(mod, storeFile);
     const firstMs = Date.now();
@@ -535,7 +535,7 @@ export async function restoreMemory(
         break;
       } catch {
         if (Date.now() - firstMs >= RESTORE_WAIT_MS)
-          return { status: "busy", detail: "memory.db stayed locked for 10 s" };
+          return { status: "busy", detail: `${path.basename(storeFile)} stayed locked for 10 s` };
         await new Promise((resolve) => setTimeout(resolve, RESTORE_RETRY_MS));
       }
     }

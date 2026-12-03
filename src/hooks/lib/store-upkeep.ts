@@ -3,7 +3,7 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { BACKUPS_DIR, fileStamp } from "./cerebrum-files.ts";
 
-// memory.db's upkeep: the snapshot folder beside the store and its file names, the daily
+// A store's upkeep (memory.db, preferences.db): the snapshot folder beside the store and its file names, the daily
 // pass (snapshot, then the store's stale delete, then the trim), the snapshot before a
 // migration, and saving the current store before a restore.
 
@@ -22,8 +22,9 @@ let snapshotCount = 0;
 const DAILY_SNAPSHOT = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db$/;
 const DAILY_KEEP = 7;
 
+/** `backups/<store name>` beside the store file: `backups/memory` for memory.db, `backups/preferences` for preferences.db. */
 export function snapshotDir(storeFile: string): string {
-  return path.join(path.dirname(storeFile), SNAPSHOT_DIR);
+  return path.join(path.dirname(storeFile), BACKUPS_DIR, path.basename(storeFile, ".db"));
 }
 
 /** The snapshot of `storeFile` whose `.db` name sorts last, with its mtime; null when the folder is missing, unreadable or empty. */
