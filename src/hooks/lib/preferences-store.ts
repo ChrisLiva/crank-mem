@@ -2,14 +2,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import {
+  applyBulletEdits,
   bulletsById,
   bulletTablesDdl,
   importBullets,
   liveBullets,
   searchBullets,
   type Bullet,
+  type BulletEdit,
   type BulletQuery,
   type NewBullet,
+  type SkippedEdit,
 } from "./bullet-store.ts";
 import { openForRead, unreadableOr, type StoreRead } from "./memory.ts";
 import { userVersion } from "./memory-schema.ts";
@@ -31,7 +34,11 @@ export type PreferencesReader = {
   bulletsById(ids: number[]): Bullet[];
   searchBullets(query: BulletQuery): { bullet: Bullet; score: number }[];
 };
-type PreferencesWriter = { importBullets(bullets: NewBullet[]): number; close(): void };
+type PreferencesWriter = {
+  importBullets(bullets: NewBullet[]): number;
+  applyBulletEdits(edits: BulletEdit[], today: string): SkippedEdit[];
+  close(): void;
+};
 /** migratedFrom: the version the open migrated from (0 for a fresh store), null when it applied no step. */
 export type PreferencesWrite =
   | { status: "open"; migratedFrom: number | null; store: PreferencesWriter }
@@ -103,6 +110,7 @@ export function openPreferencesForWrite(home?: string): PreferencesWrite {
       migratedFrom,
       store: {
         importBullets: (bullets) => transaction(open, () => importBullets(open, bullets)),
+        applyBulletEdits: (edits, today) => applyPreferenceEdits(open, edits, today),
         close: () => open.close(),
       },
     };
@@ -110,6 +118,27 @@ export function openPreferencesForWrite(home?: string): PreferencesWrite {
     db?.close();
     return { status: "unreadable" };
   }
+}
+
+/**
+ * `edits` applied in one transaction with no commit to stamp and nothing due. Every bullet stores no
+ * proposal: the proposals live in the project's store, so the store gets copies with `proposal` null and
+ * each skipped copy comes back as the caller's own edit, which still names its proposal.
+ */
+function applyPreferenceEdits(
+  db: sqlite.DatabaseSync,
+  edits: BulletEdit[],
+  today: string,
+): SkippedEdit[] {
+  const copies = edits.map((e): BulletEdit => (e.op === "remove" ? e : { ...e, proposal: null }));
+  return transaction(db, () =>
+    applyBulletEdits(db, copies, {
+      today,
+      head: null,
+      due: new Set(),
+      kinds: ["user_preference"],
+    }),
+  ).map(({ edit, cause }) => ({ edit: edits[copies.indexOf(edit)]!, cause }));
 }
 
 /** The one step, under a write lock that re-reads the version a racing process may have moved. */

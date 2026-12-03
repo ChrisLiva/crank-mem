@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { errorMessage, isProjectId } from "./config.ts";
-import { debugEvent } from "./debug.ts";
+import { isProjectId } from "./config.ts";
 
 // The memory files under .crank/: their names, cerebrum's size limits, and the
 // backup helpers that find crank-mem's own copies of them.
@@ -26,7 +25,6 @@ export const CEREBRUM_FILE = "cerebrum.md";
 // Where superseded entries go; never injected.
 export const ARCHIVE_FILE = "cerebrum-archive.md";
 export const PREFERENCES_ARCHIVE_FILE = "preferences-archive.md";
-const BACKUP_KEEP = 5;
 
 // Episodic memory, `.crank/journal.md`. No hook reads or writes it.
 export const JOURNAL_FILE = "journal.md";
@@ -44,36 +42,6 @@ const AUDIT_SKILL = "crank-mem-audit";
  */
 export function fileStamp(): string {
   return new Date().toISOString().replace(/[:.]/g, "-");
-}
-
-/**
- * Copy `text`, given as text or raw bytes, to `<dir>/<timestamp>.md` unless the newest copy
- * already matches, keeping the last BACKUP_KEEP. Returns the path of the copy that matches
- * the text, or null when the copy failed.
- */
-export function backupText(dir: string, text: string | Buffer): string | null {
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    // ISO stamps sort chronologically, so the last name is the newest copy.
-    const copies = fs
-      .readdirSync(dir)
-      .filter((f) => f.endsWith(".md"))
-      .sort();
-    let name = copies[copies.length - 1];
-    if (!name || !fs.readFileSync(path.join(dir, name)).equals(Buffer.from(text))) {
-      name = fileStamp() + ".md";
-      fs.writeFileSync(path.join(dir, name), text);
-      copies.push(name);
-    }
-    for (const old of copies.slice(0, -BACKUP_KEEP))
-      fs.rmSync(path.join(dir, old), { force: true });
-    return path.join(dir, name);
-  } catch (err) {
-    debugEvent("backup-failed", {
-      error: errorMessage(err),
-    });
-    return null;
-  }
 }
 
 /**

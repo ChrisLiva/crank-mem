@@ -2,17 +2,27 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  appendRecords,
   cleanup,
+  digestProject,
+  hookContext,
   localDate,
   makeCrankHome,
   plantPreferences,
+  readRecord,
   runCli,
+  runHook,
   seedBullets,
   seedMemory,
   seedPreferences,
+  temps,
   ZONES,
 } from "./helpers.ts";
+import { FIXTURE, journey, laterRecords, rerun, stop, type FakeScenario } from "./fake-claude.ts";
 import { initedCopy } from "./release-fixtures.ts";
+import { okStreamOf } from "./fixtures/claude-scenarios.ts";
+import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
+import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { claudeCli, usageLines } from "./fixtures/usage-lines.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { preferencesPath } from "../src/hooks/lib/preferences-store.ts";
@@ -169,4 +179,236 @@ describe("search returns preferences", () => {
     expect(fs.existsSync(path.join(home, ".crank"))).toBe(false);
     expect(usageLines(root)).toEqual([expect.objectContaining({ channel: "search", ids: [] })]);
   });
+});
+
+describe("consolidation keeps preferences in preferences.db", () => {
+  const UTC = { TZ: "UTC" };
+  const today = () => new Date().toISOString().slice(0, 10);
+  const digestOf = (proposals: { kind: string; bullet: string }[]) => ({
+    observations: [],
+    summary: SAMPLE_DIGEST.summary,
+    proposals: proposals.map((p) => ({ ...p, project: "session" })),
+    stale: [],
+  });
+  const reply = (edits: object[], accepted: number[]) => ({
+    lines: okStreamOf({
+      edits,
+      proposals: accepted.map((id) => ({ id, verdict: "accepted", reason: "r" })),
+      stale: [],
+    }),
+  });
+
+  /** A project with one bullet citing no file and `proposals` pending, a first job's digest and then `rest`'s replies. */
+  function run(
+    home: string,
+    rest: FakeScenario[],
+    proposals: { kind: "user_preference" | "memory"; bullet: string }[] = [],
+  ) {
+    const root = digestProject({}, temps);
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/p.ts"), "export const p = 1;\n");
+    fs.rmSync(path.join(root, ".crank/cerebrum.md"));
+    seedBullets(root, [
+      { kind: "memory", text: "**Plain**: the bullet cites no file", checkedDate: "2026-10-01" },
+    ]);
+    const [a] = seedMemory(root, [
+      { title: "Probe row", narrative: "Reads p.", filesRead: ["src/p.ts"] },
+    ]);
+    seedMemory(root, [], { proposals, stale: [{ id: a!, reason: "a moved" }] });
+    const transcript =
+      fs.readFileSync(FIXTURE, "utf8") +
+      "\n" +
+      readRecord("p-read", "2026-01-02T03:04:31.000Z", path.join(root, "src/p.ts")) +
+      "\n";
+    const j = journey(root, [{ lines: okStreamOf(digestOf([])) }, ...rest], {
+      transcript,
+      home,
+      env: UTC,
+    });
+    expect(j.job.status).toBe(0);
+    return j;
+  }
+  const empty = { lines: okStreamOf({ edits: [], proposals: [], stale: [] }) };
+
+  test("the request lists live preferences as [U<id>] lines with no heading", () => {
+    const home = makeCrankHome();
+    seedPreferences(home, [{ text: "Prefers tabs" }]);
+    const j = run(home, [empty]);
+    expect(j.fake.calls()[1]!.stdin).toContain(
+      "[USER PREFERENCES]\n[U1] Prefers tabs (2026-01-02)\n",
+    );
+  }, 30_000);
+
+  test.each([
+    ["is missing", (_home: string) => {}],
+    ["is not a database", (home: string) => fs.writeFileSync(preferencesPath(home), "xyz")],
+  ])(
+    "the request has no preferences block when preferences.db %s",
+    (_cause, plant) => {
+      const home = makeCrankHome();
+      plant(home);
+      const j = run(home, [empty]);
+      expect(j.fake.calls()[1]!.stdin).not.toContain("[USER PREFERENCES]");
+    },
+    30_000,
+  );
+
+  const SPACES = "**Spaces**: two wide";
+  const TABS = { kind: "user_preference", bullet: "Prefers spaces" } as const;
+  const statsOf = (j: { root: string; home: string }) =>
+    runCli(j.root, ["stats"], { CRANK_HOME: j.home }).stdout;
+  const getOf = (j: { root: string; home: string }, handle: string) =>
+    runCli(j.root, ["get", handle], { CRANK_HOME: j.home, ...UTC });
+  const addSpaces = (proposal = 1) => ({
+    op: "add",
+    heading: "User Preferences",
+    bullet: SPACES,
+    proposal,
+  });
+
+  test("a preference accepted by consolidation lands in preferences.db and reaches every project in that home", () => {
+    const home = makeCrankHome();
+    seedPreferences(home, [{ text: "Prefers tabs" }]);
+    const j = run(
+      home,
+      [
+        reply(
+          [
+            addSpaces(),
+            { op: "add", heading: "user preferences", bullet: "**Bare**: no proposal" },
+            { op: "remove", user_bullet_id: 1, reason: "superseded" },
+          ],
+          [1],
+        ),
+      ],
+      [TABS],
+    );
+    const day = today();
+    expect(getOf(j, "u2").stdout).toBe(`#u2 ${day} preference ${SPACES}\nchecked: ${day}\n`);
+    expect(getOf(j, "u1").stdout).toContain(`\narchived: ${day} superseded\n`);
+    expect(runCli(j.root, ["search", "Bare"], { CRANK_HOME: home, ...UTC }).stdout).toBe("");
+    expect(statsOf(j)).toContain("\n  proposals:        0\n");
+
+    // Consolidation writes the stores and nothing else under the home or the project's .crank/.
+    const names = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
+    expect(names(home).filter((n) => n.endsWith(".md"))).toEqual([]);
+    expect(names(path.join(home, "backups/preferences")).filter((n) => n.endsWith(".md"))).toEqual(
+      [],
+    );
+    const crank = path.join(j.root, ".crank");
+    for (const gone of ["cerebrum.md", "cerebrum-archive.md", "backups/cerebrum"]) {
+      expect(fs.existsSync(path.join(crank, gone))).toBe(false);
+    }
+
+    const start = (root: string, crankHome: string) =>
+      hookContext(
+        runHook("src/hooks/session-start.ts", JSON.stringify(claudeSessionStart(root)), root, {
+          CRANK_HOME: crankHome,
+          ...UTC,
+        }),
+      );
+    const other = digestProject({}, temps);
+    expect(start(other, home)).toContain(`### User Preferences\n- ${SPACES} (${day})`);
+    expect(start(other, makeCrankHome())).not.toContain("### User Preferences");
+  }, 30_000);
+
+  test.each([
+    [
+      "a duplicate of a live preference keeps the model's verdict",
+      [{ op: "add", heading: "User Preferences", bullet: "prefers  TABS", proposal: 1 }],
+      0,
+    ],
+    [
+      "a replace of a preference that is not live withholds it",
+      [{ op: "replace", user_bullet_id: 99, bullet: SPACES, reason: "r", proposal: 1 }],
+      1,
+    ],
+    [
+      "a duplicate of an archived preference withholds it",
+      [
+        { op: "remove", user_bullet_id: 1, reason: "r" },
+        { op: "add", heading: "User Preferences", bullet: "Prefers tabs", proposal: 1 },
+      ],
+      1,
+    ],
+  ])(
+    "an edit skipped in the preferences settles its proposal: %s",
+    (_name, edits, pending) => {
+      const home = makeCrankHome();
+      seedPreferences(home, [{ text: "Prefers tabs" }]);
+      const j = run(home, [reply(edits, [1])], [TABS]);
+      expect(statsOf(j)).toContain(`\n  proposals:        ${pending}\n`);
+      expect(getOf(j, "u2").status).toBe(1);
+    },
+    30_000,
+  );
+
+  test("a write to preferences.db that fails leaves its proposal pending and the run ok, and a rerun lands it", () => {
+    const home = makeCrankHome();
+    seedPreferences(home, [{ text: "Prefers tabs" }]);
+    const stores = ["", "-wal", "-shm"].map((suffix) => `${preferencesPath(home)}${suffix}`);
+    fs.chmodSync(stores[0]!, 0o444);
+    let j;
+    try {
+      j = run(
+        home,
+        [reply([addSpaces()], [1]), { lines: okStreamOf(digestOf([])) }, reply([addSpaces()], [1])],
+        [TABS],
+      );
+      expect(statsOf(j)).toMatch(/^  consolidation:    .*\(ok\)$/m);
+      expect(statsOf(j)).toContain("\n  proposals:        1\n");
+      expect(getOf(j, "u2").status).toBe(1);
+    } finally {
+      for (const file of stores) if (fs.existsSync(file)) fs.chmodSync(file, 0o644);
+    }
+    appendRecords(j.transcript, laterRecords("retry").records);
+    stop(j);
+    expect(rerun(j, 10_000, UTC, ["--consolidate-every-ms", "1"]).status).toBe(0);
+    expect(getOf(j, "u2").stdout).toContain(`preference ${SPACES}\n`);
+    expect(statsOf(j)).toContain("\n  proposals:        0\n");
+  }, 30_000);
+
+  const FIRST = "**First**: one";
+  const addFirst = (proposal: number) => ({
+    op: "add",
+    heading: "User Preferences",
+    bullet: FIRST,
+    proposal,
+  });
+  const PREFERENCE_PROPOSALS = [
+    { kind: "memory", bullet: "**Project**: a project add" },
+    { kind: "user_preference", bullet: FIRST },
+  ] as const;
+
+  test("a run with project edits only creates no preferences.db, and the first accepted preference creates it", () => {
+    const home = makeCrankHome();
+    const j = run(
+      home,
+      [
+        reply(
+          [{ op: "add", heading: "Memory", bullet: "**Project**: a project add", proposal: 1 }],
+          [1],
+        ),
+        { lines: okStreamOf(digestOf([])) },
+        reply([addFirst(2)], [2]),
+      ],
+      [...PREFERENCE_PROPOSALS],
+    );
+    expect(fs.existsSync(preferencesPath(home))).toBe(false);
+    appendRecords(j.transcript, laterRecords("first").records);
+    stop(j);
+    expect(rerun(j, 10_000, UTC, ["--consolidate-every-ms", "1"]).status).toBe(0);
+    expect(getOf(j, "u1").stdout).toBe(`#u1 ${today()} preference ${FIRST}\nchecked: ${today()}\n`);
+  }, 30_000);
+
+  test("an add that takes the preferences past 150 lines is skipped and its proposal stays pending", () => {
+    const home = makeCrankHome();
+    seedPreferences(
+      home,
+      Array.from({ length: 149 }, (_, i) => ({ text: `**Preference ${i}**: a short one` })),
+    );
+    const j = run(home, [reply([addFirst(1)], [1])], [PREFERENCE_PROPOSALS[1]]);
+    expect(statsOf(j)).toContain("\n  proposals:        1\n");
+    expect(getOf(j, "u150").status).toBe(1);
+  }, 30_000);
 });

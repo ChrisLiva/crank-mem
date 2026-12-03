@@ -18,7 +18,6 @@ import {
   secondClone,
   seedBullets,
   seedMemory,
-  seedPreferences,
   stopDigests,
 } from "./helpers.ts";
 import { journey, search } from "./fake-claude.ts";
@@ -367,15 +366,11 @@ describe("durable memory anchors, stage 4", () => {
     const root = digestProject();
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      `# Cerebrum\n\n## Project Conventions\n\n- ${TABS} (2026-11-01)\n\n## Memory\n`,
-    );
     git(root, "init", "-q", "-b", "main");
     fs.appendFileSync(path.join(root, ".git/info/exclude"), ".crank/\n");
     gitCommit(root, "initial");
 
-    // Project A's consolidation accepts a user_preference proposal and writes it under the home's preferences.md.
+    // Project A's consolidation accepts a user_preference proposal and writes it to the home's preferences.db.
     seedMemory(root, [{ title: "Reply style", filesRead: ["src/a.ts"] }], {
       proposals: [{ kind: "user_preference", bullet: TERSE }],
     });
@@ -394,8 +389,6 @@ describe("durable memory anchors, stage 4", () => {
       { hooks: true },
     );
     expect(ran.job.status).toBe(0);
-    // Session start reads the stores; the consolidation above still writes the files.
-    seedPreferences(ran.home, [{ text: TERSE }]);
     seedBullets(root, [{ kind: "project_convention", text: TABS, checkedDate: "2026-11-01" }]);
 
     const start = (dir: string, home: string) =>
@@ -407,10 +400,6 @@ describe("durable memory anchors, stage 4", () => {
 
     // Project B in the same home: its own cerebrum, and the user's preference ahead of it.
     const other = digestProject();
-    fs.appendFileSync(
-      path.join(other, ".crank/cerebrum.md"),
-      `- ${TABS.replace("Tabs", "Other")}\n`,
-    );
     seedBullets(other, [{ kind: "project_convention", text: TABS.replace("Tabs", "Other") }]);
     const inOther = start(other, ran.home);
     expect(inOther).toContain("### User Preferences");
