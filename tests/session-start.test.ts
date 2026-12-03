@@ -410,20 +410,16 @@ describe("cited files (black-box)", () => {
   }, 30_000);
 });
 
-describe("cerebrum links line (black-box)", () => {
+describe("stored project links (black-box)", () => {
   const ID = "0123456789abcdef0123456789abcdef01234567";
   const bullet = "- **Pay**: see `payments-api/src/a.ts`.";
   const tag = "[cited file missing: payments-api/src/a.ts]";
 
-  /** `H`'s cerebrum holds `bullet` and a links line naming `payments-api` by `linkId`; `payments-api` is now `billing`. */
-  function linked(linkId: string) {
+  /** `H`'s store holds `bullet` and a link naming `payments-api` by `ID`; `payments-api` is now `billing`. */
+  function linked() {
     const ws = workspace();
     configure(ws.payments, { id: ID, name: "billing" });
-    // citations.ts still reads the links line from the file (Task 9 moves it to the store).
-    fs.writeFileSync(
-      path.join(ws.H, ".crank/cerebrum.md"),
-      `<!-- links: payments-api=${linkId} -->\n`,
-    );
+    seedMemory(ws.H, [], { links: [{ name: "payments-api", id: ID }] });
     seedBullets(ws.H, [{ kind: "memory", text: bullet.slice(2) }]);
     const start = () => {
       const run = runHook(HOOK, JSON.stringify(claudeSessionStart(ws.H)), ws.H, {
@@ -434,8 +430,8 @@ describe("cerebrum links line (black-box)", () => {
     return { ws, start };
   }
 
-  test("a citation resolves through the id on the line to a project renamed since, and a bad id is ignored", () => {
-    const { ws, start } = linked(ID);
+  test("a citation resolves through the stored link's id to a project renamed since", () => {
+    const { ws, start } = linked();
     const ctx = start();
     expect(ctx).toContain(`${bullet} (2026-01-02)`);
     expect(ctx).not.toContain("[cited file");
@@ -444,9 +440,12 @@ describe("cerebrum links line (black-box)", () => {
     fs.rmSync(path.join(ws.payments, "src/a.ts"));
     expect(start()).toContain(`${bullet} (2026-01-02) ${tag}`);
 
-    const bad = linked("../x");
-    expect(bad.start()).toContain(`${bullet} (2026-01-02) ${tag}`);
-    expect(fs.existsSync(path.join(bad.ws.payments, "src/a.ts"))).toBe(true);
+    // A links line left in the file names another project under the same name; citations ignore it.
+    fs.writeFileSync(
+      path.join(ws.H, ".crank/cerebrum.md"),
+      `<!-- links: payments-api=${"f".repeat(40)} -->\n`,
+    );
+    expect(start()).toContain(`${bullet} (2026-01-02) ${tag}`);
   });
 });
 

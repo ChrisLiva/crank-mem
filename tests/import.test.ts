@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { cleanup, localDate, makeProject, plantMemory, runCli } from "./helpers.ts";
+import {
+  cleanup,
+  hookContext,
+  localDate,
+  makeCrankHome,
+  makeProject,
+  plantMemory,
+  registerClone,
+  runCli,
+  runHook,
+  stopDigests,
+} from "./helpers.ts";
+import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { initedCopy } from "./release-fixtures.ts";
 
 afterEach(cleanup);
@@ -199,6 +211,56 @@ describe("upgrade moves the cerebrum file into memory.db", () => {
     ).toBe("- **Archived**: old\n");
     const found = runCli(root, ["search", "Archived"], { TZ });
     expect(found.stdout).not.toContain("Archived");
+  });
+});
+
+describe("the links line becomes store links", () => {
+  const PAY_BULLET = "- **Pay**: see `payments-api/src/pay.ts`.";
+
+  /** A project named `payments-api` holding `src/pay.ts`, registered in `home`; returns it with the id its config holds. */
+  function payments(home: string): { root: string; id: string } {
+    const root = initedCopy({ "src/pay.ts": "export const pay = 1;\n" });
+    const configFile = path.join(root, ".crank", "config.json");
+    const config = JSON.parse(fs.readFileSync(configFile, "utf-8"));
+    fs.writeFileSync(configFile, JSON.stringify({ ...config, name: "payments-api" }));
+    registerClone(root, home);
+    return { root, id: JSON.parse(fs.readFileSync(configFile, "utf-8")).id };
+  }
+
+  test("an entry with a linkable id is a link the citation check and the stats count; a bad id adds none", () => {
+    const home = makeCrankHome();
+    const pay = payments(home);
+    expect(pay.id).not.toBe("");
+    const importer = projectWith(
+      FIXTURE.replace(
+        /<!-- links:.*-->/,
+        `<!-- links: payments-api=${pay.id} bogus=../x -->`,
+      ).replace("## Key Learnings", `${PAY_BULLET}\n\n## Key Learnings`),
+    );
+    stopDigests(home);
+    const env = { CRANK_HOME: home, TZ };
+    expect(runCli(importer, ["upgrade"], env).status).toBe(0);
+
+    const start = () =>
+      hookContext(
+        runHook(
+          "src/hooks/session-start.ts",
+          JSON.stringify(claudeSessionStart(importer)),
+          importer,
+          env,
+        ),
+      );
+    const ctx = start();
+    expect(ctx).toContain("**Pay**: see `payments-api/src/pay.ts`.");
+    expect(ctx).not.toContain("[cited file missing: payments-api");
+    expect(ctx).toContain("- Search also covers linked projects: payments-api.\n");
+    expect(ctx).not.toContain("bogus");
+    expect(runCli(importer, ["stats"], env).stdout).toContain(
+      "  linked projects:  1 of 1 resolve\n",
+    );
+
+    fs.rmSync(path.join(pay.root, "src/pay.ts"));
+    expect(start()).toContain("[cited file missing: payments-api/src/pay.ts]");
   });
 });
 

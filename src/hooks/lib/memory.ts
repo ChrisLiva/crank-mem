@@ -57,6 +57,7 @@ export type MemoryReader = Omit<
   | "recordConsolidation"
   | "maintain"
   | "importBullets"
+  | "addLinks"
 >;
 export type MemoryRead =
   | { status: "open"; memory: MemoryReader }
@@ -238,6 +239,8 @@ export interface Memory {
   searchBullets(query: BulletQuery): { bullet: Bullet; score: number }[];
   /** Inserts the bullets whose text no stored bullet or earlier one of the call matches, and returns how many. */
   importBullets(bullets: NewBullet[]): number;
+  /** Records each project as linked, as a digest's links are, with the time of the call. */
+  addLinks(links: { name: string; id: string }[]): void;
   recordConsolidation(run: ConsolidationRecord): void;
   /** The daily pass: see store-upkeep's `dailyUpkeep`. */
   maintain(nowMs?: number): { snapshot: string; deleted: number } | null;
@@ -610,6 +613,7 @@ function createMemory(db: sqlite.DatabaseSync, file: string): Memory {
     bulletsById: (ids) => bulletsById(db, ids),
     searchBullets: (query) => searchBullets(db, query),
     importBullets: (bullets) => transaction(db, () => importBullets(db, bullets)),
+    addLinks: (links) => transaction(db, () => writes.addLinks(db, links)),
     recordConsolidation: (run) => writes.recordConsolidation(db, run),
     maintain: (nowMs) => writes.maintain(db, file, nowMs),
     close: () => db.close(),

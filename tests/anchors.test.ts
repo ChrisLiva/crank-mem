@@ -85,8 +85,8 @@ describe("durable memory anchors, stage 1", () => {
       { home: ws.home },
     );
     expect(first.job.status).toBe(0);
-    expect(fs.readFileSync(path.join(ws.storefront, ".crank/cerebrum.md"), "utf8")).toContain(
-      `<!-- links: payments-api=${payId} -->`,
+    expect(runCli(ws.storefront, ["stats"], { CRANK_HOME: ws.home }).stdout).toContain(
+      "  linked projects:  1 of 1 resolve\n",
     );
 
     // The second machine: both projects cloned into one home; payments-api's folder and name change.
@@ -97,11 +97,6 @@ describe("durable memory anchors, stage 1", () => {
     const payCrank = path.join(renamed, CRANK_DIR);
     saveConfig(payCrank, { ...loadConfig(payCrank), name: "billing" });
     registerClone(renamed, front.home);
-    // The clone's upgrade moved cerebrum.md into the store, and the citation check still reads the links line from the file.
-    fs.writeFileSync(
-      path.join(front.root, ".crank/cerebrum.md"),
-      `<!-- links: payments-api=${payId} -->\n`,
-    );
     // Session start reads the bullet from the store; the consolidation above still wrote it to the file.
     seedBullets(front.root, [{ kind: "memory", text: bullet }]);
     const env = { CRANK_HOME: front.home, CLAUDECODE: "" };

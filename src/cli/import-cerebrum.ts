@@ -7,13 +7,15 @@ import {
   ARCHIVE_FILE,
   BACKUPS_DIR,
   CEREBRUM_FILE,
+  cerebrumLinks,
   fileStamp,
+  linkable,
 } from "../hooks/lib/cerebrum-files.ts";
 import { errorMessage } from "../hooks/lib/config.ts";
 import { localDate, openStoreForWrite } from "../hooks/lib/memory.ts";
 
 // `upgrade` moves .crank/cerebrum.md into memory.db: a copy under backups/imported/, one row per
-// bullet, then the file's deletion.
+// bullet and one project link per linkable entry of its links line, then the file's deletion.
 
 export type ImportResult =
   | { status: "moved"; moved: number; leftOut: number; copy: string | null }
@@ -102,9 +104,17 @@ function setAside(file: string, copyDir: string, prefix: string, stamp: string):
   return copy;
 }
 
+/** The links line's entries whose id survives a round trip through the line. */
+function linksOf(text: string): { name: string; id: string }[] {
+  const links: { name: string; id: string }[] = [];
+  for (const { name, id } of cerebrumLinks(text))
+    if (id !== null && linkable(id)) links.push({ name, id });
+  return links;
+}
+
 /**
- * The one move: copy `file`, insert its bullets through `insert` (not called with none), then delete
- * it; `archive`, when present, is copied and deleted and its contents stay out. A throw leaves
+ * The one move: copy `file`, insert its bullets and links through `insert` (not called with
+ * neither), then delete it; `archive`, when present, is copied and deleted and its contents stay out. A throw leaves
  * `file` in place.
  */
 function moveBullets(
@@ -113,7 +123,7 @@ function moveBullets(
     archive: string;
     copyDir: string;
     prefix: string;
-    insert: (bullets: NewBullet[]) => number;
+    insert: (bullets: NewBullet[], links: { name: string; id: string }[]) => number;
   },
   today: string,
 ): ImportResult {
@@ -122,8 +132,10 @@ function moveBullets(
     let result: ImportResult = { status: "none" };
     if (fs.existsSync(m.file)) {
       const copy = setAside(m.file, m.copyDir, m.prefix, stamp);
-      const { bullets, leftOut } = parseCerebrum(fs.readFileSync(m.file, "utf-8"), today);
-      const moved = bullets.length === 0 ? 0 : m.insert(bullets);
+      const text = fs.readFileSync(m.file, "utf-8");
+      const { bullets, leftOut } = parseCerebrum(text, today);
+      const links = linksOf(text);
+      const moved = bullets.length === 0 && links.length === 0 ? 0 : m.insert(bullets, links);
       fs.rmSync(m.file);
       result = { status: "moved", moved, leftOut, copy };
     }
@@ -148,10 +160,11 @@ export function importCerebrum(root: string, crankDir: string): ImportResult {
       archive: path.join(crankDir, ARCHIVE_FILE),
       copyDir: path.join(crankDir, BACKUPS_DIR, IMPORTED_DIR),
       prefix: "cerebrum",
-      insert(bullets) {
+      insert(bullets, links) {
         const opened = openStoreForWrite(root);
         if (opened.status !== "open") throw new Error(`store is ${opened.status}`);
         try {
+          opened.memory.addLinks(links);
           return opened.memory.importBullets(bullets);
         } finally {
           opened.memory.close();

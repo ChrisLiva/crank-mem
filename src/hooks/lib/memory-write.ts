@@ -115,15 +115,27 @@ export function appendDigest(db: sqlite.DatabaseSync, input: DigestInput): "appe
       "UPDATE observations SET stale_at = ?, stale_reason = ?, stale_reviewed = 0 WHERE id = ? AND stale_at IS NULL",
     );
     for (const f of input.stale) flag.run(now, f.reason, f.id);
-    const link = db.prepare(
-      `INSERT INTO project_links (project, project_id, last_ms) VALUES (?, ?, ?)
-         ON CONFLICT(project) DO UPDATE SET last_ms = MAX(last_ms, excluded.last_ms),
-           project_id = COALESCE(excluded.project_id, project_id)`,
-    );
-    for (const { name, id } of input.links) link.run(name, id, now);
+    upsertLinks(db, input.links, now);
     return "appended" as const;
   });
   return result === stale ? "stale" : result;
+}
+
+function upsertLinks(
+  db: sqlite.DatabaseSync,
+  links: { name: string; id: string | null }[],
+  now: number,
+): void {
+  const link = db.prepare(
+    `INSERT INTO project_links (project, project_id, last_ms) VALUES (?, ?, ?)
+       ON CONFLICT(project) DO UPDATE SET last_ms = MAX(last_ms, excluded.last_ms),
+         project_id = COALESCE(excluded.project_id, project_id)`,
+  );
+  for (const { name, id } of links) link.run(name, id, now);
+}
+
+export function addLinks(db: sqlite.DatabaseSync, links: { name: string; id: string }[]): void {
+  upsertLinks(db, links, Date.now());
 }
 
 export function recordRejection(db: sqlite.DatabaseSync, session: SessionKey): number {

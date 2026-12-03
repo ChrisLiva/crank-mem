@@ -1,12 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { bulletSha, ISO_DATE } from "./bullets.ts";
-import { CEREBRUM_FILE, cerebrumLinks } from "./cerebrum-files.ts";
 import { readCodeDb } from "./code-db.ts";
-import { CRANK_DIR } from "./config.ts";
 import { changesSince, commitAtOrBefore, type GitBudget } from "./git-changes.ts";
 import { readStoreSync } from "./memory.ts";
-import { linkedProjects, resolveProject } from "./registry.ts";
+import { linkedProjects, projectResolver } from "./registry.ts";
 
 /** The linked projects a checker may consult. */
 type Links = () => { name: string; root: string }[];
@@ -49,42 +47,41 @@ function placement(root: string): Placement {
 }
 
 /**
- * Linked projects' placements: `links` listed on the first lookup, each `code.db` opened on the
- * first citation that resolves in it, for read only. A name on the cerebrum's links line resolves
- * first through its id and the registry, so a project renamed since the line was written is found;
- * a name the line lacks, or holds with an id that matches nothing, resolves through `links`.
+ * Linked projects' placements: each `code.db` opened on the first citation that resolves in it, for
+ * read only. A name the home store links resolves first through the id its link row holds and the
+ * registry, so a project renamed since the link was stored is found under its stored name; any
+ * other name resolves through `links`, listed on the first lookup.
  */
 interface LinkedPlacements {
   rootOf(name: string): string | undefined;
   at(root: string): Placement;
 }
 
-function linkedPlacements(links: Links, cerebrum: string): LinkedPlacements {
+function linkedPlacements(links: Links, home: string): LinkedPlacements {
   let roots: Map<string, string> | undefined;
-  let line: Map<string, string | null> | undefined;
+  let stored: Map<string, string> | undefined;
   const placements = new Map<string, Placement>();
-  const viaLine = (name: string): string | undefined => {
-    line ??= new Map(cerebrumLinks(readText(cerebrum)).map((l) => [l.name, l.id]));
-    const id = line.get(name);
-    return id === undefined ? undefined : (resolveProject({ name, id }) ?? undefined);
+  const viaStore = (name: string): string | undefined => {
+    if (!stored) {
+      stored = new Map();
+      const read = readStoreSync(home, (memory) => memory.links());
+      const resolve = projectResolver();
+      for (const ref of read.status === "open" ? read.value : []) {
+        const root = resolve(ref);
+        if (root !== null && !stored.has(ref.name)) stored.set(ref.name, root);
+      }
+    }
+    return stored.get(name);
   };
   return {
     rootOf: (name) =>
-      viaLine(name) ?? (roots ??= new Map(links().map((p) => [p.name, p.root]))).get(name),
+      viaStore(name) ?? (roots ??= new Map(links().map((p) => [p.name, p.root]))).get(name),
     at: (root) => {
       let linked = placements.get(root);
       if (!linked) placements.set(root, (linked = placement(root)));
       return linked;
     },
   };
-}
-
-function readText(file: string): string {
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return "";
-  }
 }
 
 /**
@@ -111,10 +108,7 @@ export function citationCheck(
   linked: { resolve: Links } | { ignore: Links } = { resolve: () => storeLinks(home.root) },
 ): CitationCheck {
   const resolve = "resolve" in linked;
-  const placements = linkedPlacements(
-    resolve ? linked.resolve : linked.ignore,
-    path.join(home.root, CRANK_DIR, CEREBRUM_FILE),
-  );
+  const placements = linkedPlacements(resolve ? linked.resolve : linked.ignore, home.root);
   const own = placement(home.root);
   return {
     status(text, base) {
