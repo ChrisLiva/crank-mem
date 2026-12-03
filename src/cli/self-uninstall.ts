@@ -9,6 +9,7 @@ import {
 } from "../hooks/lib/cerebrum-files.ts";
 import { errorMessage } from "../hooks/lib/config.ts";
 import { USER_FILE } from "../hooks/lib/identity.ts";
+import { PREFERENCES_DB } from "../hooks/lib/preferences-store.ts";
 import { installedRoots, REGISTRY_FILE } from "../hooks/lib/registry.ts";
 import { UNTOUCHED_FILE } from "../hooks/lib/untouched.ts";
 import { DAEMON_FILE, daemonAlive, readDaemonState, spoolDir } from "../hooks/lib/spool.ts";
@@ -52,6 +53,9 @@ function ownedEntries(): string[] {
       DAEMON_FILE,
       STOP_FILE,
       USER_FILE,
+      PREFERENCES_DB,
+      `${PREFERENCES_DB}-wal`,
+      `${PREFERENCES_DB}-shm`,
       PREFERENCES_FILE,
       PREFERENCES_ARCHIVE_FILE,
       PREFERENCES_BACKUP_DIR,

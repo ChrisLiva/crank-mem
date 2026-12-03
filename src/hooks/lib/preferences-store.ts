@@ -25,7 +25,7 @@ import { crankHome } from "./user-state.ts";
 // The user's preferences: <crank home>/preferences.db, one SQLite file shared by every project of
 // that home, holding the bullet tables with the one kind `user_preference`.
 
-const PREFERENCES_DB = "preferences.db";
+export const PREFERENCES_DB = "preferences.db";
 export const PREFERENCES_SCHEMA_VERSION = 1;
 
 export function preferencesPath(home?: string): string {

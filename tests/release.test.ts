@@ -606,11 +606,15 @@ describe("self-uninstall", () => {
       "user.json",
       "preferences.md",
       "preferences-archive.md",
+      "preferences.db",
+      "preferences.db-wal",
+      "preferences.db-shm",
     ]) {
       if (!fs.existsSync(path.join(t.H, file))) fs.writeFileSync(path.join(t.H, file), "{}");
     }
-    fs.mkdirSync(path.join(t.H, "backups/preferences"), { recursive: true });
+    fs.mkdirSync(path.join(t.H, "backups/preferences/imported"), { recursive: true });
     fs.writeFileSync(path.join(t.H, "backups/preferences/copy.md"), "x");
+    fs.writeFileSync(path.join(t.H, "backups/preferences/imported/preferences-x.md"), "x");
     const result = t.uninstall(["--yes", "--purge"]);
     expect(result.status).toBe(0);
     expect(fs.readdirSync(t.H).sort()).toEqual(["bin", "config.toml", "crank.db"]);

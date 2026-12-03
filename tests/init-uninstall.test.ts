@@ -253,6 +253,7 @@ describe("init → uninstall round-trip", () => {
       "cerebrum-nudge.json",
       "cerebrum-dedup.json",
       "cerebrum-archive.md",
+      "cerebrum.md",
       "anatomy.md",
       "anatomy-index.json",
       "anatomy-index.lock",
@@ -265,6 +266,9 @@ describe("init → uninstall round-trip", () => {
     }
     fs.mkdirSync(path.join(crank, "backups/cerebrum"), { recursive: true });
     fs.writeFileSync(path.join(crank, "backups/cerebrum/2026-10-13T00-00-00-000Z.md"), "x");
+    fs.mkdirSync(path.join(crank, "backups/imported"), { recursive: true });
+    for (const name of ["cerebrum-x.md", "cerebrum-archive-x.md"])
+      fs.writeFileSync(path.join(crank, "backups/imported", name), "x");
     fs.mkdirSync(path.join(crank, "efforts/e1"), { recursive: true });
     fs.writeFileSync(path.join(crank, "efforts/e1/plan.md"), "plan\n");
     fs.writeFileSync(path.join(crank, "backups/plugin-note.md"), "note\n");
