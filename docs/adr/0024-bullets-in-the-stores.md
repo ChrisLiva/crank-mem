@@ -29,4 +29,5 @@ the stores, and agents reach the rest through `crank-mem search` and `crank-mem 
 - Nobody edits a bullet by hand, and the audit skill, which rewrote the file, is retired.
 - A teammate who pulls the commit that deletes `.crank/cerebrum.md` before running `upgrade` finds no
   file; `upgrade` then recovers it from git history when the store holds no bullet row, and
-  consolidation waits while either markdown file is still unimported.
+  consolidation waits while the project's `cerebrum.md` is still unimported and holds back
+  preference edits while `preferences.md` is.
