@@ -3,7 +3,7 @@ import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
 import { redact } from "../daemon/redact.ts";
 import type { Bullet, BulletKind } from "../hooks/lib/bullet-store.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
-import { anchorStates, expandPaths, expandRelated } from "../hooks/lib/code-graph.ts";
+import { anchorStates } from "../hooks/lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "../hooks/lib/contracts.ts";
 import {
   BULLET_TYPES,
@@ -278,13 +278,12 @@ const pairsRoot = (pair: Pair, resolve: Resolve): string | null =>
 function pairedSeeds(
   memory: MemoryReader,
   seeds: string[],
-  current: string,
   root: string,
   resolve: Resolve,
 ): string[] {
   const paths = new Set<string>();
   for (const seed of seeds) {
-    for (const pair of memory.pairedPaths(expandPaths(current, [seed]), PAIRED_PATHS)) {
+    for (const pair of memory.pairedPaths([seed], PAIRED_PATHS)) {
       if (pairsRoot(pair, resolve) === root) paths.add(pair.path);
     }
   }
@@ -297,7 +296,7 @@ type Target = { name: string; root: string };
 /** Which stores a search reads (`only`, or the current and its linked ones) and the `--file` path's owner. */
 type Scope = {
   only: Target | null;
-  file: { root: string; rel: string; names: string[] } | null;
+  file: { root: string; rel: string } | null;
 };
 
 /**
@@ -316,7 +315,7 @@ function searchScope(
   const owner = ownerOf(path.resolve(process.cwd(), file));
   if (owner.kind === "unowned" || !owner.rel) return 0;
   const rel = toPosix(owner.rel);
-  return { only, file: { root: owner.root, rel, names: expandPaths(owner.root, [rel]) } };
+  return { only, file: { root: owner.root, rel } };
 }
 
 /**
@@ -361,10 +360,7 @@ function searchTargets(
     .filter((l) => l.root !== current)
     .map((l) => {
       const contract = providers.filter((p) => p.root === l.root).map((p) => p.path);
-      const seeds = [
-        ...pairedSeeds(memory, home.related.seeds, current, l.root, resolve),
-        ...contract,
-      ];
+      const seeds = [...pairedSeeds(memory, home.related.seeds, l.root, resolve), ...contract];
       return { ...l, related: { seeds: [...new Set(seeds)], neighbours: [] } };
     });
   return [home, ...linked];
@@ -376,12 +372,12 @@ async function ownerPairs(
   current: string,
   file: NonNullable<Scope["file"]>,
 ): Promise<Pair[]> {
-  if (file.root === current) return memory.pairedPaths(file.names, PAIRED_PATHS);
-  const r = await readStore(file.root, (m) => m.pairedPaths(file.names, PAIRED_PATHS));
+  if (file.root === current) return memory.pairedPaths([file.rel], PAIRED_PATHS);
+  const r = await readStore(file.root, (m) => m.pairedPaths([file.rel], PAIRED_PATHS));
   return r.status === "open" ? r.value : [];
 }
 
-/** A target's `--file` filter: the owner-relative path in the owner's store, else the paired paths in its project with the names its renames gave them. */
+/** A target's `--file` filter: the owner-relative path in the owner's store, else the paired paths in its project, as stored. */
 function targetFiles(
   target: Target,
   file: Scope["file"],
@@ -389,9 +385,8 @@ function targetFiles(
   resolve: Resolve,
 ): string[] | null {
   if (file === null) return null;
-  if (target.root === file.root) return file.names;
-  const stored = pairs.filter((p) => pairsRoot(p, resolve) === target.root).map((p) => p.path);
-  return expandPaths(target.root, stored, LINKED_WAIT_MS);
+  if (target.root === file.root) return [file.rel];
+  return pairs.filter((p) => pairsRoot(p, resolve) === target.root).map((p) => p.path);
 }
 
 /**
@@ -412,14 +407,16 @@ async function federatedSearch(
   for (const target of searchTargets(memory, current, scope.only, base.text, resolve)) {
     const files = targetFiles(target, scope.file, pairs, resolve);
     if (files?.length === 0) continue;
-    const wait = target.root === current ? undefined : LINKED_WAIT_MS;
-    const related = expandRelated(target.root, target.related, wait);
-    const query = { ...base, files, related };
+    const query = { ...base, files, related: target.related };
     if (target.root === current) {
       hits.push(...storeHits(memory, target.name, target.root, query));
       continue;
     }
-    const r = await readStore(target.root, (m) => storeHits(m, target.name, target.root, query));
+    const r = await readStore(
+      target.root,
+      (m) => storeHits(m, target.name, target.root, query),
+      LINKED_WAIT_MS,
+    );
     if (r.status === "open") hits.push(...r.value);
   }
   if (scope.file === null) hits.push(...preferenceHits(base));
