@@ -117,7 +117,7 @@ function historyOf(m: MemoryReader, rel: string, contract: Pair[]): History {
 
 /** The provider files, in linked projects, of the tables `read`'s queries read. */
 const contractPairs = (read: Read): Pair[] =>
-  providersOf(read.owner, read.rel, LINKED_WAIT_MS).slice(0, PAIRED_FILES);
+  providersOf(read.owner, read.rel).slice(0, PAIRED_FILES);
 
 /** Each owner's history for its unseen reads; an owner whose store does not open is absent. */
 async function fetchHistories(reads: Read[], isSeen: (r: Read) => boolean): Promise<Histories> {

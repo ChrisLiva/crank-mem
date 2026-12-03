@@ -8,13 +8,12 @@ import { readCodeDb, parseable } from "../src/hooks/lib/code-db.ts";
 import { calleesOf, type SymbolRow } from "../src/hooks/lib/code-graph.ts";
 import { CRANK_DIR, loadConfig } from "../src/hooks/lib/config.ts";
 import {
-  LINKED_WAIT_MS,
   providerTables,
   rpcPairs,
   type ProviderTable,
   type RpcPair,
 } from "../src/hooks/lib/contracts.ts";
-import { contractPeers } from "../src/hooks/lib/linked.ts";
+import { contractPeers, readOtherCode } from "../src/hooks/lib/linked.ts";
 import { specifierShare } from "../src/hooks/lib/imports.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { installedStores } from "../src/hooks/lib/registry.ts";
@@ -121,17 +120,14 @@ interface TablePair {
 function linkedTables(root: string): Set<string> {
   const provided = new Set<string>();
   for (const linked of contractPeers(root)) {
-    const rows = readCodeDb(
-      linked.root,
-      (other) =>
-        other === null
-          ? []
-          : (other
-              .prepare(
-                "SELECT DISTINCT name FROM contracts WHERE kind = 'table' AND role = 'provides'",
-              )
-              .all() as { name: string }[]),
-      LINKED_WAIT_MS,
+    const rows = readOtherCode(linked.root, (other) =>
+      other === null
+        ? []
+        : (other
+            .prepare(
+              "SELECT DISTINCT name FROM contracts WHERE kind = 'table' AND role = 'provides'",
+            )
+            .all() as { name: string }[]),
     );
     for (const { name } of rows) provided.add(name);
   }
@@ -149,7 +145,7 @@ function tablePairs(db: sqlite.DatabaseSync, root: string): TablePair[] {
     .all() as { path: string; line: number; name: string; symbol: string }[];
   const byFile = new Map<string, ProviderTable[]>();
   const providersFor = (file: string): ProviderTable[] => {
-    if (!byFile.has(file)) byFile.set(file, providerTables(root, file, LINKED_WAIT_MS));
+    if (!byFile.has(file)) byFile.set(file, providerTables(root, file));
     return byFile.get(file)!;
   };
   return rows

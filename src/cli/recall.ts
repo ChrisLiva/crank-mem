@@ -354,9 +354,7 @@ function searchTargets(
   });
   if (only !== null) return [own(only)];
   const home = own({ name: "", root: current });
-  const providers = home.related.seeds.flatMap((seed) =>
-    providersOf(current, seed, LINKED_WAIT_MS),
-  );
+  const providers = home.related.seeds.flatMap((seed) => providersOf(current, seed));
   const linked = linkedProjects(memory)
     .filter((l) => l.root !== current)
     .map((l) => {

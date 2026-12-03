@@ -119,6 +119,30 @@ describe("a table's model lists the queries in a linked project that read it", (
       true,
     );
   });
+
+  test("callers waits at most the long wait on a linked consumer's busy code.db", () => {
+    const p = tableProjects();
+    p.scanAll();
+    const env = { CRANK_HOME: p.home };
+    const args = ["callers", "dnd/spells/models.py", "Spell"];
+
+    const started = performance.now();
+    const unheld = runCli(p.provider, args, env);
+    const unheldMs = performance.now() - started;
+    expect(unheld.status).toBe(0);
+    expect(unheld.stdout).toContain("Consumers:");
+
+    const release = holdCodeDb(p.consumer, { exclusive: true });
+    try {
+      const heldAt = performance.now();
+      const held = runCli(p.provider, args, env);
+      const heldMs = performance.now() - heldAt;
+      expect(held.status).toBe(0);
+      expect(heldMs - unheldMs).toBeLessThan(900);
+    } finally {
+      release();
+    }
+  });
 });
 
 describe("a table's contracts reach the push, the read and the search", () => {

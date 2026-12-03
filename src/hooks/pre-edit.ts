@@ -13,7 +13,7 @@ import {
   type Site,
   type SymbolRow,
 } from "./lib/code-graph.ts";
-import { consumersOf, LINKED_WAIT_MS, type Consumer } from "./lib/contracts.ts";
+import { consumersOf, type Consumer } from "./lib/contracts.ts";
 import {
   readStdin,
   parsePayload,
@@ -218,7 +218,7 @@ function pushOf(
   const sites = callersOf(db, [row]).resolved.filter((site) => site.path !== rel);
   const tests = sites.filter((site) => TEST_PATH.test(site.path));
   const others = sites.filter((site) => !TEST_PATH.test(site.path));
-  const { consumers } = consumersOf(db, root, row, LINKED_WAIT_MS);
+  const { consumers } = consumersOf(db, root, row, "short");
   if (sites.length === 0 && consumers.length === 0) return null;
   const callerGroups = groupByFile(others);
   const testGroups = groupByFile(tests);

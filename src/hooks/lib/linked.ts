@@ -17,7 +17,7 @@ type Project = { name: string; root: string };
 // purpose and never passes milliseconds.
 const SHORT_WAIT_MS = 100;
 const LONG_WAIT_MS = 500;
-type OtherWait = "short" | "long";
+export type OtherWait = "short" | "long";
 
 /** `readCodeDb` over another project's `code.db`, at the wait named. */
 export function readOtherCode<T>(

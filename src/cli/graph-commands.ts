@@ -21,7 +21,6 @@ import {
 } from "../hooks/lib/code-graph.ts";
 import {
   filesUnder,
-  GRAPH_READ_BUSY_MS,
   openCodeDb,
   pendingCount,
   pendingPaths,
@@ -389,7 +388,7 @@ function setConsumers(
   root: string,
   set: SymbolRow[],
 ): { consumers: Consumer[]; pending: LinkedPending[] } {
-  const found = set.map((row) => consumersOf(db, root, row, GRAPH_READ_BUSY_MS));
+  const found = set.map((row) => consumersOf(db, root, row, "long"));
   return {
     consumers: found.flatMap((f) => f.consumers),
     pending: found.flatMap((f) => f.pending),

@@ -1,8 +1,8 @@
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import type { SymbolRow } from "./code-graph.ts";
-import { pendingCount, readCodeDb } from "./code-db.ts";
-import { contractPeers } from "./linked.ts";
+import { pendingCount } from "./code-db.ts";
+import { contractPeers, readOtherCode, type OtherWait } from "./linked.ts";
 import { braceNames, resolveTsJs, TS_JS_EXTENSIONS, TS_JS_NAMED } from "./imports.ts";
 import { byCodeUnit, TEST_PATH } from "./indexable.ts";
 
@@ -350,7 +350,7 @@ function tableConsumers(
   db: sqlite.DatabaseSync,
   root: string,
   symbol: SymbolRow,
-  busyMs: number,
+  wait: OtherWait,
 ): TableConsumers {
   const provided = db
     .prepare(
@@ -378,7 +378,7 @@ function tableConsumers(
       .map((c) => ({ project, path: c.path, line: c.line, name: c.symbol }));
   const result: TableConsumers = { ...none, own: paired(tableRows(db, "consumes", names), null) };
   for (const linked of contractPeers(root)) {
-    readCodeDb(
+    readOtherCode(
       linked.root,
       (other) => {
         if (other === null) return;
@@ -386,7 +386,7 @@ function tableConsumers(
         const count = pendingCount(other);
         if (count > 0) result.pending.push({ project: linked.name, count });
       },
-      busyMs,
+      wait,
     );
   }
   return result;
@@ -404,7 +404,7 @@ export function consumersOf(
   db: sqlite.DatabaseSync,
   root: string,
   symbol: SymbolRow,
-  busyMs: number,
+  wait: OtherWait,
 ): { consumers: Consumer[]; pending: LinkedPending[] } {
   const rpc =
     symbol.kind === "method"
@@ -412,7 +412,7 @@ export function consumersOf(
           .filter((name) => providerOf(db, name)?.id === symbol.id)
           .flatMap((name) => consumersOfRpc(db, name))
       : [];
-  const table = tableConsumers(db, root, symbol, busyMs);
+  const table = tableConsumers(db, root, symbol, wait);
   const cross = table.cross.sort((a, b) => byCodeUnit(a.project!, b.project!) || byPathLine(a, b));
   return {
     consumers: [...[...rpc, ...table.own].sort(byPathLine), ...cross],
@@ -436,42 +436,35 @@ export interface ProviderTable extends ProviderFile {
  * One entry per table the queries of `rel` read and a linked project's file provides and pairs
  * with `rel`, by project, path, then table.
  */
-export function providerTables(root: string, rel: string, busyMs: number): ProviderTable[] {
-  const names = readCodeDb(
-    root,
-    (db) =>
-      db === null
-        ? []
-        : (
-            db
-              .prepare(
-                `SELECT DISTINCT name FROM contracts
-                 WHERE kind = 'table' AND role = 'consumes' AND path = ?`,
-              )
-              .all(rel) as { name: string }[]
-          ).map((r) => r.name),
-    busyMs,
+export function providerTables(root: string, rel: string): ProviderTable[] {
+  const names = readOtherCode(root, (db) =>
+    db === null
+      ? []
+      : (
+          db
+            .prepare(
+              `SELECT DISTINCT name FROM contracts
+               WHERE kind = 'table' AND role = 'consumes' AND path = ?`,
+            )
+            .all(rel) as { name: string }[]
+        ).map((r) => r.name),
   );
   if (names.length === 0) return [];
   const found: ProviderTable[] = [];
   for (const linked of contractPeers(root)) {
-    readCodeDb(
-      linked.root,
-      (other) => {
-        if (other === null) return;
-        const provided = tableRows(other, "provides", names);
-        for (const p of provided) {
-          const candidates = provided.filter((o) => o.name === p.name);
-          const known = found.some(
-            (f) => f.root === linked.root && f.path === p.path && f.table === p.name,
-          );
-          if (!known && pairs(rel, p, candidates)) {
-            found.push({ project: linked.name, root: linked.root, path: p.path, table: p.name });
-          }
+    readOtherCode(linked.root, (other) => {
+      if (other === null) return;
+      const provided = tableRows(other, "provides", names);
+      for (const p of provided) {
+        const candidates = provided.filter((o) => o.name === p.name);
+        const known = found.some(
+          (f) => f.root === linked.root && f.path === p.path && f.table === p.name,
+        );
+        if (!known && pairs(rel, p, candidates)) {
+          found.push({ project: linked.name, root: linked.root, path: p.path, table: p.name });
         }
-      },
-      busyMs,
-    );
+      }
+    });
   }
   return found.sort(
     (a, b) =>
@@ -486,9 +479,9 @@ export function providerTables(root: string, rel: string, busyMs: number): Provi
  * files `consumersOf` pairs `rel` with, found from the other side. Empty for a file that reads no
  * table.
  */
-export function providersOf(root: string, rel: string, busyMs: number): ProviderFile[] {
+export function providersOf(root: string, rel: string): ProviderFile[] {
   const files: ProviderFile[] = [];
-  for (const { project, root: linkedRoot, path: file } of providerTables(root, rel, busyMs)) {
+  for (const { project, root: linkedRoot, path: file } of providerTables(root, rel)) {
     if (!files.some((f) => f.root === linkedRoot && f.path === file)) {
       files.push({ project, root: linkedRoot, path: file });
     }
