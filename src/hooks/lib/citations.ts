@@ -1,9 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { bulletSha, ISO_DATE } from "./bullets.ts";
-import { readCodeDb } from "./code-db.ts";
 import { changesSince, type GitBudget } from "./git-changes.ts";
-import { anchorIn, linkedProjectsOf, linkRoots, readOtherCode } from "./linked.ts";
+import { anchorIn, linkedProjectsOf, linkRoots, readCodeFrom, readOtherCode } from "./linked.ts";
 
 /** The linked projects a checker may consult. */
 type Links = () => { name: string; root: string }[];
@@ -29,8 +28,7 @@ interface Placement {
   named(name: string): string[];
 }
 
-function placement(root: string, other = false): Placement {
-  const read = other ? readOtherCode : readCodeDb;
+function placement(root: string, read: typeof readOtherCode): Placement {
   let known: { paths: Set<string>; byName: Map<string, string[]> } | undefined;
   const load = () =>
     (known ??= (() => {
@@ -66,7 +64,7 @@ function linkedPlacements(links: Links, home: string): LinkedPlacements {
       storedRoot(name) ?? (roots ??= new Map(links().map((p) => [p.name, p.root]))).get(name),
     at: (root) => {
       let linked = placements.get(root);
-      if (!linked) placements.set(root, (linked = placement(root, true)));
+      if (!linked) placements.set(root, (linked = placement(root, readOtherCode)));
       return linked;
     },
   };
@@ -91,13 +89,14 @@ function linkedPlacements(links: Links, home: string): LinkedPlacements {
  * falls on in the linked repo.
  */
 export function citationCheck(
-  home: { root: string; other?: boolean },
+  home: { root: string; session?: string },
   budget: GitBudget | null,
   linked: { resolve: Links } | { ignore: Links } = { resolve: () => linkedProjectsOf(home.root) },
 ): CitationCheck {
   const resolve = "resolve" in linked;
   const placements = linkedPlacements(resolve ? linked.resolve : linked.ignore, home.root);
-  const own = placement(home.root, home.other);
+  const session = home.session ?? home.root;
+  const own = placement(home.root, (root, fn) => readCodeFrom(session, root, fn));
   return {
     status(text, base) {
       const sha = base ?? bulletSha(text);

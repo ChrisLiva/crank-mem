@@ -14,11 +14,10 @@ import {
 import { debugEvent, safePath } from "./lib/debug.ts";
 import { citationCheck } from "./lib/citations.ts";
 import { changesSince, hookBudget, type GitBudget } from "./lib/git-changes.ts";
-import { readCodeDb } from "./lib/code-db.ts";
 import { callerFiles, parsedAt } from "./lib/code-graph.ts";
 import { providersOf } from "./lib/contracts.ts";
 import { excerptLists, excerptOf } from "./lib/injection.ts";
-import { readOtherCode, readOtherStore } from "./lib/linked.ts";
+import { readCodeFrom, readOtherStore } from "./lib/linked.ts";
 import { formatLine, memoryPath, readStoreSync, type MemoryReader } from "./lib/memory.ts";
 import { ownerOf, projectName } from "./lib/owner.ts";
 import { projectResolver } from "./lib/registry.ts";
@@ -344,10 +343,7 @@ function usedBySection(read: Read, startRoot: string): string | null {
   }
   const callersIn = (db: sqlite.DatabaseSync | null) =>
     db && parsedAt(db, read.rel, stat) ? callerFiles(db, read.rel, USED_BY_FILES) : [];
-  const callers =
-    read.owner === startRoot
-      ? readCodeDb(read.owner, callersIn)
-      : readOtherCode(read.owner, callersIn);
+  const callers = readCodeFrom(startRoot, read.owner, callersIn);
   const named = read.owner === startRoot ? read.rel : read.abs;
   const head = `Used by (crank-mem impact ${named}):`;
   let text = head;
@@ -437,7 +433,13 @@ function excerptBlock(
     `Recall there: \`crank-mem search --project ${name} <query>\`; its ids show as \`${name}#<id>\`.`;
   const used = Buffer.byteLength([...sections, head].join(SEP)) + SEP.length;
   const budget = Math.min(EXCERPT_BYTES, MAX_CALL_BYTES - 1 - used);
-  const text = excerptOf(lists, budget, citationCheck({ root, other: true }, git), true, name).text;
+  const text = excerptOf(
+    lists,
+    budget,
+    citationCheck({ root, session: startRoot }, git),
+    true,
+    name,
+  ).text;
   return text ? { text: head + SEP + text, mark: CEREBRUM_MARK + root } : null;
 }
 

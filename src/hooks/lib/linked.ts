@@ -28,6 +28,18 @@ export function readOtherCode<T>(
   return readCodeDb(root, fn, wait === "short" ? SHORT_WAIT_MS : LONG_WAIT_MS);
 }
 
+/**
+ * `readCodeDb` over `root`'s `code.db` from a session running in `session`: the session's own
+ * project waits `readCodeDb`'s default, another project the short wait.
+ */
+export function readCodeFrom<T>(
+  session: string,
+  root: string,
+  fn: (db: sqlite.DatabaseSync | null) => T,
+): T {
+  return root === session ? readCodeDb(root, fn) : readOtherCode(root, fn);
+}
+
 /** `readStore` over a store that may be a linked or paired project's, at the short wait. */
 export function readOtherStore<T>(root: string, fn: (memory: MemoryReader) => T | Promise<T>) {
   return readStore(root, fn, SHORT_WAIT_MS);

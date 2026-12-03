@@ -1452,6 +1452,36 @@ describe("cross-repo memory", () => {
     }
   });
 
+  test("post-read waits the full default on its own project's busy code.db", () => {
+    const ws = workspace();
+    sessionStart(ws, ws.H);
+    const timed = (stem: string) => {
+      const t = performance.now();
+      const run = runHook(
+        "src/hooks/post-read.ts",
+        JSON.stringify(
+          claudePostRead(
+            ws.H,
+            path.join(ws.H, "src/h.ts"),
+            `/u/.claude/projects/-proj/${stem}.jsonl`,
+          ),
+        ),
+        ws.H,
+        { CRANK_HOME: ws.home },
+      );
+      const elapsed = performance.now() - t;
+      expect(run.status).toBe(0);
+      return elapsed;
+    };
+    const unheld = timed("551be959");
+    const release = holdCodeDb(ws.H, { exclusive: true });
+    try {
+      expect(timed("661be959") - unheld).toBeGreaterThan(700);
+    } finally {
+      release();
+    }
+  });
+
   test("search reads the stores this store links, never the stores that link it", () => {
     const ws = workspace();
     const title = "Zanzibar quokka ledger";
