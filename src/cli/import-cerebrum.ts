@@ -10,12 +10,20 @@ import {
   cerebrumLinks,
   fileStamp,
   linkable,
+  PREFERENCES_ARCHIVE_FILE,
+  PREFERENCES_BACKUP_DIR,
 } from "../hooks/lib/cerebrum-files.ts";
 import { errorMessage } from "../hooks/lib/config.ts";
 import { localDate, openStoreForWrite } from "../hooks/lib/memory.ts";
+import { openPreferencesForWrite } from "../hooks/lib/preferences-store.ts";
+import { crankHome, preferencesFile } from "../hooks/lib/user-state.ts";
 
 // `upgrade` moves .crank/cerebrum.md into memory.db: a copy under backups/imported/, one row per
-// bullet and one project link per linkable entry of its links line, then the file's deletion.
+// bullet and one project link per linkable entry of its links line, then the file's deletion. The
+// same move takes <crank home>/preferences.md into preferences.db, every bullet a user preference.
+
+/** `"preferences"` reads every bullet as a `user_preference` with no commit, and knows only a `# ` title and `## ` headings. */
+type Mode = "cerebrum" | "preferences";
 
 export type ImportResult =
   | { status: "moved"; moved: number; leftOut: number; copy: string | null }
@@ -35,8 +43,13 @@ const SECTION_HEADING = /^##[ \t]+(.*?)[ \t\r]*$/;
 const LINKS_LINE = /^<!--\s*links:.*-->\s*$/;
 
 /** A `#` line's section: its kind (null for any heading but the five) and whether the import reads it; null for other lines. */
-function headingOf(line: string): { kind: BulletKind | null; known: boolean } | null {
+function headingOf(line: string, mode: Mode): { kind: BulletKind | null; known: boolean } | null {
   if (!line.startsWith("#")) return null;
+  if (mode === "preferences")
+    return {
+      kind: "user_preference",
+      known: line.startsWith("# ") || SECTION_HEADING.test(line),
+    };
   const name = SECTION_HEADING.exec(line)?.[1];
   const kind = name === undefined ? null : (SECTION_KINDS.get(name.toLowerCase()) ?? null);
   return { kind, known: kind !== null || line.startsWith("# ") };
@@ -46,12 +59,13 @@ function headingOf(line: string): { kind: BulletKind | null; known: boolean } | 
 function readOther(
   lines: string[],
   open: BulletKind | null,
+  mode: Mode,
 ): { kind: BulletKind | null; leftOut: number } {
   let kind = open;
   let leftOut = 0;
   for (const line of lines) {
-    const heading = headingOf(line);
-    if (heading === null) leftOut += LINKS_LINE.test(line.trim()) ? 0 : 1;
+    const heading = headingOf(line, mode);
+    if (heading === null) leftOut += mode === "cerebrum" && LINKS_LINE.test(line.trim()) ? 0 : 1;
     else {
       kind = heading.kind;
       leftOut += heading.known ? 0 : 1;
@@ -61,22 +75,27 @@ function readOther(
 }
 
 /**
- * The bullets under the five headings, in file order, with each text redacted, and the count of
- * non-blank lines that are neither a bullet's nor a title, section heading or links line.
+ * The bullets under the five headings (every bullet in `"preferences"` mode), in file order, with each
+ * text redacted, and the count of non-blank lines that are neither a bullet's nor a title, section
+ * heading or links line.
  */
-function parseCerebrum(text: string, today: string): { bullets: NewBullet[]; leftOut: number } {
+function parseCerebrum(
+  text: string,
+  today: string,
+  mode: Mode,
+): { bullets: NewBullet[]; leftOut: number } {
   const bullets: NewBullet[] = [];
   let leftOut = 0;
-  let kind: BulletKind | null = null;
+  let kind: BulletKind | null = mode === "preferences" ? "user_preference" : null;
   for (const block of parseBlocks(text.split("\n"))) {
     const lines = block.lines.filter((line) => line.trim() !== "");
     if (block.kind === "other") {
-      const read = readOther(lines, kind);
+      const read = readOther(lines, kind, mode);
       kind = read.kind;
       leftOut += read.leftOut;
       continue;
     }
-    const bullet = kind === null ? null : bulletOf(kind, block.lines, today);
+    const bullet = kind === null ? null : bulletOf(kind, block.lines, today, mode);
     if (bullet === null) leftOut += lines.length;
     else bullets.push(bullet);
   }
@@ -84,7 +103,7 @@ function parseCerebrum(text: string, today: string): { bullets: NewBullet[]; lef
 }
 
 /** A bullet block as a row, or null when it holds no text. */
-function bulletOf(kind: BulletKind, lines: string[], today: string): NewBullet | null {
+function bulletOf(kind: BulletKind, lines: string[], today: string, mode: Mode): NewBullet | null {
   const stamp = splitStamp(joinLines(lines.join("\n").replace(/^- /, "")));
   if (stamp.text === "") return null;
   const dates = [...stamp.text.matchAll(ISO_DATE)].map((m) => m[0]).sort();
@@ -92,7 +111,7 @@ function bulletOf(kind: BulletKind, lines: string[], today: string): NewBullet |
     kind,
     text: redact(stamp.text),
     checkedDate: stamp.date ?? dates[dates.length - 1] ?? today,
-    checkedSha: stamp.sha,
+    checkedSha: mode === "preferences" ? null : stamp.sha,
   };
 }
 
@@ -123,6 +142,7 @@ function moveBullets(
     archive: string;
     copyDir: string;
     prefix: string;
+    mode: Mode;
     insert: (bullets: NewBullet[], links: { name: string; id: string }[]) => number;
   },
   today: string,
@@ -133,8 +153,8 @@ function moveBullets(
     if (fs.existsSync(m.file)) {
       const copy = setAside(m.file, m.copyDir, m.prefix, stamp);
       const text = fs.readFileSync(m.file, "utf-8");
-      const { bullets, leftOut } = parseCerebrum(text, today);
-      const links = linksOf(text);
+      const { bullets, leftOut } = parseCerebrum(text, today, m.mode);
+      const links = m.mode === "cerebrum" ? linksOf(text) : [];
       const moved = bullets.length === 0 && links.length === 0 ? 0 : m.insert(bullets, links);
       fs.rmSync(m.file);
       result = { status: "moved", moved, leftOut, copy };
@@ -160,6 +180,7 @@ export function importCerebrum(root: string, crankDir: string): ImportResult {
       archive: path.join(crankDir, ARCHIVE_FILE),
       copyDir: path.join(crankDir, BACKUPS_DIR, IMPORTED_DIR),
       prefix: "cerebrum",
+      mode: "cerebrum",
       insert(bullets, links) {
         const opened = openStoreForWrite(root);
         if (opened.status !== "open") throw new Error(`store is ${opened.status}`);
@@ -168,6 +189,33 @@ export function importCerebrum(root: string, crankDir: string): ImportResult {
           return opened.memory.importBullets(bullets);
         } finally {
           opened.memory.close();
+        }
+      },
+    },
+    localDate(Date.now()),
+  );
+}
+
+/**
+ * Moves `<crank home>/preferences.md` into `preferences.db` and `preferences-archive.md` into
+ * `<crank home>/backups/preferences/imported/`; prints nothing.
+ */
+export function importPreferences(): ImportResult {
+  const home = crankHome();
+  return moveBullets(
+    {
+      file: preferencesFile(),
+      archive: path.join(home, PREFERENCES_ARCHIVE_FILE),
+      copyDir: path.join(home, PREFERENCES_BACKUP_DIR, IMPORTED_DIR),
+      prefix: "preferences",
+      mode: "preferences",
+      insert(bullets) {
+        const opened = openPreferencesForWrite(home);
+        if (opened.status !== "open") throw new Error(`store is ${opened.status}`);
+        try {
+          return opened.store.importBullets(bullets);
+        } finally {
+          opened.store.close();
         }
       },
     },

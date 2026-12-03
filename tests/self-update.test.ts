@@ -57,9 +57,14 @@ function current(H: string): string {
 describe("self-update", () => {
   test("installs the latest release, flips current, and repairs projects with the new version", async () => {
     const { H, P, env } = await setup();
+    fs.writeFileSync(path.join(H, "preferences.md"), "- **Tabs**: always\n");
     const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update"], env);
     expect(result.stderr).not.toContain("could not");
     expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      "crank-mem: moved 1 bullets from preferences.md into preferences.db",
+    );
+    expect(fs.existsSync(path.join(H, "preferences.md"))).toBe(false);
     expect(current(H)).toBe("versions/1.1.0");
     const config = JSON.parse(fs.readFileSync(path.join(P, ".crank/config.json"), "utf-8"));
     expect(config.vendored_version).toBe("1.1.0");

@@ -8,7 +8,7 @@ import { dashboardCurrent, dashboardDir, installPackages, setUpDashboard } from 
 import { openProject, reportMigration, reportOrphans } from "./project.ts";
 import { newBackupDir } from "./backups.ts";
 import { printReport, repairInstall, resolveCodex } from "./install.ts";
-import { failedLine, importCerebrum, movedLine } from "./import-cerebrum.ts";
+import { failedLine, importCerebrum, importPreferences, movedLine } from "./import-cerebrum.ts";
 import {
   CONFIG_FILE,
   CRANK_DIR,
@@ -37,31 +37,47 @@ export async function run(args: string[]): Promise<number> {
   printUpdateNotice();
   const { flags } = parseArgs(args, COMMANDS.upgrade.value);
   if (flags.all === true) {
-    upgradeTool();
-    return repairAll();
+    const toolFailed = upgradeTool();
+    return (await repairAll()) === 1 || toolFailed ? 1 : 0;
   }
   const project = openProject();
   if (!project) return 1;
-  upgradeTool();
-  return (await repairProject(project.root, { lock: false })) === "failed" ? 1 : 0;
+  const toolFailed = upgradeTool();
+  const repaired = await repairProject(project.root, { lock: false });
+  return repaired === "failed" || toolFailed ? 1 : 0;
 }
 
 /**
- * Installs the tool's packages (production only for an installed copy) and, in
- * a clone, rebuilds a dashboard not built for this version. Writes only stderr;
- * a failure costs search by meaning or the dashboard, not the upgrade.
+ * Installs the tool's packages (production only for an installed copy), moves
+ * the crank home's preferences.md into preferences.db and, in a clone, rebuilds
+ * a dashboard not built for this version. A package or dashboard failure costs
+ * search by meaning or the dashboard, not the upgrade; true when the
+ * preferences move failed.
  */
-export function upgradeTool(): void {
+export function upgradeTool(): boolean {
   const fromInstalledCopy = installedCopy();
   // A pull can change package.json at the same version.
   const installed = installPackages(REPO_ROOT, { production: fromInstalledCopy });
   if (!installed.ok) console.error(`crank-mem: could not install packages (${installed.detail})`);
+  const preferencesFailed = importPreferencesFile();
   // An installed copy ships its dashboard build.
-  if (fromInstalledCopy) return;
+  if (fromInstalledCopy) return preferencesFailed;
   if (!dashboardCurrent(path.join(dashboardDir(), "dist"), cliVersion())) {
     const { error } = setUpDashboard();
     if (error) console.error(error);
   }
+  return preferencesFailed;
+}
+
+/** Moves `<crank home>/preferences.md` into `preferences.db`, printing its line; true when the move failed. */
+function importPreferencesFile(): boolean {
+  const result = importPreferences();
+  if (result.status === "failed") {
+    console.error(failedLine("preferences.md", "preferences.db", result.error));
+    return true;
+  }
+  if (result.status === "moved") console.log(movedLine("preferences.md", "preferences.db", result));
+  return false;
 }
 
 /** The lock `--all` holds while it repairs a project, so two repairs of one project never overlap. */

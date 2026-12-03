@@ -8,6 +8,7 @@ import {
   makeCrankHome,
   makeProject,
   plantMemory,
+  plantPreferences,
   registerClone,
   runCli,
   runHook,
@@ -275,5 +276,114 @@ describe("nothing seeds the cerebrum file", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).not.toContain("seeded");
     expect(fs.existsSync(cerebrumFile(root))).toBe(false);
+  });
+});
+
+describe("upgrade moves the crank home's preferences file into preferences.db", () => {
+  const PREFS = `# Preferences
+
+loose text
+
+- **Top**: above headings
+
+## User Preferences
+- **Tabs**: always (2026-01-02)
+
+## Anything
+- **Other**: too
+`;
+  const MOVED_PREFS = /^crank-mem: moved .* from preferences\.md into preferences\.db .*$/gm;
+
+  function prefsHome(files: Record<string, string>): string {
+    const home = makeCrankHome();
+    stopDigests(home);
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(home, name), text);
+    return home;
+  }
+
+  function copiesIn(home: string, prefix: string): string[] {
+    const dir = path.join(home, "backups", "preferences", "imported");
+    if (!fs.existsSync(dir)) return [];
+    return fs
+      .readdirSync(dir)
+      .filter((name) => name.startsWith(prefix) && name.endsWith(".md"))
+      .sort();
+  }
+
+  function inHome(root: string, home: string, ...args: string[]): ReturnType<typeof runCli> {
+    return runCli(root, args, { CRANK_HOME: home, TZ });
+  }
+
+  test("every bullet becomes a user preference, and the file is copied then deleted, once", () => {
+    const root = initedCopy();
+    const home = prefsHome({ "preferences.md": PREFS });
+    const run = inHome(root, home, "upgrade");
+    expect(run.status).toBe(0);
+
+    const copies = copiesIn(home, "preferences-2");
+    expect(copies).toHaveLength(1);
+    const copy = path.join(home, "backups", "preferences", "imported", copies[0]!);
+    expect(run.stdout.match(MOVED_PREFS)).toEqual([
+      `crank-mem: moved 3 bullets from preferences.md into preferences.db (1 lines left out; copy at ${copy}).`,
+    ]);
+    expect(fs.readFileSync(copy, "utf-8")).toBe(PREFS);
+    expect(fs.existsSync(path.join(home, "preferences.md"))).toBe(false);
+
+    const today = localDate(0, TZ);
+    const read = inHome(root, home, "get", "u1", "u2", "u3");
+    expect(read.status).toBe(0);
+    expect(read.stdout.split("\n").filter((line) => line !== "")).toEqual([
+      `#u1 ${today} preference **Top**: above headings`,
+      `checked: ${today}`,
+      `#u2 ${today} preference **Tabs**: always`,
+      "checked: 2026-01-02",
+      `#u3 ${today} preference **Other**: too`,
+      `checked: ${today}`,
+    ]);
+
+    expect(inHome(root, home, "upgrade").stdout.match(MOVED_PREFS)).toBeNull();
+  });
+
+  test("upgrade --all over two projects moves the file once", () => {
+    const home = prefsHome({});
+    const first = initedCopy();
+    const second = initedCopy();
+    registerClone(first, home);
+    registerClone(second, home);
+    stopDigests(home);
+    fs.writeFileSync(path.join(home, "preferences.md"), PREFS);
+    const run = inHome(first, home, "upgrade", "--all");
+    expect(run.status).toBe(0);
+    expect(run.stdout.match(MOVED_PREFS)).toHaveLength(1);
+    expect(run.stdout.match(MOVED_PREFS)![0]).toContain("moved 3 bullets");
+    expect(fs.existsSync(path.join(home, "preferences.md"))).toBe(false);
+  });
+
+  test("a store that does not open leaves the file and fails, a newer one too", () => {
+    const root = initedCopy();
+    const broken = prefsHome({ "preferences.md": PREFS, "preferences.db": "xyz" });
+    const newer = prefsHome({ "preferences.md": PREFS });
+    plantPreferences(newer, "newer");
+    for (const home of [broken, newer]) {
+      const run = inHome(root, home, "upgrade");
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain(
+        "crank-mem: could not move preferences.md into preferences.db (",
+      );
+      expect(fs.readFileSync(path.join(home, "preferences.md"), "utf-8")).toBe(PREFS);
+    }
+  });
+
+  test("the archive file is copied away and deleted, its contents not imported", () => {
+    const root = initedCopy();
+    const home = prefsHome({ "preferences-archive.md": "- **Old**: gone\n" });
+    expect(inHome(root, home, "upgrade").status).toBe(0);
+    expect(fs.existsSync(path.join(home, "preferences-archive.md"))).toBe(false);
+    const copies = copiesIn(home, "preferences-archive-");
+    expect(copies).toHaveLength(1);
+    expect(
+      fs.readFileSync(path.join(home, "backups", "preferences", "imported", copies[0]!), "utf-8"),
+    ).toBe("- **Old**: gone\n");
+    expect(inHome(root, home, "get", "u1").status).toBe(1);
   });
 });
