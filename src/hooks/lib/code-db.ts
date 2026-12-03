@@ -240,8 +240,8 @@ export const GRAPH_READ_BUSY_MS = 1000;
 /**
  * Runs `fn` over the project's `code.db`, opened for read and closed after. A store that is
  * missing, will not open, or throws mid-read reads as absent: `fn` gets null, so every reader
- * answers "no graph" the same way. `busyMs` is how long the open waits on a writer. The linked
- * projects' stores read through here too, never for write.
+ * answers "no graph" the same way. `busyMs` is how long the open waits on a writer. A linked or
+ * paired project's `code.db` is read through `linked.ts`, which picks the wait.
  */
 export function readCodeDb<T>(
   root: string,

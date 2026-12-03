@@ -13,8 +13,7 @@ import { installedStores, projectResolver } from "./registry.ts";
 type Project = { name: string; root: string };
 
 // How long `readCodeWithin` and `readStoreWithin` wait on a writer of the code.db of the root they
-// are given (a store read opens code.db for its renames); every caller names a wait by purpose
-// and never passes milliseconds.
+// are given (a store read opens code.db for its renames); no caller passes milliseconds.
 const SHORT_WAIT_MS = 100;
 const LONG_WAIT_MS = 500;
 export type Wait = "short" | "long";
