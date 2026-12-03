@@ -1,6 +1,6 @@
 import * as crypto from "node:crypto";
 import type * as sqlite from "node:sqlite";
-import { applyBulletEdits, type SkippedEdit } from "./bullet-store.ts";
+import { applyBulletEdits, unlandedProposals, type SkippedEdit } from "./bullet-store.ts";
 import { STAMPED_DATE } from "./bullets.ts";
 import type { DigestInput, Memory, NewObservation, Position, SessionKey } from "./memory.ts";
 import { one, position } from "./memory-read.ts";
@@ -180,14 +180,9 @@ function applyOkRun(
     head: run.head ?? null,
     due: run.due,
     kinds: ["project_convention", "memory"],
+    storeProposal: true,
   });
-  const unlanded = new Set(
-    skipped.flatMap(({ edit, cause }) =>
-      edit.op !== "remove" && edit.proposal !== null && cause !== "duplicate-live"
-        ? [edit.proposal]
-        : [],
-    ),
-  );
+  const unlanded = new Set(unlandedProposals(skipped));
   const decide = db.prepare(
     "UPDATE proposals SET state = ?, reason = ?, decided_at = ? WHERE id = ? AND state = 'pending'",
   );

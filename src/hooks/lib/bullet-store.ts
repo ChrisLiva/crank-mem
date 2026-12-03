@@ -237,11 +237,22 @@ export type BulletEdit =
 type SkipCause = "dead" | "limit" | "duplicate-live" | "duplicate-archived";
 export type SkippedEdit = { edit: BulletEdit; cause: SkipCause };
 
+/** The proposals whose edit did not land: each skipped add or replace that names one, unless a live bullet already holds its text. */
+export function unlandedProposals(skipped: SkippedEdit[]): number[] {
+  return skipped.flatMap(({ edit, cause }) =>
+    edit.op !== "remove" && edit.proposal !== null && cause !== "duplicate-live"
+      ? [edit.proposal]
+      : [],
+  );
+}
+
 type EditOpts = {
   today: string;
   head: string | null;
   due: ReadonlySet<number>;
   kinds: readonly BulletKind[];
+  /** False for a store that holds no proposals: every bullet it inserts stores `proposal_id` null. */
+  storeProposal: boolean;
 };
 
 /** One `applyBulletEdits` call's view of the bullets, kept current as its edits land. */
@@ -320,6 +331,7 @@ class EditRun {
   }
 
   private insert(kind: BulletKind, text: string, proposal: number | null): number {
+    const stored = this.opts.storeProposal ? proposal : null;
     const hash = normalizedHash(text);
     const id = Number(
       this.db
@@ -327,10 +339,10 @@ class EditRun {
           `INSERT INTO bullets (kind, text, text_hash, checked_date, checked_sha, proposal_id, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(kind, text, hash, this.opts.today, this.sha, proposal, this.nowMs).lastInsertRowid,
+        .run(kind, text, hash, this.opts.today, this.sha, stored, this.nowMs).lastInsertRowid,
     );
     this.hashes.set(hash, true);
-    this.live.set(id, this.bulletOf(id, kind, text, proposal));
+    this.live.set(id, this.bulletOf(id, kind, text, stored));
     return id;
   }
 

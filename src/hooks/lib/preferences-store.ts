@@ -146,24 +146,23 @@ export function openPreferencesForWrite(home?: string): PreferencesWrite {
 }
 
 /**
- * `edits` applied in one transaction with no commit to stamp and nothing due. Every bullet stores no
- * proposal: the proposals live in the project's store, so the store gets copies with `proposal` null and
- * each skipped copy comes back as the caller's own edit, which still names its proposal.
+ * `edits` applied in one transaction with no commit to stamp and nothing due. No bullet stores a
+ * proposal: the proposals live in the project's store, and each skipped edit comes back still naming its own.
  */
 function applyPreferenceEdits(
   db: sqlite.DatabaseSync,
   edits: BulletEdit[],
   today: string,
 ): SkippedEdit[] {
-  const copies = edits.map((e): BulletEdit => (e.op === "remove" ? e : { ...e, proposal: null }));
   return transaction(db, () =>
-    applyBulletEdits(db, copies, {
+    applyBulletEdits(db, edits, {
       today,
       head: null,
       due: new Set(),
       kinds: ["user_preference"],
+      storeProposal: false,
     }),
-  ).map(({ edit, cause }) => ({ edit: edits[copies.indexOf(edit)]!, cause }));
+  );
 }
 
 /** The one step, under a write lock that re-reads the version a racing process may have moved. */

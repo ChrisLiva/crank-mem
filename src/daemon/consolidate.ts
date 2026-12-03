@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Bullet, BulletEdit } from "../hooks/lib/bullet-store.ts";
+import { unlandedProposals, type Bullet, type BulletEdit } from "../hooks/lib/bullet-store.ts";
 import { joinLines, KIND_HEADINGS, renderBullet, splitStamp } from "../hooks/lib/bullets.ts";
 import { CEREBRUM_FILE } from "../hooks/lib/cerebrum-files.ts";
 import { citationCheck, type CitationCheck } from "../hooks/lib/citations.ts";
@@ -244,7 +244,7 @@ function writeUserEdits(edits: BulletEdit[], today: string): number[] {
   if (opened.status !== "open") return proposalsOf(edits);
   try {
     const skipped = opened.store.applyBulletEdits(edits, today);
-    return proposalsOf(skipped.filter((s) => s.cause !== "duplicate-live").map((s) => s.edit));
+    return unlandedProposals(skipped);
   } catch (err) {
     debugEvent("preferences-write-failed", { error: errorMessage(err) });
     return proposalsOf(edits);
