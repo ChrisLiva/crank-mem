@@ -90,3 +90,5 @@ A race test that spawns hooks through `runHook`'s argv races only about 1 time i
 The bullet FTS tables tokenize with `porter unicode61` (`src/hooks/lib/bullet-store.ts` → `bulletTablesDdl`), so a query word matches a bullet word by stem: `barking` finds `barks` by keyword with no vector. A test that must reach a bullet only through its vector uses a query sharing no stem with it, as `tests/digest-job.test.ts` → `DOG_QUERY` does.
 
 A change that deletes a file, a store or a behavior also rewrites every comment that still describes it: grep `src` for the deleted thing's name and for the verbs the comments used for it (the final review of the bullets-in-stores branch found 4 comments describing `cerebrum.md` and `preferences.md` behavior the branch had removed).
+
+A doc comment on a function that calls a rule's owner names the owner and does not restate the rule: the review of the consolidation-edits branch found 2 comments spelling out the landed rule that one function of `src/hooks/lib/bullet-store.ts` owns, one in `src/daemon/consolidation-edits.ts` and one on `src/hooks/lib/memory-write.ts` → `applyOkRun`.
