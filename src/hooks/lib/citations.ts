@@ -102,8 +102,7 @@ export function citationCheck(
       const sha = base ?? bulletSha(text);
       const endMs = latestDateEnd(text);
       const changesIn = (root: string) => {
-        // A stored commit anchors only in the repo it came from; any other root takes the commit
-        // its latest date falls on in its own repo.
+        // A stored commit anchors only in the repo it came from.
         const anchor =
           (root === home.root ? sha : null) ??
           (budget && endMs !== null ? commitAtOrBefore(root, endMs, budget) : null);
