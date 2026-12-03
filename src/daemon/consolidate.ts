@@ -146,10 +146,11 @@ export function consolidationRequest(
   return { system: SYSTEM, input, schema: SCHEMA };
 }
 
-/** True when the edit lands in the user's preferences: it names a [U<id>] bullet or adds under the user preferences heading. */
+/** True when the edit lands in the user's preferences: an add under the user preferences heading, or a replace or remove naming a [U<id>] bullet; an add's heading alone fixes the kind it inserts. */
 const isUserEdit = (e: OutputEdit): boolean =>
-  e.user_bullet_id !== undefined ||
-  (e.op === "add" && e.heading?.trim().toLowerCase() === USER_HEADING.toLowerCase());
+  e.op === "add"
+    ? e.heading?.trim().toLowerCase() === USER_HEADING.toLowerCase()
+    : e.user_bullet_id !== undefined;
 
 /** True when the edit adds or replaces a preference with no proposal: model output alone does not write the user-global store, though a remove of its bullet may. */
 const isBareUserWrite = (e: OutputEdit): boolean =>

@@ -478,6 +478,32 @@ describe("consolidation keeps preferences in preferences.db", () => {
     expect(getOf(j, "u1").stdout).toBe(`#u1 ${today()} preference ${FIRST}\nchecked: ${today()}\n`);
   }, 30_000);
 
+  test("an add routes by its heading, whatever user_bullet_id it names, and does not fail the run's preference edits", () => {
+    const home = makeCrankHome();
+    const j = run(
+      home,
+      [
+        reply(
+          [
+            {
+              op: "add",
+              heading: "Memory",
+              user_bullet_id: 1,
+              bullet: "**Project**: a project add",
+              proposal: 1,
+            },
+            addFirst(2),
+          ],
+          [1, 2],
+        ),
+      ],
+      [...PREFERENCE_PROPOSALS],
+    );
+    expect(getOf(j, "u1").stdout).toBe(`#u1 ${today()} preference ${FIRST}\nchecked: ${today()}\n`);
+    expect(getOf(j, "b2").stdout).toContain(" memory **Project**: a project add\n");
+    expect(statsOf(j)).toContain("\n  proposals:        0\n");
+  }, 30_000);
+
   test("an add that takes the preferences past 150 lines is skipped and its proposal stays pending", () => {
     const home = makeCrankHome();
     seedPreferences(
