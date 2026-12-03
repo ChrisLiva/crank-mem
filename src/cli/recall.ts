@@ -373,7 +373,11 @@ async function ownerPairs(
   file: NonNullable<Scope["file"]>,
 ): Promise<Pair[]> {
   if (file.root === current) return memory.pairedPaths([file.rel], PAIRED_PATHS);
-  const r = await readStore(file.root, (m) => m.pairedPaths([file.rel], PAIRED_PATHS));
+  const r = await readStore(
+    file.root,
+    (m) => m.pairedPaths([file.rel], PAIRED_PATHS),
+    LINKED_WAIT_MS,
+  );
   return r.status === "open" ? r.value : [];
 }
 
