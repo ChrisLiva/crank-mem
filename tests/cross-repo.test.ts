@@ -169,10 +169,15 @@ function proposalJourney(ws: Ws) {
   return { ...j, sid: sid!, hid: hid! };
 }
 
+/** The observation lines of a search's stdout: the proposal journey's accepted bullets sit in the stores now, so a search can list them too. */
+function observationLines(stdout: string): string[] {
+  return stdout.split("\n").filter((line) => line !== "" && !/^\S*#b\d/.test(line));
+}
+
 function searchIds(ws: Ws, root: string, query: string): number[] {
   return runCli(root, ["search", query], sessionless(ws))
     .stdout.split("\n")
-    .filter((l) => l.startsWith("#"))
+    .filter((l) => /^#\d/.test(l))
     .map((l) => Number(/^#(\d+)/.exec(l)![1]));
 }
 
@@ -259,8 +264,6 @@ describe("cross-repo memory", () => {
     expect(noStore.status).toBe(0);
     expect(noStore.stdout).not.toContain("Excerpt of");
 
-    const storefrontCerebrum = path.join(ws.storefront, ".crank/cerebrum.md");
-
     const { sid, hid, job, fake } = proposalJourney(ws);
     expect(job.status).toBe(0);
     const pCalls = fake.calls().filter((c) => c.argv.includes("-p"));
@@ -273,12 +276,10 @@ describe("cross-repo memory", () => {
       ["Storefront bullet"],
       ["Cross bullet", "Lost bullet"],
     ]);
-    const sfCerebrum = fs.readFileSync(storefrontCerebrum, "utf-8");
-    expect(sfCerebrum).toContain("Storefront bullet");
-    expect(sfCerebrum).not.toContain("Cross bullet");
-    expect(fs.readFileSync(path.join(ws.H, ".crank/cerebrum.md"), "utf-8")).toContain(
-      "Cross bullet",
-    );
+    const bullet = (root: string, id: number) => runCli(root, ["get", `b${id}`], sessionless(ws));
+    expect(bullet(ws.storefront, 1).stdout).toContain("Storefront bullet");
+    expect(bullet(ws.storefront, 2).status).toBe(1);
+    expect(bullet(ws.H, 1).stdout).toContain("Cross bullet");
     expect(staleLine(ws, ws.storefront, sid)).toContain("outdated");
     expect(staleLine(ws, ws.H, hid)).toContain("replaced");
     expect(runCli(ws.storefront, ["stats"], sessionless(ws)).stdout).toContain(
@@ -354,10 +355,7 @@ describe("cross-repo memory", () => {
     const [frontId] = seedMemory(ws.storefront, [
       { title: "Front only", narrative: "Seeded for the ledger check.", filesRead: ["src/b.ts"] },
     ]);
-    const found = (...args: string[]) =>
-      cli(["search", ...args])
-        .stdout.split("\n")
-        .filter(Boolean);
+    const found = (...args: string[]) => observationLines(cli(["search", ...args]).stdout);
     const ledgerLine = expect.stringMatching(new RegExp(`^#${ledgerId} .* Ledger rules$`));
     const backLine = expect.stringMatching(new RegExp(`^#${backId} .* Back office$`));
     const frontLine = expect.stringMatching(new RegExp(`^storefront#${frontId} .* Front only$`));
@@ -387,7 +385,7 @@ describe("cross-repo memory", () => {
       stderr: STORE_TEXT.newer.note + "\n",
     });
     const closed = cli(["search", "Cross fix"]);
-    expect(closed.stdout.split("\n").filter(Boolean)).toEqual([
+    expect(observationLines(closed.stdout)).toEqual([
       expect.stringMatching(new RegExp(`^#${hCross} `)),
     ]);
     expect(closed.stderr).not.toContain(STORE_TEXT.newer.note);

@@ -7,9 +7,11 @@ import {
   liveBullets,
   searchBullets,
   type Bullet,
+  type BulletEdit,
   type BulletKind,
   type BulletQuery,
   type NewBullet,
+  type SkippedEdit,
 } from "./bullet-store.ts";
 import { errorMessage } from "./config.ts";
 import { localUserId } from "./identity.ts";
@@ -181,6 +183,11 @@ type ConsolidationRecord =
       sent: number[];
       decided: { id: number; state: "accepted" | "rejected"; reason: string }[];
       verdicts: { id: number; verdict: "confirmed" | "cleared" }[];
+      edits: BulletEdit[];
+      /** The local date the edits stamp their bullets with. */
+      today: string;
+      /** The bullets the run checked against the code: each one no applied edit archived is restamped. */
+      due: ReadonlySet<number>;
     })
   | (RunBase & { outcome: "rejected" | "retry" | "stopped"; sent: number[] })
   | (RunBase & { outcome: "conflict" });
@@ -241,7 +248,7 @@ export interface Memory {
   importBullets(bullets: NewBullet[]): number;
   /** Records each project as linked, as a digest's links are, with the time of the call. */
   addLinks(links: { name: string; id: string }[]): void;
-  recordConsolidation(run: ConsolidationRecord): void;
+  recordConsolidation(run: ConsolidationRecord): SkippedEdit[];
   /** The daily pass: see store-upkeep's `dailyUpkeep`. */
   maintain(nowMs?: number): { snapshot: string; deleted: number } | null;
   close(): void;

@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import type * as sqlite from "node:sqlite";
+import { applyBulletEdits, type SkippedEdit } from "./bullet-store.ts";
 import { STAMPED_DATE } from "./bullets.ts";
 import type { DigestInput, Memory, NewObservation, Position, SessionKey } from "./memory.ts";
 import { one, position } from "./memory-read.ts";
@@ -165,37 +166,64 @@ export function putVectors(
   });
 }
 
+/**
+ * An ok run's writes: its bullet edits, then its proposal decisions, an accepted one held back when
+ * its edit never landed (a duplicate-live edit already holds the text), and its stale verdicts.
+ */
+function applyOkRun(
+  db: sqlite.DatabaseSync,
+  run: Extract<Parameters<Memory["recordConsolidation"]>[0], { outcome: "ok" }>,
+  now: number,
+): SkippedEdit[] {
+  const skipped = applyBulletEdits(db, run.edits, {
+    today: run.today,
+    head: run.head ?? null,
+    due: run.due,
+    kinds: ["project_convention", "memory"],
+  });
+  const unlanded = new Set(
+    skipped.flatMap(({ edit, cause }) =>
+      edit.op !== "remove" && edit.proposal !== null && cause !== "duplicate-live"
+        ? [edit.proposal]
+        : [],
+    ),
+  );
+  const decide = db.prepare(
+    "UPDATE proposals SET state = ?, reason = ?, decided_at = ? WHERE id = ? AND state = 'pending'",
+  );
+  for (const d of run.decided) {
+    if (d.state !== "accepted" || !unlanded.has(d.id)) decide.run(d.state, d.reason, now, d.id);
+  }
+  const confirm = db.prepare(
+    "UPDATE observations SET stale_reviewed = 1 WHERE id = ? AND stale_at IS NOT NULL",
+  );
+  const clear = db.prepare(
+    "UPDATE observations SET stale_at = NULL, stale_reason = NULL, stale_reviewed = 0 WHERE id = ?",
+  );
+  for (const v of run.verdicts) (v.verdict === "confirmed" ? confirm : clear).run(v.id);
+  return skipped;
+}
+
 export function recordConsolidation(
   db: sqlite.DatabaseSync,
   run: Parameters<Memory["recordConsolidation"]>[0],
-): void {
-  transaction(db, () => {
+): SkippedEdit[] {
+  return transaction(db, () => {
     const now = Date.now();
     db.prepare(
       "INSERT INTO consolidations (started_at, finished_at, outcome, model, cost_usd, head) VALUES (?, ?, ?, ?, ?, ?)",
     ).run(run.startedMs, now, run.outcome, run.model, run.costUsd, run.head ?? null);
-    if (run.outcome === "conflict") return;
+    if (run.outcome === "conflict") return [];
     const attempt = db.prepare(
       "UPDATE proposals SET attempts = attempts + 1 WHERE id = ? AND state = 'pending'",
     );
     for (const id of run.sent) attempt.run(id);
-    if (run.outcome === "ok") {
-      const decide = db.prepare(
-        "UPDATE proposals SET state = ?, reason = ?, decided_at = ? WHERE id = ? AND state = 'pending'",
-      );
-      for (const d of run.decided) decide.run(d.state, d.reason, now, d.id);
-      const confirm = db.prepare(
-        "UPDATE observations SET stale_reviewed = 1 WHERE id = ? AND stale_at IS NOT NULL",
-      );
-      const clear = db.prepare(
-        "UPDATE observations SET stale_at = NULL, stale_reason = NULL, stale_reviewed = 0 WHERE id = ?",
-      );
-      for (const v of run.verdicts) (v.verdict === "confirmed" ? confirm : clear).run(v.id);
-    }
+    const skipped = run.outcome === "ok" ? applyOkRun(db, run, now) : [];
     const expire = db.prepare(
       "UPDATE proposals SET state = 'expired', decided_at = ? WHERE id = ? AND state = 'pending' AND attempts >= ?",
     );
     for (const id of run.sent) expire.run(now, id, MAX_ATTEMPTS);
+    return skipped;
   });
 }
 

@@ -659,6 +659,9 @@ describe("consolidation work", () => {
     const t = Date.now() - 0.25;
     memory.recordConsolidation({
       outcome: "ok",
+      edits: [],
+      today: "2026-01-01",
+      due: new Set(),
       startedMs: t,
       model: "m",
       costUsd: 0.003,
@@ -693,16 +696,206 @@ describe("consolidation work", () => {
     expect(work.lastStartMs).toBe(t);
   });
 
+  describe("bullet edits", () => {
+    const HEAD = "0123456789abcdef0123";
+    const ok = {
+      outcome: "ok" as const,
+      model: "m",
+      costUsd: 0,
+      head: HEAD,
+      sent: [] as number[],
+      decided: [] as { id: number; state: "accepted" | "rejected"; reason: string }[],
+      verdicts: [] as { id: number; verdict: "confirmed" | "cleared" }[],
+      today: "2026-05-05",
+    };
+    const bullet = (kind: "project_convention" | "memory", text: string) => ({
+      kind,
+      text,
+      checkedDate: "2026-01-02",
+      checkedSha: null,
+    });
+    /** A writable store holding live bullets 1 (convention "A"), 2 (memory "B") and 3 (memory "C"). */
+    function withBullets(): Memory {
+      const memory = writable();
+      memory.importBullets([
+        bullet("project_convention", "A"),
+        bullet("memory", "B"),
+        bullet("memory", "C"),
+      ]);
+      return memory;
+    }
+
+    test("an ok record's edits run as replaces and removes, then adds, then the due bullets' restamp", () => {
+      const memory = withBullets();
+      const skipped = memory.recordConsolidation({
+        ...ok,
+        startedMs: Date.now(),
+        due: new Set([1, 2]),
+        edits: [
+          { op: "replace", id: 2, text: "B2", reason: "r", proposal: null },
+          { op: "remove", id: 3, reason: "gone" },
+          { op: "remove", id: 3, reason: "again" },
+          { op: "remove", id: 99, reason: "x" },
+          { op: "add", kind: "memory", text: "A", proposal: null },
+          { op: "add", kind: "memory", text: "D", proposal: null },
+          { op: "replace", id: 1, text: "a", reason: "same", proposal: null },
+        ],
+      });
+      expect(skipped).toEqual([
+        { edit: { op: "remove", id: 3, reason: "again" }, cause: "dead" },
+        { edit: { op: "remove", id: 99, reason: "x" }, cause: "dead" },
+        {
+          edit: { op: "replace", id: 1, text: "a", reason: "same", proposal: null },
+          cause: "duplicate-live",
+        },
+        {
+          edit: { op: "add", kind: "memory", text: "A", proposal: null },
+          cause: "duplicate-live",
+        },
+      ]);
+      const live = memory.liveBullets();
+      expect(live.map((b) => [b.id, b.text])).toEqual([
+        [1, "A"],
+        [4, "B2"],
+        [5, "D"],
+      ]);
+      expect(live[0]).toMatchObject({ checkedDate: "2026-05-05", checkedSha: "0123456789ab" });
+      expect(live[1]).toMatchObject({
+        kind: "memory",
+        checkedDate: "2026-05-05",
+        checkedSha: "0123456789ab",
+        proposalId: null,
+      });
+      expect(memory.bulletsById([2])[0]!.archived).toEqual({
+        reason: "r",
+        replacedBy: 4,
+        atMs: expect.any(Number),
+      });
+      expect(memory.bulletsById([3])[0]!.archived).toMatchObject({ reason: "gone" });
+
+      const again = memory.recordConsolidation({
+        ...ok,
+        startedMs: Date.now() + 1,
+        due: new Set(),
+        edits: [{ op: "add", kind: "memory", text: "C", proposal: null }],
+      });
+      expect(again.map((s) => s.cause)).toEqual(["duplicate-archived"]);
+    });
+  });
+
+  describe("proposals settled by their edits", () => {
+    const base = {
+      outcome: "ok" as const,
+      model: "m",
+      costUsd: 0,
+      verdicts: [],
+      today: "2026-05-05",
+      due: new Set<number>(),
+    };
+
+    test("a failing edit rolls back the other edits, the verdicts and the run record", async () => {
+      const { memory, p1, s1 } = await seeded();
+      const before = {
+        runs: memory.consolidationRows({ beforeId: null, limit: 10 }),
+        stale: memory.pending(20).stale,
+        live: memory.liveBullets(),
+      };
+      expect(() =>
+        memory.recordConsolidation({
+          ...base,
+          startedMs: 1000,
+          sent: [p1],
+          decided: [{ id: p1, state: "accepted", reason: "r" }],
+          verdicts: [{ id: s1, verdict: "confirmed" }],
+          edits: [
+            { op: "add", kind: "memory", text: "Fine", proposal: p1 },
+            { op: "add", kind: "user_preference", text: "P", proposal: null },
+          ],
+        }),
+      ).toThrow();
+      expect(memory.consolidationRows({ beforeId: null, limit: 10 })).toEqual(before.runs);
+      expect(memory.pending(20).stale).toEqual(before.stale);
+      expect(memory.liveBullets()).toEqual(before.live);
+
+      // The failed run counted no attempt: p1 survives two counted runs and expires on the third.
+      const sendP1 = (startedMs: number) =>
+        memory.recordConsolidation({ ...base, startedMs, sent: [p1], decided: [], edits: [] });
+      sendP1(2000);
+      sendP1(3000);
+      expect(memory.pending(20).proposals.map((p) => p.id)).toContain(p1);
+      sendP1(4000);
+      expect(memory.pending(20).proposals.map((p) => p.id)).not.toContain(p1);
+    });
+
+    test("an accepted verdict waits for its edit: skipped as dead, limit or duplicate-archived keeps it pending, duplicate-live decides it", async () => {
+      const { memory, p1, p2, p3 } = await seeded();
+      memory.importBullets([
+        { kind: "memory", text: "Live", checkedDate: "2026-01-02", checkedSha: null },
+      ]);
+      const accepted = [p1, p2, p3].map((id) => ({ id, state: "accepted" as const, reason: "r" }));
+      const skipped = memory.recordConsolidation({
+        ...base,
+        startedMs: 1000,
+        sent: [p1, p2, p3],
+        decided: accepted,
+        head: "a".repeat(40),
+        edits: [
+          { op: "add", kind: "memory", text: "X", proposal: p1 },
+          { op: "replace", id: 99, text: "Y", reason: "r", proposal: p2 },
+          { op: "add", kind: "memory", text: "live", proposal: p3 },
+        ],
+      });
+      expect(skipped.map((s) => s.cause)).toEqual(["dead", "duplicate-live"]);
+      expect(memory.pending(20).proposals.map((p) => p.id)).toEqual([p2]);
+      const states = Object.fromEntries(
+        memory.proposalRows({ state: null, beforeId: null, limit: 10 }).map((r) => [r.id, r.state]),
+      );
+      expect(states).toEqual({ [p1]: "accepted", [p2]: "pending", [p3]: "accepted" });
+      expect(memory.liveBullets().find((b) => b.text === "X")?.proposalId).toBe(p1);
+
+      // The run counted one attempt against p2: two more counted runs expire it, not one.
+      const sendP2 = (startedMs: number) =>
+        memory.recordConsolidation({ ...base, startedMs, sent: [p2], decided: [], edits: [] });
+      sendP2(2000);
+      expect(memory.pending(20).proposals.map((p) => p.id)).toEqual([p2]);
+      sendP2(3000);
+      expect(memory.pending(20).proposals).toEqual([]);
+    });
+  });
+
   test("the last ok run's commit is the newest ok run's, whatever runs came after or before", async () => {
     const { memory } = await seeded();
     const base = { model: "m", costUsd: 0, sent: [], decided: [], verdicts: [] };
     const A = "a".repeat(40);
     const B = "b".repeat(40);
-    memory.recordConsolidation({ ...base, outcome: "ok", startedMs: 3000, head: B });
-    memory.recordConsolidation({ ...base, outcome: "ok", startedMs: 1000, head: A });
+    memory.recordConsolidation({
+      ...base,
+      outcome: "ok",
+      edits: [],
+      today: "2026-01-01",
+      due: new Set(),
+      startedMs: 3000,
+      head: B,
+    });
+    memory.recordConsolidation({
+      ...base,
+      outcome: "ok",
+      edits: [],
+      today: "2026-01-01",
+      due: new Set(),
+      startedMs: 1000,
+      head: A,
+    });
     memory.recordConsolidation({ ...base, outcome: "retry", startedMs: 4000, head: A });
     expect(memory.pending(20)).toMatchObject({ lastOkMs: 3000, lastOkHead: B, lastStartMs: 4000 });
-    memory.recordConsolidation({ ...base, outcome: "ok", startedMs: 5000 });
+    memory.recordConsolidation({
+      ...base,
+      outcome: "ok",
+      edits: [],
+      today: "2026-01-01",
+      due: new Set(),
+      startedMs: 5000,
+    });
     expect(memory.pending(20)).toMatchObject({ lastOkMs: 5000, lastOkHead: null });
   });
 
@@ -733,6 +926,9 @@ describe("consolidation work", () => {
         ...base,
         startedMs: ++started,
         outcome: "ok",
+        edits: [],
+        today: "2026-01-01",
+        due: new Set(),
         sent,
         decided,
         verdicts: [],
@@ -769,6 +965,9 @@ describe("consolidation work", () => {
     chain(memory)({ costUsd: 0.002 });
     memory.recordConsolidation({
       outcome: "ok",
+      edits: [],
+      today: "2026-01-01",
+      due: new Set(),
       startedMs: t,
       model: "m",
       costUsd: 0.003,

@@ -882,6 +882,9 @@ describe("curation view", () => {
     withWritable(root, (memory) => {
       memory.recordConsolidation({
         outcome: "ok",
+        edits: [],
+        today: "2026-01-01",
+        due: new Set(),
         startedMs: 1,
         model: "m",
         costUsd: 0,
@@ -971,6 +974,9 @@ describe("curation view", () => {
     withWritable(root, (memory) => {
       memory.recordConsolidation({
         outcome: "ok",
+        edits: [],
+        today: "2026-01-01",
+        due: new Set(),
         startedMs: 5,
         model: "m",
         costUsd: 0,
@@ -1153,6 +1159,9 @@ describe("activity", () => {
       if (q === undefined || p === undefined) throw new Error("expected two proposals");
       memory.recordConsolidation({
         outcome: "ok",
+        edits: [],
+        today: "2026-01-01",
+        due: new Set(),
         startedMs: Date.now(),
         model: "m",
         costUsd: 0.003,

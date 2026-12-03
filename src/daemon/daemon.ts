@@ -22,7 +22,6 @@ import {
 import { GRAPH_READ_BUSY_MS, openCodeDb, pendingCount } from "../hooks/lib/code-db.ts";
 import { identityDue } from "../hooks/lib/identity.ts";
 import { renamesDue } from "../hooks/lib/renames.ts";
-import { CEREBRUM_FILE } from "../hooks/lib/cerebrum-files.ts";
 import { trySteal } from "../hooks/lib/lock.ts";
 import { readStoreSync } from "../hooks/lib/memory.ts";
 import { installedStores } from "../hooks/lib/registry.ts";
@@ -378,12 +377,11 @@ function hasPending(root: string): boolean {
 /**
  * Where a project's consolidation stands when no digest is coming: "due" when its store holds a pending
  * proposal or an unreviewed stale flag and no run started within `everyMs`, "waiting" inside that window,
- * null when nothing waits, digests are off, or the project has no cerebrum to edit.
+ * null when nothing waits or digests are off.
  */
 function upkeepState(root: string, everyMs: number, now: number): "due" | "waiting" | null {
   const crankDir = path.join(root, CRANK_DIR);
-  if (!loadConfig(crankDir).digest || !fs.existsSync(path.join(crankDir, CEREBRUM_FILE)))
-    return null;
+  if (!loadConfig(crankDir).digest) return null;
   const read = readStoreSync(root, (memory) => memory.pending(1));
   if (read.status !== "open") return null;
   const { proposals, stale, lastStartMs } = read.value;

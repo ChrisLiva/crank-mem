@@ -6,8 +6,8 @@ import { debugEvent } from "./debug.ts";
 // The memory files under .crank/: their names, cerebrum's size limits, and the
 // backup helpers that find crank-mem's own copies of them.
 
-// Consolidation skips an add that would cross either limit (cerebrum-edit.ts →
-// applyEdits); removes and replaces are unbounded. The token limit sits beside
+// Consolidation skips an add that would cross either limit (bullet-store.ts →
+// applyBulletEdits); removes and replaces are unbounded. The token limit sits beside
 // the line limit to catch a file that stays under the line count by packing
 // paragraphs into a few very long bullets.
 export const PRUNE_LINE_LIMIT = 150;
@@ -15,8 +15,8 @@ export const PRUNE_TOKEN_LIMIT = 3000;
 
 export const BACKUPS_DIR = "backups";
 export const MANIFEST_FILE = "manifest.json";
-// backupCerebrum copies cerebrum.md here so an edit that cuts a load-bearing
-// entry can be undone. No manifest.json, so `uninstall --restore` never
+// Consolidation's old backups of cerebrum.md sit here, so an edit that cut a
+// load-bearing entry could be undone. No manifest.json, so `uninstall --restore` never
 // mistakes this dir for an init/upgrade backup (cli/backups.ts);
 // `uninstall --delete-crank` removes it by name.
 export const BACKUP_DIR = path.join(BACKUPS_DIR, "cerebrum");
@@ -76,11 +76,6 @@ export function backupText(dir: string, text: string | Buffer): string | null {
   }
 }
 
-/** Back up cerebrum.md into `<crankDir>/backups/cerebrum/`; null when the copy failed. */
-export function backupCerebrum(crankDir: string, text: string | Buffer): string | null {
-  return backupText(path.join(crankDir, BACKUP_DIR), text);
-}
-
 /**
  * Split a cerebrum at its first line starting `## `: `preamble` is every byte
  * before that line (the whole text when there is none), `body` the rest from it
@@ -113,19 +108,6 @@ const validId = (id: string): string | null => (isProjectId(id) ? id : null);
 /** Whether `id` survives a round trip through the links line: it holds no space and no `-->`. */
 export const linkable = (id: string): boolean => isProjectId(id) && !/\s|-->/.test(id);
 
-/**
- * `md` with its links line replaced by one naming `links`, or with none when `links` is empty. The
- * line closes the preamble; a text with no `## ` heading is returned as it is.
- */
-export function withLinksLine(md: string, links: { name: string; id: string }[]): string {
-  const { preamble, body } = splitPreamble(md);
-  if (body === null || (links.length === 0 && !LINKS_LINE.test(preamble))) return md;
-  const rest = preamble.replace(LINKS_LINE, "").trimEnd();
-  const line = links.map((l) => `${l.name}=${l.id}`).join(" ");
-  const parts = [rest, line && `<!-- links: ${line} -->`].filter(Boolean);
-  return parts.map((p) => `${p}\n\n`).join("") + body;
-}
-
 // The names an audit backup dir may hold: the audit skill's backup step
 // (skills/crank-mem-audit/SKILL.md) copies only cerebrum.md, and older audits
 // also copied journal.md and cerebrum-archive.md.
@@ -134,7 +116,7 @@ const AUDIT_BACKUP_FILES = new Set([CEREBRUM_FILE, JOURNAL_FILE, ARCHIVE_FILE]);
 /**
  * True for a .crank/backups/ dir the audit skill wrote: it holds only copies of
  * the memory files, so no manifest.json (init and upgrade backups), no
- * timestamped copies (backupCerebrum's backups/cerebrum/), and nothing another
+ * timestamped copies (consolidation's old backups in backups/cerebrum/), and nothing another
  * tool sharing .crank/ wrote. Never throws.
  */
 function isAuditBackup(dir: string): boolean {

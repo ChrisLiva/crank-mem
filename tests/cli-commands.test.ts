@@ -453,6 +453,9 @@ describe("stats: capture health", () => {
     try {
       opened.memory.recordConsolidation({
         outcome: "ok",
+        edits: [],
+        today: "2026-01-01",
+        due: new Set(),
         startedMs: Date.now(),
         model: "m",
         costUsd: 0.003,

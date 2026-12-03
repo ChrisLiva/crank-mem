@@ -1006,6 +1006,7 @@ describe("daemon upkeep", () => {
   function waitingProject(e: Env, digest = true): string {
     const root = digest ? digestProject({}, temps) : makeCrankProject();
     if (!digest) temps.push(root);
+    fs.rmSync(path.join(root, ".crank/cerebrum.md"));
     seedMemory(root, [], { proposals: [{ kind: "memory", bullet: "- **Lock**: retries." }] });
     withEnv({ CRANK_HOME: e.home }, () => registerProject(root));
     return root;

@@ -1,7 +1,10 @@
 import type * as sqlite from "node:sqlite";
+import { renderCerebrum } from "./bullets.ts";
+import { PRUNE_LINE_LIMIT, PRUNE_TOKEN_LIMIT } from "./cerebrum-files.ts";
 import { all, one } from "./memory-read.ts";
 import { contentTerms, dot, fuse, ftsQuery, LIST_DEPTH, OR_MIN_TERMS } from "./memory-search.ts";
 import { normalizedHash } from "./memory-write.ts";
+import { estimateProseTokens } from "./tokens.ts";
 import type { ProposalKind } from "./wire.ts";
 
 export type BulletKind = ProposalKind;
@@ -184,6 +187,150 @@ export function importBullets(
     inserted++;
   }
   return inserted;
+}
+
+export type BulletEdit =
+  | { op: "add"; kind: BulletKind; text: string; proposal: number | null }
+  | { op: "replace"; id: number; text: string; reason: string; proposal: number | null }
+  | { op: "remove"; id: number; reason: string };
+type SkipCause = "dead" | "limit" | "duplicate-live" | "duplicate-archived";
+export type SkippedEdit = { edit: BulletEdit; cause: SkipCause };
+
+type EditOpts = {
+  today: string;
+  head: string | null;
+  due: ReadonlySet<number>;
+  kinds: readonly BulletKind[];
+};
+
+/** One `applyBulletEdits` call's view of the bullets, kept current as its edits land. */
+class EditRun {
+  readonly skipped: SkippedEdit[] = [];
+  private readonly nowMs = Date.now();
+  private readonly db: sqlite.DatabaseSync;
+  private readonly opts: EditOpts;
+  private readonly sha: string | null;
+  private readonly live: Map<number, Bullet>;
+  // Each stored text's hash, true while its bullet is live.
+  private readonly hashes: Map<string, boolean>;
+
+  constructor(db: sqlite.DatabaseSync, opts: EditOpts) {
+    this.db = db;
+    this.opts = opts;
+    this.sha = opts.head === null ? null : opts.head.slice(0, 12);
+    this.live = new Map(liveBullets(db).map((b) => [b.id, b]));
+    this.hashes = new Map(
+      all(db, "SELECT text_hash, archived_at IS NULL AS live FROM bullets").map((r) => [
+        String(r.text_hash),
+        Number(r.live) === 1,
+      ]),
+    );
+  }
+
+  /** A replace or remove: skipped when its bullet is not live or, for a replace, its text is held already; else it archives the bullet. */
+  change(edit: Exclude<BulletEdit, { op: "add" }>): void {
+    const named = this.live.get(edit.id);
+    const cause =
+      named === undefined ? "dead" : edit.op === "replace" ? this.duplicate(edit.text) : null;
+    if (named === undefined || cause !== null) {
+      this.skipped.push({ edit, cause: cause ?? "dead" });
+      return;
+    }
+    this.archive(named, edit.reason);
+    if (edit.op === "replace") {
+      const id = this.insert(named.kind, edit.text, edit.proposal);
+      this.db.prepare("UPDATE bullets SET replaced_by = ? WHERE id = ?").run(id, named.id);
+    }
+  }
+
+  /** An add: skipped when its text is held already or would take the render past the limits; else it inserts a live bullet. */
+  add(edit: Extract<BulletEdit, { op: "add" }>): void {
+    const cause =
+      this.duplicate(edit.text) ?? (this.overLimit(edit.kind, edit.text) ? "limit" : null);
+    if (cause === null) this.insert(edit.kind, edit.text, edit.proposal);
+    else this.skipped.push({ edit, cause });
+  }
+
+  /** Stamps each due bullet still live with today and the run's commit; with no commit it changes nothing. */
+  restamp(): void {
+    if (this.sha === null) return;
+    const stamp = this.db.prepare(
+      "UPDATE bullets SET checked_date = ?, checked_sha = ? WHERE id = ?",
+    );
+    for (const id of this.opts.due) if (this.live.has(id)) stamp.run(this.opts.today, this.sha, id);
+  }
+
+  private duplicate(text: string): SkipCause | null {
+    const seen = this.hashes.get(normalizedHash(text));
+    return seen === undefined ? null : seen ? "duplicate-live" : "duplicate-archived";
+  }
+
+  private bulletOf(id: number, kind: BulletKind, text: string, proposal: number | null): Bullet {
+    return {
+      id,
+      kind,
+      text,
+      checkedDate: this.opts.today,
+      checkedSha: this.sha,
+      proposalId: proposal,
+      createdAtMs: this.nowMs,
+      archived: null,
+    };
+  }
+
+  private insert(kind: BulletKind, text: string, proposal: number | null): number {
+    const hash = normalizedHash(text);
+    const id = Number(
+      this.db
+        .prepare(
+          `INSERT INTO bullets (kind, text, text_hash, checked_date, checked_sha, proposal_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(kind, text, hash, this.opts.today, this.sha, proposal, this.nowMs).lastInsertRowid,
+    );
+    this.hashes.set(hash, true);
+    this.live.set(id, this.bulletOf(id, kind, text, proposal));
+    return id;
+  }
+
+  private archive(bullet: Bullet, reason: string): void {
+    this.db
+      .prepare("UPDATE bullets SET archived_at = ?, archived_reason = ? WHERE id = ?")
+      .run(this.nowMs, reason, bullet.id);
+    this.hashes.set(normalizedHash(bullet.text), false);
+    this.live.delete(bullet.id);
+  }
+
+  private overLimit(kind: BulletKind, text: string): boolean {
+    const render = renderCerebrum(
+      [...this.live.values(), this.bulletOf(0, kind, text, null)],
+      this.opts.kinds,
+    );
+    return (
+      render.split("\n").length > PRUNE_LINE_LIMIT ||
+      estimateProseTokens(render) > PRUNE_TOKEN_LIMIT
+    );
+  }
+}
+
+/**
+ * Applies `edits` in three passes and returns the ones it skipped, pass by pass in edit order: the
+ * replaces and removes, then the adds, then the restamp of the `due` bullets no applied edit archived.
+ * A bullet whose normalized text matches a live bullet's is a duplicate-live skip, one matching an
+ * archived bullet's a duplicate-archived skip. An add that takes the render of the live bullets (of
+ * `kinds`) past the cerebrum's line or token limit is a limit skip. It opens no transaction and
+ * catches nothing: a constraint error throws with the earlier edits written.
+ */
+export function applyBulletEdits(
+  db: sqlite.DatabaseSync,
+  edits: BulletEdit[],
+  opts: EditOpts,
+): SkippedEdit[] {
+  const run = new EditRun(db, opts);
+  for (const edit of edits) if (edit.op !== "add") run.change(edit);
+  for (const edit of edits) if (edit.op === "add") run.add(edit);
+  run.restamp();
+  return run.skipped;
 }
 
 /** The SQL that creates the bullet tables, with `kinds` as the values the `kind` column accepts. */

@@ -56,10 +56,19 @@ import { workspace } from "./workspace.ts";
 
 afterEach(cleanup);
 
-const CEREBRUM =
-  "# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n" +
-  "- **Lock retry**: `src/lock.ts` → `withLock` retries EEXIST for 2 seconds (2026-10-01)\n" +
-  "- **Scanner**: `src/scan.ts` → `walk` skips symlinks (2026-10-01)\n";
+/** The two bullets the first journey starts from, as `seedBullets` takes them. */
+const LOCK_BULLETS = [
+  {
+    kind: "memory" as const,
+    text: "**Lock retry**: `src/lock.ts` → `withLock` retries EEXIST for 2 seconds",
+    checkedDate: "2026-10-01",
+  },
+  {
+    kind: "memory" as const,
+    text: "**Scanner**: `src/scan.ts` → `walk` skips symlinks",
+    checkedDate: "2026-10-01",
+  },
+];
 
 /** The consolidation call's deny rules: the sensitive-file filter as `Read(<glob>)`, in the probed order (ADR 0011). */
 const DENY_SETTINGS = JSON.stringify({
@@ -153,7 +162,8 @@ describe("digest feeds consolidation", () => {
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/lock.ts"), "export const LOCK_RETRY_MS = 5000;\n");
     fs.writeFileSync(path.join(root, "src/scan.ts"), "export function walk() {}\n");
-    fs.writeFileSync(path.join(root, ".crank/cerebrum.md"), CEREBRUM);
+    fs.rmSync(path.join(root, ".crank/cerebrum.md"));
+    seedBullets(root, LOCK_BULLETS);
     git(root, "init", "-q");
     // Older than every bullet citing them, so no bullet is re-checked until step 4.
     gitCommitAt(root, "init", "2026-01-01T00:00:00Z");
@@ -268,7 +278,6 @@ describe("digest feeds consolidation", () => {
     const { home, fake, job } = j;
 
     const stdin = fake.calls()[0]!.stdin;
-    expect(stdin).toContain("[CEREBRUM]\n## Project Conventions\n\n## Memory\n\n- **Lock retry**");
     const lineB = stdin.indexOf(
       `\n#${b} discovery Lock writes are atomic: The index is written to a temp file and renamed.\n`,
     );
@@ -301,7 +310,7 @@ describe("digest feeds consolidation", () => {
     const calls = fake.calls();
     expect(calls.length).toBe(2);
     const [digestCall, call] = [calls[0]!, calls[1]!];
-    const req = consolidationRequest("", { proposals: [], stale: [] });
+    const req = consolidationRequest([], { proposals: [], stale: [] });
     const swapped: Record<string, string> = {
       "--tools": "Read,Grep,Glob",
       "--max-turns": "40",
@@ -324,18 +333,17 @@ describe("digest feeds consolidation", () => {
     const today = new Date().toISOString().slice(0, 10);
     const headNow = () => git(root, "rev-parse", "--short=12", "HEAD").trim();
     const head1 = headNow();
-    const cerebrum = path.join(root, ".crank/cerebrum.md");
-    const scanner = "- **Scanner**: `src/scan.ts` → `walk` skips symlinks (2026-10-01)\n";
-    const afterStep1 = CEREBRUM.replace(
-      scanner,
-      `${scanner}- **Lock constant**: \`src/lock.ts\` → \`LOCK_RETRY_MS\` holds the retry window (${today} @${head1})\n`,
-    );
-    expect(fs.readFileSync(cerebrum, "utf8")).toBe(afterStep1);
-    const backups = path.join(root, ".crank/backups/cerebrum");
-    const backupFiles = () => fs.readdirSync(backups);
-    expect(backupFiles().length).toBe(1);
-    expect(fs.readFileSync(path.join(backups, backupFiles()[0]!), "utf8")).toBe(CEREBRUM);
-    expect(fs.existsSync(path.join(root, ".crank/cerebrum-archive.md"))).toBe(false);
+    const getLines = (...handles: string[]) =>
+      runCli(root, ["get", ...handles], { TZ: "UTC" })
+        .stdout.trimEnd()
+        .split("\n");
+    const constant = [
+      `#b3 ${today} memory **Lock constant**: \`src/lock.ts\` → \`LOCK_RETRY_MS\` holds the retry window`,
+      `checked: ${today} @${head1}`,
+      "from: proposal 1",
+    ];
+    expect(getLines("b3")).toEqual(constant);
+    expect(getLines("b1", "b2").filter((l) => l.startsWith("archived:"))).toEqual([]);
 
     // The deny rules match the sensitive-file filter.
     const deny: string[] = JSON.parse(flagValue(call.argv, "--settings")).permissions.deny;
@@ -362,8 +370,7 @@ describe("digest feeds consolidation", () => {
     expect(rerun(j, 10_000, {}, ["--consolidate-every-ms", "1"]).status).toBe(0);
     expect(fake.calls().length).toBe(5);
     expect(statsOf()).toContain("\n  proposals:        0\n");
-    expect(fs.readFileSync(cerebrum, "utf8")).toBe(afterStep1);
-    expect(backupFiles().length).toBe(1);
+    expect(getLines("b3")).toEqual(constant);
 
     // Step 3b: nothing waits, so only the digest runs.
     appendRecords(j.transcript, laterRecords("s3b").records);
@@ -402,29 +409,19 @@ describe("digest feeds consolidation", () => {
     expect(step4Stats).toContain("\n  stale:            1\n");
     expect(search(root, "Lock writes")).toContain(`#${b} `);
     expect(search(root, "Lock retry")).not.toContain(`#${a} `);
-    expect(fs.readFileSync(path.join(root, ".crank/cerebrum-archive.md"), "utf8")).toBe(
-      "# Cerebrum archive\n\n" +
-        "- **Lock retry**: `src/lock.ts` → `withLock` retries EEXIST for 2 seconds (2026-10-01)\n" +
-        `  - archived ${today}: retry is 5 s now\n` +
-        "- **Scanner**: `src/scan.ts` → `walk` skips symlinks (2026-10-01)\n" +
-        `  - archived ${today}: scanner rewritten\n`,
-    );
-    const memoryBullets = fs
-      .readFileSync(cerebrum, "utf8")
-      .split("## Memory\n")[1]!
-      .split("\n")
-      .filter((l) => l.startsWith("- "));
-    // The replaced bullet and the rechecked bullet the model left alone both carry the run's commit.
+    expect(getLines("b1").slice(2)).toEqual([
+      `archived: ${today} retry is 5 s now`,
+      "replaced by: #b4",
+    ]);
+    expect(getLines("b2").slice(2)).toEqual([`archived: ${today} scanner rewritten`]);
+    // The replacement and the rechecked bullet the model left alone both carry the run's commit.
     const head4 = headNow();
     expect(head4).not.toBe(head1);
-    expect(memoryBullets).toEqual([
-      `- **Lock retry**: \`src/lock.ts\` → \`withLock\` retries EEXIST for 5 seconds (${today} @${head4})`,
-      `- **Lock constant**: \`src/lock.ts\` → \`LOCK_RETRY_MS\` holds the retry window (${today} @${head4})`,
+    expect(getLines("b4").slice(0, 2)).toEqual([
+      `#b4 ${today} memory **Lock retry**: \`src/lock.ts\` → \`withLock\` retries EEXIST for 5 seconds`,
+      `checked: ${today} @${head4}`,
     ]);
-    expect(git(root, "status", "--short", "--", ".crank/cerebrum.md")).toBe(
-      " M .crank/cerebrum.md\n",
-    );
-    expect(git(root, "diff", "--cached", "--name-only")).toBe("");
+    expect(getLines("b3")[1]).toBe(`checked: ${today} @${head4}`);
     expect(git(root, "rev-list", "--count", "HEAD")).toBe("2\n");
   }, 90_000);
 });
@@ -438,12 +435,14 @@ describe("bullets whose cited files changed", () => {
     gitCommitAt(root, "init", "2025-12-01T00:00:00Z");
     commitLaterChange(root, "src/a.ts");
     buildGraph(root);
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n" +
-        "- **A**: `src/a.ts` → `a` holds one (2026-01-01)\n" +
-        "- **Gone**: `src/gone.ts` → `g` was removed (2026-11-04)\n",
-    );
+    seedBullets(root, [
+      { kind: "memory", text: "**A**: `src/a.ts` → `a` holds one", checkedDate: "2026-01-01" },
+      {
+        kind: "memory",
+        text: "**Gone**: `src/gone.ts` → `g` was removed",
+        checkedDate: "2026-11-04",
+      },
+    ]);
     const transcript =
       userRecord("c-0", "2026-01-02T00:00:00.000Z", "check the a module ".repeat(120)) + "\n";
     const scenarios = [
@@ -474,7 +473,6 @@ describe("bullets whose cited files changed", () => {
 describe("consolidation stamps and reads commits", () => {
   const EMPTY = { edits: [], proposals: [], stale: [] };
   const TEXT = "**A**: `src/a.ts` → `a` holds one";
-  const BULLET = `- ${TEXT}`;
 
   /** A project whose `src/a.ts` a commit changed after the bullet's date, so the bullet is due at the first run. */
   function dueProject(): string {
@@ -485,20 +483,14 @@ describe("consolidation stamps and reads commits", () => {
     gitCommitAt(root, "init", "2025-12-01T00:00:00Z");
     commitLaterChange(root, "src/a.ts");
     buildGraph(root);
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      `# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n${BULLET} (2026-01-01)\n`,
-    );
+    seedBullets(root, [{ kind: "memory", text: TEXT, checkedDate: "2026-01-01" }]);
     return root;
   }
 
   const transcript =
     userRecord("c-0", "2026-01-02T00:00:00.000Z", "check the a module ".repeat(120)) + "\n";
-  const bulletsOf = (root: string) =>
-    fs
-      .readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8")
-      .split("\n")
-      .filter((l) => l.startsWith("- "));
+  const checkedOf = (root: string, handle = "b1") =>
+    /^checked: (.*)$/m.exec(runCli(root, ["get", handle], { TZ: "UTC" }).stdout)?.[1];
   const requestBullets = (stdin: string) => stdin.split("\n").filter((l) => l.startsWith("[B"));
 
   test("a rechecked bullet the model leaves alone gets the run's commit, and a rename of its citation makes it due again", () => {
@@ -521,7 +513,7 @@ describe("consolidation stamps and reads commits", () => {
     const today = new Date().toISOString().slice(0, 10);
     const headNow = () => git(root, "rev-parse", "--short=12", "HEAD").trim();
     const head1 = headNow();
-    expect(bulletsOf(root)).toEqual([`${BULLET} (${today} @${head1})`]);
+    expect(checkedOf(root)).toBe(`${today} @${head1}`);
 
     // Nothing changed since the ok run's commit, so the bullet is not due.
     appendRecords(j.transcript, laterRecords("s2").records);
@@ -537,8 +529,23 @@ describe("consolidation stamps and reads commits", () => {
     const calls = j.fake.calls();
     expect(calls.length).toBe(5);
     expect(requestBullets(calls[4]!.stdin)).toEqual([`[B1] RECHECK ${TEXT} (${today} @${head1})`]);
-    expect(bulletsOf(root)).toEqual([`${BULLET} (${today} @${headNow()})`]);
+    expect(checkedOf(root)).toBe(`${today} @${headNow()}`);
     expect(headNow()).not.toBe(head1);
+  }, 30_000);
+
+  test("outside a git repo a due bullet keeps its checked line after an ok run with no edit", () => {
+    const root = digestProject({}, temps);
+    const gone = "**G**: `src/gone.ts` → `g` was removed";
+    seedBullets(root, [{ kind: "memory", text: gone, checkedDate: "2026-01-01" }]);
+    const j = journey(root, [{ lines: okStreamOf(digestOf([])) }, { lines: okStreamOf(EMPTY) }], {
+      transcript,
+    });
+    expect(j.job.status).toBe(0);
+    expect(requestBullets(j.fake.calls()[1]!.stdin)).toEqual([`[B1] RECHECK ${gone} (2026-01-01)`]);
+    expect(runCli(root, ["stats"], { CRANK_HOME: j.home }).stdout).toMatch(
+      /^  consolidation:    .*\(ok\)$/m,
+    );
+    expect(checkedOf(root)).toBe("2026-01-01");
   }, 30_000);
 
   test("a store with no head on its ok run rechecks only the bullets whose file a later commit changed", () => {
@@ -552,13 +559,11 @@ describe("consolidation stamps and reads commits", () => {
     commitFileAt(root, "src/b.ts", "2026-01-10T00:00:00Z");
     buildGraph(root);
     // Both bullets postdate the change to b.ts, so each bullet's own anchor would leave both clean.
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n" +
-        "- **A**: `src/a.ts` → `a` holds one (2026-01-20)\n" +
-        "- **B**: `src/b.ts` → `b` holds two (2026-01-20)\n",
-    );
     writeV4Store(root, Date.parse("2026-01-05T00:00:00Z"));
+    seedBullets(root, [
+      { kind: "memory", text: "**A**: `src/a.ts` → `a` holds one", checkedDate: "2026-01-20" },
+      { kind: "memory", text: "**B**: `src/b.ts` → `b` holds two", checkedDate: "2026-01-20" },
+    ]);
 
     const scenarios = [
       { lines: okStreamOf(digestOf([])) },
@@ -587,10 +592,10 @@ function changeHomeFile(root: string): void {
 }
 
 describe("bullets citing linked projects", () => {
-  const linkedWorkspace = (bullet: string) => {
+  const linkedWorkspace = (text: string) => {
     const ws = workspace();
     seedMemory(ws.H, [], { links: ["payments-api"] });
-    fs.appendFileSync(path.join(ws.H, ".crank/cerebrum.md"), `${bullet}\n`);
+    seedBullets(ws.H, [{ kind: "memory", text, checkedDate: "2020-01-01" }]);
     return ws;
   };
   const scenarios = () => [
@@ -599,7 +604,7 @@ describe("bullets citing linked projects", () => {
   ];
 
   test("a bullet citing only linked projects is never due", () => {
-    const ws = linkedWorkspace("- **Pay**: see `payments-api/src/a.ts` (2020-01-01).");
+    const ws = linkedWorkspace("**Pay**: see `payments-api/src/a.ts`.");
     const indexed = runHook(
       "src/hooks/session-start.ts",
       JSON.stringify(claudeSessionStart(ws.payments)),
@@ -611,9 +616,7 @@ describe("bullets citing linked projects", () => {
     expect(j.job.status).toBe(0);
     expect(j.fake.calls().length).toBe(1);
 
-    const mixed = linkedWorkspace(
-      "- **Mixed**: `src/h.ts` and `payments-api/src/a.ts` (2020-01-01).",
-    );
+    const mixed = linkedWorkspace("**Mixed**: `src/h.ts` and `payments-api/src/a.ts`.");
     changeHomeFile(mixed.H);
     const start = runHook(
       "src/hooks/session-start.ts",
@@ -628,70 +631,16 @@ describe("bullets citing linked projects", () => {
   }, 30_000);
 });
 
-describe("cerebrum links line", () => {
-  const ID = "0123456789abcdef0123456789abcdef01234567";
-  const scenario = [
-    { lines: okStream(SAMPLE_DIGEST) },
-    {
-      lines: okStreamOf({
-        edits: [{ op: "add", heading: "Memory", bullet: "**Added**: new" }],
-        proposals: [],
-        stale: [],
-      }),
-    },
-  ];
-  const run = (ws: ReturnType<typeof workspace>) => {
-    const start = runHook(
-      "src/hooks/session-start.ts",
-      JSON.stringify(claudeSessionStart(ws.H)),
-      ws.H,
-      { CRANK_HOME: ws.home },
-    );
-    expect(start.status).toBe(0);
-    expect(journey(ws.H, scenario, { home: ws.home }).job.status).toBe(0);
-    return fs.readFileSync(path.join(ws.H, ".crank/cerebrum.md"), "utf8");
-  };
-  const setup = (bullet: string) => {
-    const ws = workspace();
-    const config = path.join(ws.payments, ".crank/config.json");
-    const raw = JSON.parse(fs.readFileSync(config, "utf8"));
-    fs.writeFileSync(config, JSON.stringify({ ...raw, id: ID }));
-    seedMemory(ws.H, [], { links: ["payments-api"] });
-    fs.appendFileSync(path.join(ws.H, ".crank/cerebrum.md"), `${bullet}\n`);
-    changeHomeFile(ws.H);
-    return ws;
-  };
-  const mixed = "- **Mixed**: `src/h.ts` and `payments-api/src/a.ts` (2020-01-01).";
-
-  test("a written cerebrum names the linked projects its citations lead with", () => {
-    const ws = setup(mixed);
-    const id = JSON.parse(fs.readFileSync(path.join(ws.payments, ".crank/config.json"), "utf8")).id;
-    const md = run(ws);
-    expect(md).toContain("**Added**: new");
-    expect(md.split("## ")[0]).toBe(`# Cerebrum\n\n<!-- links: payments-api=${id} -->\n\n`);
-  }, 30_000);
-
-  test("a line naming no cited linked project is removed, and a project with no id stays off it", () => {
-    const ws = setup("- **Own**: `src/h.ts` (2020-01-01). `storefront/src/a.ts` too.");
-    const cerebrum = path.join(ws.H, ".crank/cerebrum.md");
-    const md = fs.readFileSync(cerebrum, "utf8");
-    fs.writeFileSync(
-      cerebrum,
-      md.replace("\n\n## ", `\n\n<!-- links: payments-api=${ID} -->\n\n## `),
-    );
-    seedMemory(ws.H, [], { links: ["payments-api", "storefront"] });
-    const next = run(ws);
-    expect(next).toContain("**Added**: new");
-    expect(next).not.toContain("<!-- links:");
-    expect(next.startsWith("# Cerebrum\n\n## Project Conventions")).toBe(true);
-  }, 30_000);
-});
-
 describe("consolidation edge outcomes", () => {
-  const B1 = "- **Plain**: the bullet cites no file (2026-10-01)";
-  const START = `# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n${B1}\n`;
+  type SeedBullet = Parameters<typeof seedBullets>[1][number];
+  const PLAIN: SeedBullet = {
+    kind: "memory",
+    text: "**Plain**: the bullet cites no file",
+    checkedDate: "2026-10-01",
+  };
   const P = "**P**: `src/p.ts` → `p`";
   const EVERY_MS_1 = ["--consolidate-every-ms", "1"];
+  const UTC = { TZ: "UTC" };
   const laterDigest = (): FakeScenario => ({ lines: okStreamOf(digestOf([])) });
   const addP = (proposalId = 1) =>
     okStreamOf({
@@ -700,18 +649,24 @@ describe("consolidation edge outcomes", () => {
       stale: [],
     });
 
-  /** The shared setup: `src/p.ts`, a cerebrum (none when null) whose one bullet cites no file, and row A reading `src/p.ts`. */
-  function project(cerebrum: string | null = START): { root: string; a: number; file: string } {
+  /** The shared setup: `src/p.ts`, no cerebrum.md, the seeded `bullets`, and row A reading `src/p.ts`; `git` also makes the project a repo with one commit. */
+  function project(
+    bullets: SeedBullet[] = [PLAIN],
+    opts: { git?: boolean } = {},
+  ): { root: string; a: number } {
     const root = digestProject({}, temps);
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/p.ts"), "export const p = 1;\n");
-    const file = path.join(root, ".crank/cerebrum.md");
-    if (cerebrum === null) fs.rmSync(file);
-    else fs.writeFileSync(file, cerebrum);
+    fs.rmSync(path.join(root, ".crank/cerebrum.md"));
+    if (opts.git) {
+      git(root, "init", "-q");
+      gitCommitAt(root, "init", "2026-01-01T00:00:00Z");
+    }
+    seedBullets(root, bullets);
     const [a] = seedMemory(root, [
       { title: "Probe row alpha", narrative: "Alpha reads p.", filesRead: ["src/p.ts"] },
     ]);
-    return { root, a: a!, file };
+    return { root, a: a! };
   }
 
   /** Seeds proposal P and A's stale flag, then the first job reads `src/p.ts`; `rest` holds every later `-p` call's scenario in order. */
@@ -749,73 +704,206 @@ describe("consolidation edge outcomes", () => {
   }
 
   const statsOf = (j: Journey) => runCli(j.root, ["stats"], { CRANK_HOME: j.home }).stdout;
-  const backupNames = (root: string) => {
-    const dir = path.join(root, ".crank/backups/cerebrum");
-    return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
-  };
+  const getOf = (root: string, ...handles: string[]) => runCli(root, ["get", ...handles], UTC);
+  const todayUtc = () => new Date().toISOString().slice(0, 10);
 
-  test("with no cerebrum.md, nothing is called or written", () => {
-    const { root, a, file } = project(null);
-    const j = run(root, a, [{ lines: addP() }]);
-    expect(j.fake.calls().length).toBe(1);
-    expect(fs.existsSync(file)).toBe(false);
-    expect(statsOf(j)).toContain("\n  proposals:        1\n");
-    expect(j.job.stderr).not.toContain("consolidation");
-  }, 30_000);
-
-  test("an add past the limits leaves its proposal pending", () => {
-    const full = "## Memory\n" + Array.from({ length: 148 }, (_, i) => `- b${i}\n`).join("") + "\n";
-    expect(full.split("\n").length - 1).toBe(150);
-    const { root, a, file } = project(full);
-    const j = run(root, a, [{ lines: addP() }]);
-    expect(j.fake.calls().length).toBe(2);
-    expect(fs.readFileSync(file, "utf8")).toBe(full);
-    expect(backupNames(root)).toEqual([]);
-    const stats = statsOf(j);
-    expect(stats).toContain("\n  proposals:        1\n");
-    expect(stats).toMatch(/^  consolidation:    .*\(ok\)$/m);
-  }, 30_000);
-
-  test("a cerebrum edited mid-run is left alone, and the next run sends the same work", async () => {
-    const { root, a, file } = project();
-    const wouldChange = okStreamOf({
-      edits: [
-        { op: "add", heading: "Memory", bullet: P, proposal: 1 },
-        { op: "remove", bullet_id: 1, reason: "gone" },
+  test("the request lists the live bullets by store id under both headings, whether or not a cerebrum.md exists", () => {
+    const { root, a } = project(
+      [
+        { kind: "project_convention", text: "**Style**: tabs" },
+        { kind: "memory", text: "**Old**: stale fact" },
+        { kind: "memory", text: "**Gone**: remove me" },
       ],
-      proposals: [{ id: 1, verdict: "accepted", reason: "r" }],
-      stale: [{ id: a, verdict: "confirmed" }],
+      { git: true },
+    );
+    const j = run(root, a, [{ lines: okStreamOf({ edits: [], proposals: [], stale: [] }) }]);
+    expect(j.fake.calls().length).toBe(2);
+    expect(j.fake.calls()[1]!.stdin).toStartWith(
+      "[CEREBRUM]\n## Project Conventions\n[B1] **Style**: tabs (2026-01-02)\n" +
+        "## Memory\n[B2] **Old**: stale fact (2026-01-02)\n[B3] **Gone**: remove me (2026-01-02)\n",
+    );
+    expect(fs.existsSync(path.join(root, ".crank/cerebrum.md"))).toBe(false);
+  }, 30_000);
+
+  const STORE_BULLETS: SeedBullet[] = [
+    { kind: "project_convention", text: "**Style**: tabs" },
+    { kind: "memory", text: "**Old**: stale fact" },
+    { kind: "memory", text: "**Gone**: remove me" },
+  ];
+  const THREE_PROPOSALS = (["a", "b", "c"] as const).map((x) => ({
+    kind: "memory" as const,
+    bullet: `**Proposal ${x}**: from a session`,
+  }));
+  const headOf = (root: string) => git(root, "rev-parse", "--short=12", "HEAD").trim();
+
+  test("an add's heading picks its kind, its text is one line without the marker, stamp or secret, and an unknown heading adds nothing", () => {
+    const { root, a } = project(STORE_BULLETS, { git: true });
+    const j = run(
+      root,
+      a,
+      [
+        {
+          lines: okStreamOf({
+            edits: [
+              {
+                op: "add",
+                heading: "MEMORY",
+                bullet: "- **New**: fresh\n  fact (2020-01-01 @deadbeef1)",
+                proposal: 1,
+              },
+              {
+                op: "add",
+                heading: " project conventions ",
+                bullet: `**Key**: ci uses ${TOKEN}`,
+                proposal: 2,
+              },
+              { op: "add", heading: "Gotchas", bullet: "**Lost**: nowhere", proposal: 3 },
+            ],
+            proposals: [1, 2, 3].map((id) => ({ id, verdict: "accepted", reason: "r" })),
+            stale: [],
+          }),
+        },
+      ],
+      { proposals: THREE_PROPOSALS, env: UTC },
+    );
+    const added = getOf(root, "b4").stdout.trimEnd().split("\n");
+    expect(added).toEqual([
+      `#b4 ${todayUtc()} memory **New**: fresh fact`,
+      `checked: ${todayUtc()} @${headOf(root)}`,
+      "from: proposal 1",
+    ]);
+    const keyed = getOf(root, "b5").stdout;
+    expect(keyed.split("\n")[0]).toBe(`#b5 ${todayUtc()} convention **Key**: ci uses [redacted]`);
+    expect(keyed).not.toContain(TOKEN);
+    expect(getOf(root, "b6").status).toBe(1);
+    expect(statsOf(j)).toContain("\n  proposals:        1\n");
+  }, 30_000);
+
+  test("a run adds, replaces and removes bullets as rows, and the next request lists what is live", () => {
+    const { root, a } = project(STORE_BULLETS, { git: true });
+    const reply = okStreamOf({
+      edits: [
+        {
+          op: "add",
+          heading: "MEMORY",
+          bullet: "- **New**: fresh\n  fact (2020-01-01 @deadbeef1)",
+          proposal: 1,
+        },
+        { op: "add", heading: "Gotchas", bullet: "**Lost**: nowhere", proposal: 3 },
+        {
+          op: "replace",
+          bullet_id: 2,
+          bullet: "**Old**: corrected fact",
+          reason: `was wrong, see ${TOKEN}`,
+          proposal: 2,
+        },
+        { op: "remove", bullet_id: 3, reason: "obsolete" },
+        { op: "remove", bullet_id: 99, reason: "no such" },
+      ],
+      proposals: [1, 2, 3].map((id) => ({ id, verdict: "accepted", reason: "r" })),
+      stale: [],
     });
     const j = run(
       root,
       a,
       [
-        { lines: wouldChange, hold: true },
+        { lines: reply },
         laterDigest(),
         { lines: okStreamOf({ edits: [], proposals: [], stale: [] }) },
       ],
-      { skipJob: true },
+      { proposals: THREE_PROPOSALS, env: UTC },
     );
-    const exited = spawnJob(j);
-    await waitFor(() => j.fake.calls().length === 2);
-    const hand = "# Cerebrum\n\n## Memory\n\n- **Edited**: by hand (2026-11-04)\n";
-    fs.writeFileSync(file, hand);
-    j.fake.release();
-    expect(await exited).toBe(0);
+    const day = todayUtc();
+    const head = headOf(root);
+    const lines = (...handles: string[]) =>
+      getOf(root, ...handles)
+        .stdout.trimEnd()
+        .split("\n");
+    expect(lines("b4")).toEqual([
+      `#b4 ${day} memory **Old**: corrected fact`,
+      `checked: ${day} @${head}`,
+      "from: proposal 2",
+    ]);
+    expect(lines("b5")).toEqual([
+      `#b5 ${day} memory **New**: fresh fact`,
+      `checked: ${day} @${head}`,
+      "from: proposal 1",
+    ]);
+    expect(lines("b2")).toEqual([
+      `#b2 ${day} memory **Old**: stale fact`,
+      "checked: 2026-01-02",
+      `archived: ${day} was wrong, see [redacted]`,
+      "replaced by: #b4",
+    ]);
+    expect(lines("b3")).toEqual([
+      `#b3 ${day} memory **Gone**: remove me`,
+      "checked: 2026-01-02",
+      `archived: ${day} obsolete`,
+    ]);
+    expect(runCli(root, ["search", "stale"], UTC).stdout).toBe("");
+    expect(runCli(root, ["search", "corrected"], UTC).stdout).toBe(
+      `#b4 ${day} memory **Old**: corrected fact\n`,
+    );
+    expect(statsOf(j)).toContain("\n  proposals:        1\n");
 
-    expect(fs.readFileSync(file, "utf8")).toBe(hand);
-    expect(fs.existsSync(path.join(root, ".crank/cerebrum-archive.md"))).toBe(false);
-    const stats = statsOf(j);
-    expect(stats).toMatch(/^  consolidation:    .*\(conflict\)$/m);
-    expect(stats).toContain("\n  proposals:        1\n");
-    expect(stats).toContain("\n  month cost:       $0.02 (list price)\n");
-
+    seedMemory(root, [], { proposals: [{ kind: "memory", bullet: "**P4**: another" }] });
     next(j, "c2");
-    const calls = j.fake.calls();
-    expect(calls.length).toBe(4);
-    expect(calls[3]!.stdin).toContain("\n[P1] (memory) ");
-    expect(calls[3]!.stdin).toContain(`\n[O${a}] Probe row alpha: `);
-  }, 30_000);
+    expect(j.fake.calls()[3]!.stdin).toStartWith(
+      "[CEREBRUM]\n## Project Conventions\n[B1] **Style**: tabs (2026-01-02)\n" +
+        `## Memory\n[B4] **Old**: corrected fact (${day} @${head})\n` +
+        `[B5] **New**: fresh fact (${day} @${head})\n`,
+    );
+    for (const gone of [
+      ".crank/cerebrum.md",
+      ".crank/cerebrum-archive.md",
+      ".crank/backups/cerebrum",
+    ])
+      expect(fs.existsSync(path.join(root, gone))).toBe(false);
+  }, 60_000);
+
+  describe("an add past the cerebrum's limits", () => {
+    /** `count` memory bullets of 1,190 characters each, distinct from one another. */
+    const longBullets = (count: number): SeedBullet[] =>
+      Array.from({ length: count }, (_, i) => ({
+        kind: "memory" as const,
+        text: `**L${i}**: `.padEnd(1190, "w"),
+      }));
+    const addsP = { lines: addP() };
+
+    test("is skipped at 150 lines, and its proposal stays pending", () => {
+      const filler = Array.from({ length: 148 }, (_, i) => ({
+        kind: "memory" as const,
+        text: `b${i}`,
+      }));
+      const { root, a } = project(filler);
+      const j = run(root, a, [addsP]);
+      expect(j.fake.calls().length).toBe(2);
+      expect(getOf(root, "b149").status).toBe(1);
+      const stats = statsOf(j);
+      expect(stats).toContain("\n  proposals:        1\n");
+      expect(stats).toMatch(/^  consolidation:    .*\(ok\)$/m);
+    }, 30_000);
+
+    test("is skipped at 3,000 tokens, and a smaller store takes the same add", () => {
+      const long = `**L9**: ${P}`.padEnd(1190, "w");
+      const reply = {
+        lines: okStreamOf({
+          edits: [{ op: "add", heading: "Memory", bullet: long, proposal: 1 }],
+          proposals: [{ id: 1, verdict: "accepted", reason: "r" }],
+          stale: [],
+        }),
+      };
+      const full = project(longBullets(9));
+      const j = run(full.root, full.a, [reply]);
+      expect(getOf(full.root, "b10").status).toBe(1);
+      expect(statsOf(j)).toContain("\n  proposals:        1\n");
+
+      const small = project(longBullets(1));
+      const k = run(small.root, small.a, [reply]);
+      expect(getOf(small.root, "b2").stdout).toContain(long);
+      expect(statsOf(k)).toContain("\n  proposals:        0\n");
+    }, 60_000);
+  });
 
   test("three runs that leave a proposal pending expire it, and it is never sent again", () => {
     const { root, a } = project();
@@ -852,12 +940,12 @@ describe("consolidation edge outcomes", () => {
   ] as const)(
     "a %s result applies nothing",
     (outcome, scenario) => {
-      const { root, a, file } = project();
+      const { root, a } = project();
       const j = run(root, a, [scenario]);
       expect(j.fake.calls().length).toBe(2);
       if (outcome === "stopped") expectStopped(j.home, "login");
-      expect(fs.readFileSync(file, "utf8")).toBe(START);
-      expect(backupNames(root)).toEqual([]);
+      expect(getOf(root, "b1").stdout).toContain(`${PLAIN.text}\nchecked: 2026-10-01\n`.trimEnd());
+      expect(getOf(root, "b2").status).toBe(1);
       const stats = statsOf(j);
       expect(stats).toMatch(new RegExp(`^  consolidation:    .*\\(${outcome}\\)$`, "m"));
       expect(stats).toContain("\n  proposals:        1\n");
@@ -865,49 +953,23 @@ describe("consolidation edge outcomes", () => {
     30_000,
   );
 
-  test("a failed backup writes nothing", () => {
-    const { root, a, file } = project();
-    const dir = path.join(root, ".crank/backups/cerebrum");
-    fs.mkdirSync(dir, { recursive: true });
-    fs.chmodSync(dir, 0o555);
-    try {
-      const j = run(root, a, [{ lines: addP() }]);
-      expect(fs.readFileSync(file, "utf8")).toBe(START);
-      const stats = statsOf(j);
-      expect(stats).toMatch(/^  consolidation:    .*\(retry\)$/m);
-      expect(stats).toContain("\n  proposals:        1\n");
-    } finally {
-      fs.chmodSync(dir, 0o755);
-    }
-  }, 30_000);
-
   test("a consolidation that throws prints one line and changes nothing else", () => {
-    const { root, a, file } = project(null);
-    fs.mkdirSync(file);
+    const { root, a } = project();
+    const mod = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+    const db = new mod.DatabaseSync(memoryPath(root));
+    db.exec(
+      "CREATE TRIGGER planted BEFORE INSERT ON consolidations BEGIN SELECT RAISE(ABORT, 'planted'); END",
+    );
+    db.close();
     const j = run(root, a, [{ lines: addP() }]);
-    const calls = j.fake.calls();
-    expect(calls.length).toBe(1);
-    expect(calls[0]!.stdin).not.toContain("[CEREBRUM]");
+    expect(j.fake.calls().length).toBe(2);
     const lines = j.job.stderr.split("\n").filter((l) => l.includes("consolidation"));
-    expect(lines.length).toBe(1);
+    expect(lines).toEqual(["crank-mem: consolidation skipped (planted)"]);
+    expect(getOf(root, "b2").status).toBe(1);
     const stats = statsOf(j);
     expect(stats).toContain("\n  consolidation:    never\n");
     expect(stats).toContain("\n  observations:     1\n");
-  }, 30_000);
-
-  test("the backup keeps the newest 5 copies", () => {
-    const { root, a, file } = project();
-    const dir = path.join(root, ".crank/backups/cerebrum");
-    fs.mkdirSync(dir, { recursive: true });
-    const planted = [1, 2, 3, 4, 5].map((d) => `2026-01-0${d}T00-00-00-000Z.md`);
-    planted.forEach((name, i) => fs.writeFileSync(path.join(dir, name), `old ${i + 1}`));
-    run(root, a, [{ lines: addP() }]);
-    expect(fs.readFileSync(file, "utf8")).not.toBe(START);
-    const names = backupNames(root);
-    expect(names.length).toBe(5);
-    expect(names.slice(0, 4)).toEqual(planted.slice(1));
-    expect(planted).not.toContain(names[4]!);
-    expect(fs.readFileSync(path.join(dir, names[4]!), "utf8")).toBe(START);
+    expect(stats).toContain("\n  proposals:        1\n");
   }, 30_000);
 
   test("each block sends the oldest 20, and a verdict for an unsent id is skipped", () => {
@@ -952,30 +1014,6 @@ describe("consolidation edge outcomes", () => {
     expect(stats).toContain("\n  proposals:        21\n");
     expect(stats).toContain("\n  stale:            21\n");
   }, 30_000);
-
-  test("an existing archive is appended to, never rewritten", () => {
-    const { root, a } = project();
-    const archive = path.join(root, ".crank/cerebrum-archive.md");
-    const planted =
-      "# Cerebrum archive\n\n- **Old**: archived earlier\n  - archived 2026-10-01: old\n";
-    fs.writeFileSync(archive, planted);
-    run(
-      root,
-      a,
-      [
-        {
-          lines: okStreamOf({
-            edits: [{ op: "remove", bullet_id: 1, reason: "gone" }],
-            proposals: [],
-            stale: [],
-          }),
-        },
-      ],
-      { env: { TZ: "UTC" } },
-    );
-    const today = new Date().toISOString().slice(0, 10);
-    expect(fs.readFileSync(archive, "utf8")).toBe(`${planted}${B1}\n  - archived ${today}: gone\n`);
-  }, 30_000);
 });
 
 describe("consolidation maintains preferences.md", () => {
@@ -995,16 +1033,19 @@ describe("consolidation maintains preferences.md", () => {
     return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
   };
   const stats = (j: Journey) => runCli(j.root, ["stats"], { CRANK_HOME: j.home }).stdout;
+  /** `get b<id>` of the project's store, which prints nothing but a note when the bullet does not exist. */
+  const bullet = (root: string, id: number) =>
+    runCli(root, ["get", `b${id}`], { TZ: "UTC" }).stdout.trimEnd();
 
-  /** A project whose cerebrum is `START`, with row A reading `src/p.ts`. */
+  /** A project holding one bullet that cites no file, with row A reading `src/p.ts`. */
   function project(): { root: string; a: number } {
     const root = digestProject({}, temps);
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/p.ts"), "export const p = 1;\n");
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n- **Plain**: the bullet cites no file (2026-10-01)\n",
-    );
+    fs.rmSync(path.join(root, ".crank/cerebrum.md"));
+    seedBullets(root, [
+      { kind: "memory", text: "**Plain**: the bullet cites no file", checkedDate: "2026-10-01" },
+    ]);
     const [a] = seedMemory(root, [
       { title: "Probe row alpha", narrative: "Alpha reads p.", filesRead: ["src/p.ts"] },
     ]);
@@ -1087,20 +1128,17 @@ describe("consolidation maintains preferences.md", () => {
     expect(fs.readFileSync(prefs, "utf8")).toBe(
       `${PLANTED}- ${TERSE} (${day})\n- ${TABS} (${day})\n`,
     );
-    const cerebrum = fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8");
-    expect(cerebrum).toContain(`- ${BRANCHES} (${day})`);
-    expect(cerebrum).not.toContain("Terse");
-    expect(cerebrum).not.toContain("Tabs");
+    expect(bullet(root, 2)).toContain(`convention ${BRANCHES}\nchecked: ${day}`);
+    expect(bullet(root, 3)).toBe("");
     const [backup] = prefsBackups(home);
     expect(prefsBackups(home).length).toBe(1);
     expect(fs.readFileSync(path.join(home, "backups/preferences", backup!), "utf8")).toBe(PLANTED);
     expect(stats(j)).toContain("\n  proposals:        0\n");
     expect(fs.existsSync(path.join(root, ".crank/preferences.md"))).toBe(false);
 
-    // Session start reads the stores, which consolidation does not yet write (Tasks 12 and 13), so
-    // they hold what it wrote to the files.
+    // Session start reads the preferences store, which consolidation does not yet write (Task 13), so it
+    // holds what consolidation wrote to the file.
     seedPreferences(home, [{ text: TERSE }, { text: TABS }]);
-    seedBullets(root, [{ kind: "project_convention", text: BRANCHES }]);
     const start = runHook(
       "src/hooks/session-start.ts",
       JSON.stringify(claudeSessionStart(root)),
@@ -1173,9 +1211,7 @@ describe("consolidation maintains preferences.md", () => {
     expect(fs.readFileSync(path.join(home, "preferences-archive.md"), "utf8")).toBe(
       `# Preferences archive\n\n- ${SECOND} (2026-11-02)\n  - archived ${day}: stale\n`,
     );
-    expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8")).toContain(
-      `- ${BRANCHES} (${day})`,
-    );
+    expect(bullet(root, 2)).toContain(`memory ${BRANCHES}\nchecked: ${day}`);
     expect(stats(j)).toContain("\n  proposals:        0\n");
   }, 30_000);
 
@@ -1242,9 +1278,7 @@ describe("consolidation maintains preferences.md", () => {
           ],
           { home },
         );
-        expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8")).toContain(
-          `- ${BRANCHES} (${today()})`,
-        );
+        expect(bullet(root, 2)).toContain(`memory ${BRANCHES}\nchecked: ${today()}`);
         const after = stats(j);
         expect(after).toMatch(/^  consolidation:    .*\(ok\)$/m);
         expect(after).toContain("\n  proposals:        1\n");
@@ -1299,7 +1333,7 @@ describe("consolidation maintains preferences.md", () => {
     expect(await exited).toBe(0);
 
     expect(fs.readFileSync(prefs, "utf8")).toBe(hand);
-    expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8")).toContain(BRANCHES);
+    expect(bullet(root, 2)).toContain(BRANCHES);
     expect(stats(j)).toContain("\n  proposals:        1\n");
   }, 30_000);
 });

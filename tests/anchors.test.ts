@@ -62,7 +62,7 @@ describe("durable memory anchors, stage 1", () => {
       { title: "Ledger fact", filesRead: ["src/a.ts"] },
     ]);
 
-    // A consolidation run in the first home writes the links line, as a user's own run would.
+    // A consolidation run in the first home adds the bullet to the store a clone copies.
     const bullet = `**Pay**: see \`${CITED}\`.`;
     const first = journey(
       ws.storefront,
@@ -97,8 +97,6 @@ describe("durable memory anchors, stage 1", () => {
     const payCrank = path.join(renamed, CRANK_DIR);
     saveConfig(payCrank, { ...loadConfig(payCrank), name: "billing" });
     registerClone(renamed, front.home);
-    // Session start reads the bullet from the store; the consolidation above still wrote it to the file.
-    seedBullets(front.root, [{ kind: "memory", text: bullet }]);
     const env = { CRANK_HOME: front.home, CLAUDECODE: "" };
 
     const read = runHook(
@@ -199,8 +197,9 @@ describe("durable memory anchors, stage 2", () => {
       { hooks: true },
     );
     expect(first.job.status).toBe(0);
-    const cerebrum = fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf8");
-    const stamp = /holds the ledger\. \((\d{4}-\d\d-\d\d) @([0-9a-f]{12})\)/.exec(cerebrum);
+    const stamp = /^checked: (\d{4}-\d\d-\d\d) @([0-9a-f]{12})$/m.exec(
+      runCli(root, ["get", "b1"]).stdout,
+    );
     expect(stamp?.[2]).toBe(anchor.slice(0, 12));
 
     // Another commit, so a depth-1 clone's boundary lies after the bullet's anchor.
@@ -239,10 +238,6 @@ describe("durable memory anchors, stage 2", () => {
       const made = secondClone(root, opts);
       stopDigests(made.home);
       fs.appendFileSync(path.join(made.root, ".git/info/exclude"), ".crank/\n");
-      // The consolidation above wrote the bullet to the first project's file; the clone reads its own store.
-      seedBullets(made.root, [
-        { kind: "memory", text: bullet, checkedDate: stamp![1]!, checkedSha: stamp![2]! },
-      ]);
       return made;
     };
 
@@ -272,10 +267,6 @@ describe("durable memory anchors, stage 2", () => {
     // A bullet a consolidation stamped at the rename commit and citing the new path reads modified
     // once the file has an uncommitted edit.
     const renamed = git(clone.root, "rev-parse", "HEAD").trim().slice(0, 12);
-    fs.appendFileSync(
-      path.join(clone.root, ".crank/cerebrum.md"),
-      `- **Ledger moved**: \`src/b.ts\` now holds it. (2026-11-30 @${renamed})\n`,
-    );
     seedBullets(clone.root, [
       {
         kind: "memory",

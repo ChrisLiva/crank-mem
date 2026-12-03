@@ -1,23 +1,18 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { Bullet, BulletEdit, BulletKind } from "../hooks/lib/bullet-store.ts";
+import { joinLines, KIND_HEADINGS, renderBullet, splitStamp } from "../hooks/lib/bullets.ts";
 import {
-  ARCHIVE_FILE,
-  CEREBRUM_FILE,
   PREFERENCES_ARCHIVE_FILE,
   PREFERENCES_BACKUP_DIR,
-  backupCerebrum,
   backupText,
-  cerebrumLinks,
-  linkable,
-  withLinksLine,
 } from "../hooks/lib/cerebrum-files.ts";
-import { citationCheck, fileCitations, type CitationCheck } from "../hooks/lib/citations.ts";
-import { CRANK_DIR, errorMessage } from "../hooks/lib/config.ts";
+import { citationCheck, type CitationCheck } from "../hooks/lib/citations.ts";
+import { errorMessage } from "../hooks/lib/config.ts";
 import { debugEvent } from "../hooks/lib/debug.ts";
 import { commitAtOrBefore, headCommit, UNCAPPED } from "../hooks/lib/git-changes.ts";
-import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { localDate, type Memory, type PendingWork } from "../hooks/lib/memory.ts";
-import { linkedProjects, projectRefOf, projectResolver } from "../hooks/lib/registry.ts";
+import { linkedProjects } from "../hooks/lib/registry.ts";
 import { crankHome, preferencesFile, writeTextAtomic } from "../hooks/lib/user-state.ts";
 import type { ConsolidationOutcome } from "../hooks/lib/wire.ts";
 import { applyEdits, numberBullets, type CerebrumEdit } from "./cerebrum-edit.ts";
@@ -26,7 +21,7 @@ import { askClaude, type ModelRequest } from "./gateway.ts";
 import { redact } from "./redact.ts";
 
 // After a digest: a model with read-only tools over the project checks the
-// pending proposals and stale flags against the code and edits cerebrum.md.
+// pending proposals and stale flags against the code and edits the project's bullets.
 
 /** The least time between two consolidation runs in one project. */
 export const CONSOLIDATE_EVERY_MS = 2 * 3_600_000;
@@ -34,7 +29,6 @@ export const CONSOLIDATE_EVERY_MS = 2 * 3_600_000;
 /** Pending proposals, and pending flags, sent per run. */
 const PENDING_LIMIT = 20;
 
-const ARCHIVE_HEADER = "# Cerebrum archive\n\n";
 const PREFERENCES_ARCHIVE_HEADER = "# Preferences archive\n\n";
 
 /** The heading an edit names to land in the user's preferences.md instead of the cerebrum. */
@@ -50,6 +44,8 @@ Keep the file within 150 lines and 3,000 tokens, about 12,000 characters. When i
 Each bullet is one telegram-style line of about 200 characters at most, starts with a short bold subject, and cites code by backticked repo path and symbol. A project_convention proposal goes under the project conventions heading.
 A preference about the user themselves, not this project, goes in preferences.md: accept its proposal with an add under the heading "${USER_HEADING.toLowerCase()}", or merge it into the [U<n>] it extends with a replace that names user_bullet_id; either one must name its proposal, and an edit to preferences.md with no proposal is dropped. Remove a [U<n>] with user_bullet_id, which needs no proposal. A proposal's kind is a first guess: the heading of the edit that accepts it decides which file it lands in. Name a [B<n>] bullet with bullet_id and a [U<n>] bullet with user_bullet_id, never both. Preferences cite no code and need no check against it; keep them to one line each.
 Return a verdict for every proposal and flag, and only the edits you are sure of.`;
+
+const KINDS: readonly BulletKind[] = ["user_preference", "project_convention", "memory"];
 
 const EDIT_OPS = ["add", "replace", "remove"] as const;
 const PROPOSAL_VERDICTS = ["accepted", "rejected"] as const;
@@ -123,8 +119,8 @@ type Consolidation = {
 const block = (title: string, lines: string[]) =>
   lines.length === 0 ? "" : `[${title}]\n${lines.join("\n")}\n`;
 
-/** `md`'s headings and its bullets as `[<prefix><id>] text` lines, `due` ones marked RECHECK. */
-function numberedLines(md: string, prefix: string, due: ReadonlySet<number> = new Set()): string[] {
+/** `md`'s headings and its bullets as `[<prefix><id>] text` lines. */
+function numberedLines(md: string, prefix: string): string[] {
   const { headings, bullets } = numberBullets(md);
   const lines: string[] = [];
   let next = 0;
@@ -132,10 +128,20 @@ function numberedLines(md: string, prefix: string, due: ReadonlySet<number> = ne
     lines.push(`## ${heading}`);
     for (; next < bullets.length && bullets[next]!.heading === heading; next++) {
       const { id, text } = bullets[next]!;
-      lines.push(`[${prefix}${id}] ${due.has(id) ? "RECHECK " : ""}${text}`);
+      lines.push(`[${prefix}${id}] ${text}`);
     }
   }
   return lines;
+}
+
+/** The project's live bullets as the cerebrum block's lines: both kinds' headings, each followed by its `[B<id>]` bullets, `due` ones marked RECHECK. */
+function bulletLines(bullets: Bullet[], due: ReadonlySet<number>): string[] {
+  return (["project_convention", "memory"] as const).flatMap((kind) => [
+    `## ${KIND_HEADINGS[kind]}`,
+    ...bullets
+      .filter((b) => b.kind === kind)
+      .map((b) => `[B${b.id}] ${due.has(b.id) ? "RECHECK " : ""}${renderBullet(b).slice(2)}`),
+  ]);
 }
 
 /** `text` with the user preferences heading its bullets and adds sit under; a missing file starts as `# Preferences`. */
@@ -144,16 +150,16 @@ function withUserHeading(text: string): string {
   return text === "" ? `# Preferences\n\n## ${USER_HEADING}\n` : `## ${USER_HEADING}\n${text}`;
 }
 
-/** The request for the cerebrum `md` and the user's preferences `prefsMd`, which already carries its heading (none when "" or unreadable). */
+/** The request for the project's live `bullets` and the user's preferences `prefsMd`, which already carries its heading (none when "" or unreadable). */
 export function consolidationRequest(
-  md: string,
+  bullets: Bullet[],
   work: Pick<PendingWork, "proposals" | "stale">,
-  due = new Set<number>(),
+  due: ReadonlySet<number> = new Set(),
   prefsMd = "",
 ): ModelRequest<Consolidation> {
   const userLines = numberedLines(prefsMd, "U");
   const input = [
-    block("CEREBRUM", numberedLines(md, "B", due)),
+    block("CEREBRUM", bulletLines(bullets, due)),
     block("USER PREFERENCES", userLines.some((l) => l.startsWith("[U")) ? userLines : []),
     block(
       "PROPOSALS",
@@ -181,8 +187,30 @@ const isUserEdit = (e: OutputEdit): boolean =>
 const isBareUserWrite = (e: OutputEdit): boolean =>
   e.proposal === undefined && e.op !== "remove" && isUserEdit(e);
 
-/** The output edit as `applyEdits` takes it, or null when it lacks a field its op needs, names both kinds of bullet or names an unsent proposal. */
-function narrow(e: OutputEdit, sent: Set<number>): CerebrumEdit | null {
+/** The output edit as the bullet store takes it, or null when it lacks a field its op needs, names an unsent proposal or a heading no kind has, or leaves no text. */
+function narrow(e: OutputEdit, sent: Set<number>): BulletEdit | null {
+  if (e.proposal !== undefined && !sent.has(e.proposal)) return null;
+  const proposal = e.proposal ?? null;
+  const text = e.bullet === undefined ? "" : bulletText(e.bullet);
+  if (e.op === "add") {
+    const heading = e.heading?.trim().toLowerCase();
+    const kind = KINDS.find((k) => KIND_HEADINGS[k].toLowerCase() === heading);
+    return kind !== undefined && text !== "" ? { op: "add", kind, text, proposal } : null;
+  }
+  if (e.bullet_id === undefined || e.reason === undefined) return null;
+  const reason = redact(e.reason);
+  if (e.op === "remove") return { op: "remove", id: e.bullet_id, reason };
+  return text === "" ? null : { op: "replace", id: e.bullet_id, text, reason, proposal };
+}
+
+/** The model's bullet as stored text: one line, without its leading `- `, its trailing stamp or any secret. */
+function bulletText(bullet: string): string {
+  const line = joinLines(bullet);
+  return redact(splitStamp(line.startsWith("- ") ? line.slice(2) : line).text);
+}
+
+/** The output edit as `applyEdits` takes it for the preferences file, or null when it lacks a field its op needs, names both kinds of bullet or names an unsent proposal. */
+function narrowFileEdit(e: OutputEdit, sent: Set<number>): CerebrumEdit | null {
   if (e.proposal !== undefined && !sent.has(e.proposal)) return null;
   const proposal = e.proposal ?? null;
   if (e.op === "add") {
@@ -205,15 +233,15 @@ function narrow(e: OutputEdit, sent: Set<number>): CerebrumEdit | null {
  * `check` ignores citations of linked projects: the run cannot read outside the project (ADR 0016).
  */
 function dueBullets(
-  md: string,
+  bullets: Bullet[],
   base: string | null,
   firstRun: boolean,
   check: CitationCheck,
 ): Set<number> {
   const due = new Set<number>();
-  for (const { id, text } of numberBullets(md).bullets) {
-    const { missing, modified, moved } = check.status(text, base);
-    if (modified.length > 0 || moved.length > 0 || (missing.length > 0 && firstRun)) due.add(id);
+  for (const b of bullets) {
+    const { missing, modified, moved } = check.status(renderBullet(b), base);
+    if (modified.length > 0 || moved.length > 0 || (missing.length > 0 && firstRun)) due.add(b.id);
   }
   return due;
 }
@@ -221,81 +249,53 @@ function dueBullets(
 /** The result of applying one file's edits. */
 type Applied = { md: string; archived: string[] };
 
+/** The edit for the preferences file or for the project's bullets, null when it does not narrow; a bare write to the preferences never does. */
+function narrowEdit(
+  e: OutputEdit,
+  sent: Set<number>,
+): { file: true; edit: CerebrumEdit } | { file: false; edit: BulletEdit } | null {
+  if (!isUserEdit(e)) {
+    const edit = narrow(e, sent);
+    return edit && { file: false, edit };
+  }
+  const edit = isBareUserWrite(e) ? null : narrowFileEdit(e, sent);
+  return edit && { file: true, edit };
+}
+
 /**
- * Apply the output edits that narrow to `CerebrumEdit`s, then restamp the `due` bullets none of
- * them names. The edits for the user's preferences (`prefsMd`, with its heading ensured) go to
- * `applyEdits` apart from the cerebrum's, with no commit to stamp and nothing due. `failed` holds
- * the proposals an edit named but could not land: it did not narrow, or `applyEdits` skipped it;
- * `userProposals` holds those the preferences edits name, which fail when their file's write does.
+ * Narrow the output edits: those for the project's bullets become `BulletEdit`s, and those for the
+ * user's preferences (`prefsMd`, with its heading ensured) go to `applyEdits`, no commit to stamp
+ * and nothing due. `failed` holds the proposals an edit named but could not land: it did not narrow,
+ * or `applyEdits` skipped it; `userProposals` holds those the preferences edits name, which fail
+ * when their file's write does.
  */
 function applyOutputEdits(
-  md: string,
   prefsMd: string,
   output: OutputEdit[],
   sentProposals: Set<number>,
-  head: string | null,
-  due: ReadonlySet<number>,
-): { cerebrum: Applied; prefs: Applied; failed: Set<number>; userProposals: Set<number> } {
-  const edits: CerebrumEdit[] = [];
+): {
+  bulletEdits: BulletEdit[];
+  prefs: Applied;
+  failed: Set<number>;
+  userProposals: Set<number>;
+} {
+  const bulletEdits: BulletEdit[] = [];
   const userEdits: CerebrumEdit[] = [];
   const failed = new Set<number>();
   for (const e of output) {
-    const edit = isBareUserWrite(e) ? null : narrow(e, sentProposals);
-    if (edit) (isUserEdit(e) ? userEdits : edits).push(edit);
-    else if (e.op !== "remove" && e.proposal !== undefined) failed.add(e.proposal);
+    const edit = narrowEdit(e, sentProposals);
+    if (edit === null) {
+      if (e.op !== "remove" && e.proposal !== undefined) failed.add(e.proposal);
+    } else if (edit.file) userEdits.push(edit.edit);
+    else bulletEdits.push(edit.edit);
   }
-  const today = localDate(Date.now());
-  const cerebrum = applyEdits(md, edits, today, head, due);
-  const prefs = applyEdits(prefsMd, userEdits, today);
-  for (const e of [...cerebrum.skipped, ...prefs.skipped]) {
+  const prefs = applyEdits(prefsMd, userEdits, localDate(Date.now()));
+  for (const e of prefs.skipped)
     if (e.op !== "remove" && e.proposal !== null) failed.add(e.proposal);
-  }
   const userProposals = new Set(
     userEdits.flatMap((e) => (e.op !== "remove" && e.proposal !== null ? [e.proposal] : [])),
   );
-  return { cerebrum, prefs, failed, userProposals };
-}
-
-/**
- * `md` with its links line naming the projects its citations lead with, each by the name the
- * citation uses and the id its root's config holds. A name resolves when the store links it by
- * that name or the old line names it, through the registry; one whose root holds no id is left out.
- */
-function withLinks(md: string, memory: Memory): string {
-  const resolve = projectResolver();
-  const roots = new Map<string, string | null>();
-  for (const ref of [...memory.links(), ...cerebrumLinks(md)]) {
-    if (!roots.has(ref.name)) roots.set(ref.name, resolve(ref));
-  }
-  const heads = new Set<string>();
-  for (const rel of fileCitations(md)) if (rel.indexOf("/") > 0) heads.add(rel.split("/")[0]!);
-  const links: { name: string; id: string }[] = [];
-  for (const name of [...heads].sort(byCodeUnit)) {
-    const root = roots.get(name);
-    const id = root ? projectRefOf(root).id : null;
-    if (id !== null && linkable(id)) links.push({ name, id });
-  }
-  return withLinksLine(md, links);
-}
-
-/**
- * Back up `md`, replace it with `next` unless cerebrum changed since it was read, then append the
- * archived bullets. "retry" when the backup failed, "conflict" when cerebrum changed.
- */
-function writeCerebrum(
-  crankDir: string,
-  md: string,
-  next: string,
-  archived: string[],
-): "retry" | "conflict" | "written" {
-  if (backupCerebrum(crankDir, md) === null) return "retry";
-  if (!writeTextAtomic(path.join(crankDir, CEREBRUM_FILE), next, md)) return "conflict";
-  if (archived.length > 0) {
-    const archive = path.join(crankDir, ARCHIVE_FILE);
-    const head = fs.existsSync(archive) ? "" : ARCHIVE_HEADER;
-    fs.appendFileSync(archive, head + archived.map((a) => `${a}\n`).join(""));
-  }
-  return "written";
+  return { bulletEdits, prefs, failed, userProposals };
 }
 
 /**
@@ -350,18 +350,15 @@ function readPreferences(): string | null | undefined {
 
 /**
  * Review the project's pending proposals, stale flags and due bullets against its code, and apply
- * the checked edits to cerebrum.md. "not-due" when the project has no cerebrum, nothing waits, or
- * the last run started less than `everyMs` ago.
+ * the checked edits to its bullets. "not-due" when nothing waits or the last run started less than
+ * `everyMs` ago.
  */
 export async function consolidate(
   root: string,
   memory: Memory,
   opts: { everyMs: number; timeoutMs: number },
 ): Promise<ConsolidationOutcome | "not-due"> {
-  const crankDir = path.join(root, CRANK_DIR);
-  const file = path.join(crankDir, CEREBRUM_FILE);
-  if (!fs.existsSync(file)) return "not-due";
-  const md = fs.readFileSync(file, "utf8");
+  const bullets = memory.liveBullets();
   const work = memory.pending(PENDING_LIMIT);
   const head = headCommit(root);
   // One budget per call: its memo of git answers must not outlive the run.
@@ -372,14 +369,14 @@ export async function consolidate(
     work.lastOkMs === null
       ? null
       : (work.lastOkHead ?? commitAtOrBefore(root, work.lastOkMs, budget));
-  const due = dueBullets(md, base, work.lastOkMs === null, check);
+  const due = dueBullets(bullets, base, work.lastOkMs === null, check);
   if (work.proposals.length === 0 && work.stale.length === 0 && due.size === 0) return "not-due";
   if (work.lastStartMs !== null && Date.now() - work.lastStartMs < opts.everyMs) return "not-due";
 
   const startedMs = Date.now();
   const prefsOld = readPreferences();
   const prefsMd = withUserHeading(prefsOld ?? "");
-  const r = await askClaude(consolidationRequest(md, work, due, prefsMd), {
+  const r = await askClaude(consolidationRequest(bullets, work, due, prefsMd), {
     timeoutMs: opts.timeoutMs,
     project: root,
   });
@@ -397,32 +394,24 @@ export async function consolidate(
   }
 
   const sentStale = new Set(work.stale.map((s) => s.id));
-  const applied = applyOutputEdits(md, prefsMd, r.output.edits, sentProposals, head, due);
+  const applied = applyOutputEdits(prefsMd, r.output.edits, sentProposals);
   const { failed } = applied;
-  const next = applied.cerebrum.md === md ? md : withLinks(applied.cerebrum.md, memory);
-
-  const run = { startedMs, head, model: r.model, costUsd: r.costUsd };
-  if (next !== md) {
-    const written = writeCerebrum(crankDir, md, next, applied.cerebrum.archived);
-    if (written === "retry") {
-      memory.recordConsolidation({ ...run, outcome: "retry", sent: [...sentProposals] });
-      return "retry";
-    }
-    if (written === "conflict") {
-      memory.recordConsolidation({ ...run, outcome: "conflict" });
-      return "conflict";
-    }
-  }
-  // The cerebrum is written first: a preferences write that fails leaves only its own proposals pending.
+  // The preferences file is written first: a write that fails leaves only its own proposals pending.
   writeUserEdits(prefsOld, prefsMd, applied);
   memory.recordConsolidation({
-    ...run,
+    startedMs,
+    head,
+    model: r.model,
+    costUsd: r.costUsd,
     outcome: "ok",
     sent: [...sentProposals],
     decided: r.output.proposals
       .filter((p) => sentProposals.has(p.id) && !(p.verdict === "accepted" && failed.has(p.id)))
       .map((p) => ({ id: p.id, state: p.verdict, reason: redact(p.reason) })),
     verdicts: r.output.stale.filter((s) => sentStale.has(s.id)),
+    edits: applied.bulletEdits,
+    today: localDate(Date.now()),
+    due,
   });
   return "ok";
 }

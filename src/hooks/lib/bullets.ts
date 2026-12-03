@@ -85,7 +85,7 @@ export function parseBlocks(lines: string[]): Block[] {
   return blocks;
 }
 
-const KIND_HEADINGS: Record<BulletKind, string> = {
+export const KIND_HEADINGS: Record<BulletKind, string> = {
   user_preference: "User Preferences",
   project_convention: "Project Conventions",
   memory: "Memory",

@@ -613,12 +613,22 @@ function formatObservation(o: Observation, root: string): string {
   ].join("\n");
 }
 
+/** An archived bullet's `archived:` line and, when a replace archived it, the `replaced by:` line naming the new bullet. */
+function archivedLines(b: Bullet, archived: NonNullable<Bullet["archived"]>): string[] {
+  const prefix = b.kind === "user_preference" ? "u" : "b";
+  return [
+    `archived: ${localDate(archived.atMs)} ${archived.reason}`,
+    ...(archived.replacedBy === null ? [] : [`replaced by: #${prefix}${archived.replacedBy}`]),
+  ];
+}
+
 function formatBullet(b: Bullet, handle: string): string {
   const sha = b.checkedSha === null ? "" : ` @${b.checkedSha}`;
   return [
     formatBulletLine(b, handle),
     `checked: ${b.checkedDate}${sha}`,
     ...(b.proposalId === null ? [] : [`from: proposal ${b.proposalId}`]),
+    ...(b.archived === null ? [] : archivedLines(b, b.archived)),
   ].join("\n");
 }
 
