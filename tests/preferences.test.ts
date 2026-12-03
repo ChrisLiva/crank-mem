@@ -64,6 +64,16 @@ describe("get prints preferences", () => {
     );
   });
 
+  test("a second seed into an existing store adds a new id, and get prints both", () => {
+    const root = initedCopy();
+    const home = makeCrankHome();
+    expect(seedPreferences(home, [{ text: "Prefers tabs" }])).toEqual([1]);
+    expect(seedPreferences(home, [{ text: "Prefers dark mode" }])).toEqual([2]);
+    const run = runCli(root, ["get", "u1", "u2"], { CRANK_HOME: home });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toMatch(/^#u1 .* Prefers tabs\n.*\n\n#u2 .* Prefers dark mode\n/s);
+  });
+
   test("u handles mix with observation handles, the preferences block first when named first", () => {
     const root = initedCopy();
     const home = makeCrankHome();

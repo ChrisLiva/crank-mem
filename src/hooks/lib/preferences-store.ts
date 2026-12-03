@@ -70,9 +70,7 @@ export function readPreferencesSync<T>(
     };
   } catch (err) {
     // An open that fails reads as unreadable; `fn` throwing anything but a SQLite error is a bug.
-    if (db === null || (err as { code?: unknown } | null)?.code === "ERR_SQLITE_ERROR") {
-      return { status: "unreadable" };
-    }
+    if (db === null) return { status: "unreadable" };
     return unreadableOr(err);
   } finally {
     db?.close();
