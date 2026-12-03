@@ -1,5 +1,8 @@
 import * as path from "node:path";
+import type * as sqlite from "node:sqlite";
+import { readCodeDb } from "./code-db.ts";
 import { CRANK_DIR, loadConfig } from "./config.ts";
+import { commitAtOrBefore, type GitBudget } from "./git-changes.ts";
 import { byCodeUnit } from "./indexable.ts";
 import { readStoreSync, type MemoryReader } from "./memory.ts";
 import { projectName } from "./owner.ts";
@@ -9,6 +12,36 @@ import { installedStores, projectResolver } from "./registry.ts";
 // contract pairing also follows the stores that link back.
 
 type Project = { name: string; root: string };
+
+// How long a read of another project's code.db waits on a writer; every caller names a wait by
+// purpose and never passes milliseconds.
+const SHORT_WAIT_MS = 100;
+const LONG_WAIT_MS = 500;
+type OtherWait = "short" | "long";
+
+/** `readCodeDb` over another project's `code.db`, at the wait named. */
+export function readOtherCode<T>(
+  root: string,
+  fn: (db: sqlite.DatabaseSync | null) => T,
+  wait: OtherWait = "short",
+): T {
+  return readCodeDb(root, fn, wait === "short" ? SHORT_WAIT_MS : LONG_WAIT_MS);
+}
+
+/**
+ * The commit a citation anchors at: a stored commit anchors only in the repo it came from, so a
+ * citation into another project, or a home citation with no stored commit, takes the commit its
+ * latest date falls on in that project's repo. Null when no budget or date allows asking git.
+ */
+export function anchorIn(
+  at: { home: string; root: string; sha: string | null; endMs: number | null },
+  budget: GitBudget | null,
+): string | null {
+  return (
+    (at.root === at.home ? at.sha : null) ??
+    (budget && at.endMs !== null ? commitAtOrBefore(at.root, at.endMs, budget) : null)
+  );
+}
 
 /**
  * The store's linked projects (`Memory` → `links`) that resolve to an installed root, each root once, by its

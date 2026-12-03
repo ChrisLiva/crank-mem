@@ -2,8 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { bulletSha, ISO_DATE } from "./bullets.ts";
 import { readCodeDb } from "./code-db.ts";
-import { changesSince, commitAtOrBefore, type GitBudget } from "./git-changes.ts";
-import { linkedProjectsOf, linkRoots } from "./linked.ts";
+import { changesSince, type GitBudget } from "./git-changes.ts";
+import { anchorIn, linkedProjectsOf, linkRoots, readOtherCode } from "./linked.ts";
 
 /** The linked projects a checker may consult. */
 type Links = () => { name: string; root: string }[];
@@ -29,11 +29,12 @@ interface Placement {
   named(name: string): string[];
 }
 
-function placement(root: string): Placement {
+function placement(root: string, other = false): Placement {
+  const read = other ? readOtherCode : readCodeDb;
   let known: { paths: Set<string>; byName: Map<string, string[]> } | undefined;
   const load = () =>
     (known ??= (() => {
-      const rows = readCodeDb(root, (db) =>
+      const rows = read(root, (db) =>
         db ? (db.prepare("SELECT path FROM files").all() as { path: string }[]) : [],
       );
       return { paths: new Set(rows.map((r) => r.path)), byName: basenameIndex(rows) };
@@ -65,7 +66,7 @@ function linkedPlacements(links: Links, home: string): LinkedPlacements {
       storedRoot(name) ?? (roots ??= new Map(links().map((p) => [p.name, p.root]))).get(name),
     at: (root) => {
       let linked = placements.get(root);
-      if (!linked) placements.set(root, (linked = placement(root)));
+      if (!linked) placements.set(root, (linked = placement(root, true)));
       return linked;
     },
   };
@@ -90,21 +91,19 @@ function linkedPlacements(links: Links, home: string): LinkedPlacements {
  * falls on in the linked repo.
  */
 export function citationCheck(
-  home: { root: string },
+  home: { root: string; other?: boolean },
   budget: GitBudget | null,
   linked: { resolve: Links } | { ignore: Links } = { resolve: () => linkedProjectsOf(home.root) },
 ): CitationCheck {
   const resolve = "resolve" in linked;
   const placements = linkedPlacements(resolve ? linked.resolve : linked.ignore, home.root);
-  const own = placement(home.root);
+  const own = placement(home.root, home.other);
   return {
     status(text, base) {
       const sha = base ?? bulletSha(text);
       const endMs = latestDateEnd(text);
       const changesIn = (root: string) => {
-        const anchor =
-          (root === home.root ? sha : null) ??
-          (budget && endMs !== null ? commitAtOrBefore(root, endMs, budget) : null);
+        const anchor = anchorIn({ home: home.root, root, sha, endMs }, budget);
         return budget && anchor ? changesSince(root, anchor, budget) : null;
       };
       const missing = new Set<string>();

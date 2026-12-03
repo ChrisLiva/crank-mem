@@ -1400,6 +1400,58 @@ describe("cross-repo memory", () => {
     }
   });
 
+  test("session start waits at most the short wait on a cited linked project's busy code.db", () => {
+    const ws = workspace();
+    seedMemory(ws.H, [], { links: ["payments-api"] });
+    sessionStart(ws, ws.payments);
+    seedBullets(ws.H, [{ kind: "memory", text: "**Linked**: see `payments-api/src/a.ts`." }]);
+    const timed = () => {
+      const t = performance.now();
+      sessionStart(ws, ws.H);
+      return performance.now() - t;
+    };
+    const unheld = timed();
+    const release = holdCodeDb(ws.payments, { exclusive: true });
+    try {
+      expect(timed() - unheld).toBeLessThan(600);
+    } finally {
+      release();
+    }
+  });
+
+  test("post-read waits at most the short wait on the read file's project's busy code.db", () => {
+    const ws = workspace();
+    sessionStart(ws, ws.payments);
+    seedMemory(ws.payments, [{ title: "Pay fact", filesRead: ["src/a.ts"] }]);
+    seedBullets(ws.payments, [{ kind: "memory", text: "**Pay**: see `src/a.ts`." }]);
+    const timed = (stem: string) => {
+      const t = performance.now();
+      const run = runHook(
+        "src/hooks/post-read.ts",
+        JSON.stringify(
+          claudePostRead(
+            ws.H,
+            path.join(ws.payments, "src/a.ts"),
+            `/u/.claude/projects/-proj/${stem}.jsonl`,
+          ),
+        ),
+        ws.H,
+        { CRANK_HOME: ws.home },
+      );
+      const elapsed = performance.now() - t;
+      expect(run.status).toBe(0);
+      expect(hookContext(run)).toContain("Excerpt of project `payments-api`'s cerebrum.");
+      return elapsed;
+    };
+    const unheld = timed("551be959");
+    const release = holdCodeDb(ws.payments, { exclusive: true });
+    try {
+      expect(timed("661be959") - unheld).toBeLessThan(800);
+    } finally {
+      release();
+    }
+  });
+
   test("search reads the stores this store links, never the stores that link it", () => {
     const ws = workspace();
     const title = "Zanzibar quokka ledger";
