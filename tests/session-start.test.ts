@@ -195,6 +195,28 @@ describe("the excerpt reads the stores (black-box)", () => {
     expect(ctx).not.toContain("cerebrum.md");
     expect(ctx).not.toContain("grep");
   });
+
+  test("a bullet checked later than rows stored after it ranks as newer", () => {
+    const { root, home } = seeded();
+    seedBullets(root, [
+      { kind: "memory", text: "Fresh fact", checkedDate: "2026-03-01" },
+      ...Array.from({ length: 8 }, (_, i) => ({ kind: "memory" as const, text: `Old fact ${i}` })),
+    ]);
+    const lines = injectIn(root, home).split("\n");
+    const shown = lines.slice(
+      lines.indexOf("### Memory") + 1,
+      lines.findIndex((l) => l.startsWith("### Not shown")),
+    );
+    expect(shown.slice(-2)).toEqual([
+      "- **Lock**: waits (2026-01-03)",
+      "- Fresh fact (2026-03-01)",
+    ]);
+    expect(lines.filter((l) => l.startsWith("- #b"))).toEqual([
+      "- #b4 Old fact 0",
+      "- #b5 Old fact 1",
+      "- #b6 Old fact 2",
+    ]);
+  });
 });
 
 describe("user preferences (black-box)", () => {
@@ -320,7 +342,7 @@ describe("cited files (black-box)", () => {
       `- **Fresh**: \`src/geometry.py\` is the entry. (2026-01-05 @${march})\n`,
     );
     expect(ctx).toContain("- **Keep**: `src/stable.py` is the entry. (2026-02-01)\n");
-    expect(ctx).toContain("- **Later**: `src/geometry.py` owns area. (2026-04-01)\n");
+    expect(ctx.split("\n")).toContain("- **Later**: `src/geometry.py` owns area. (2026-04-01)");
     expect(ctx).toContain("`nothere.py`. (2026-01-05)");
     expect(tagsOf(ctx).length).toBe(3);
   });

@@ -58,11 +58,12 @@ function toBullet(row: BulletRow): Bullet {
   };
 }
 
-/** The bullets not archived, by id. */
+/** The bullets not archived, oldest checked date first, then by id. */
 export function liveBullets(db: sqlite.DatabaseSync): Bullet[] {
-  return all(db, `SELECT ${BULLET_COLUMNS} FROM bullets WHERE archived_at IS NULL ORDER BY id`).map(
-    toBullet,
-  );
+  return all(
+    db,
+    `SELECT ${BULLET_COLUMNS} FROM bullets WHERE archived_at IS NULL ORDER BY checked_date, id`,
+  ).map(toBullet);
 }
 
 /** The live bullets with no vector for `model`, by id, at most `limit`. */

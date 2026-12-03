@@ -469,7 +469,8 @@ export function seedBullets(
     return memory
       .liveBullets()
       .map((b) => b.id)
-      .filter((id) => !before.has(id));
+      .filter((id) => !before.has(id))
+      .sort((a, b) => a - b);
   } finally {
     memory.close();
   }
@@ -504,7 +505,8 @@ export function seedPreferences(
     const after = readPreferencesSync((p) => p.liveBullets(), home);
     return (after.status === "open" ? after.value : [])
       .map((b) => b.id)
-      .filter((id) => !known.has(id));
+      .filter((id) => !known.has(id))
+      .sort((x, y) => x - y);
   } finally {
     opened.store.close();
   }
