@@ -754,7 +754,7 @@ db.close();
     expect(calls).toHaveLength(digested + 1);
     expect(calls.at(-1)!.stdin).toBe(
       digestRequest(later.text, SAMPLE_DIGEST.summary, {
-        cerebrum: "## Project Conventions\n\n## Memory",
+        cerebrum: null,
         projects: null,
         existing: [],
       }).input,

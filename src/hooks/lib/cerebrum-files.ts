@@ -49,7 +49,7 @@ export function fileStamp(): string {
  * before that line (the whole text when there is none), `body` the rest from it
  * on, or null when there is none.
  */
-export function splitPreamble(md: string): { preamble: string; body: string | null } {
+function splitPreamble(md: string): { preamble: string; body: string | null } {
   const cut = md.startsWith("## ") ? 0 : md.indexOf("\n## ") + 1;
   if (cut === 0 && !md.startsWith("## ")) return { preamble: md, body: null };
   return { preamble: md.slice(0, cut), body: md.slice(cut) };

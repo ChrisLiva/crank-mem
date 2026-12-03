@@ -6,7 +6,6 @@ import type { Bullet } from "./bullet-store.ts";
 import { citationCheck, type CitationCheck } from "./citations.ts";
 import { hookBudget, type GitBudget } from "./git-changes.ts";
 import { graphCounts, readCodeDb, type GraphCounts } from "./code-db.ts";
-import { CEREBRUM_FILE } from "./cerebrum-files.ts";
 import { debugEvent } from "./debug.ts";
 import { driftNote } from "./drift.ts";
 import { formatLine, readStoreSync, type StoreRead } from "./memory.ts";
@@ -522,15 +521,6 @@ export function subagentInjection(
       recallPointer: recall,
     },
   };
-}
-
-/** The one read of cerebrum.md; any read error reads as absent. */
-export function readCerebrum(crankDir: string): string | null {
-  try {
-    return fs.readFileSync(path.join(crankDir, CEREBRUM_FILE), "utf-8");
-  } catch {
-    return null;
-  }
 }
 
 /** The user's live preferences from `preferences.db`; a store that does not open holds none. */

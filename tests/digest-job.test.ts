@@ -25,6 +25,7 @@ import {
   readRecord,
   runCli,
   runHook,
+  seedBullets,
   seedMemory,
   spoolFiles,
   tempDir,
@@ -57,7 +58,7 @@ import {
   status500Stream,
 } from "./fixtures/claude-scenarios.ts";
 import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
-import { workspace } from "./workspace.ts";
+import { seedMarker, workspace } from "./workspace.ts";
 
 const EXPECTED = fs.readFileSync(
   path.join(REPO_ROOT, "tests/fixtures/transcript.expected.txt"),
@@ -66,13 +67,8 @@ const EXPECTED = fs.readFileSync(
 
 afterEach(cleanup);
 
-/** The digest context of a project whose cerebrum is the init template and whose store holds no history for the delta's files. */
-const TEMPLATE_CONTEXT = {
-  cerebrum: "## Project Conventions\n\n## Memory",
-  projects: null,
-  existing: [],
-};
-const TEMPLATE_CEREBRUM_BLOCK = "[CEREBRUM]\n## Project Conventions\n\n## Memory\n\n";
+/** The digest context of a project whose store holds no bullet and no history for the delta's files. */
+const BARE_CONTEXT = { cerebrum: null, projects: null, existing: [] };
 
 /** The saved transcript position of session s1, read through the Memory seam. */
 function savedPosition(root: string): Position | null {
@@ -91,7 +87,7 @@ describe("digest job (black-box)", () => {
     expect(spool).toEqual([]);
 
     const call = fake.calls()[0]!;
-    expect(call.stdin).toBe(TEMPLATE_CEREBRUM_BLOCK + "[TRANSCRIPT]\n" + EXPECTED);
+    expect(call.stdin).toBe("[TRANSCRIPT]\n" + EXPECTED);
     const longLines = EXPECTED.split("\n").filter((l) => l.length >= 20);
     expect(longLines.length).toBeGreaterThan(0);
     for (const arg of call.argv)
@@ -157,20 +153,29 @@ describe("digest job (black-box)", () => {
     expect(system(second)).toBe(system(call));
   }, 30_000);
 
-  test.each([
-    ["deleted", null],
-    ["without a ## heading", "# Cerebrum\n\nnotes\n"],
-  ])("a cerebrum %s leaves the [CEREBRUM] block out of the input", (_, text) => {
+  test("the [CEREBRUM] block is the store's live bullets under both headings", () => {
     const root = digestProject({}, temps);
-    const file = path.join(root, ".crank/cerebrum.md");
-    expect(fs.readFileSync(file, "utf8")).toBe(
-      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n",
-    );
-    if (text === null) fs.rmSync(file);
-    else fs.writeFileSync(file, text);
+    seedBullets(root, [
+      { kind: "project_convention", text: "**Style**: tabs" },
+      { kind: "memory", text: "**Lock**: waits" },
+    ]);
     const { fake, job } = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }]);
     expect(job.status).toBe(0);
-    expect(fake.calls()[0]!.stdin).toBe("[TRANSCRIPT]\n" + EXPECTED);
+    expect(fake.calls()[0]!.stdin).toBe(
+      "[CEREBRUM]\n## Project Conventions\n- **Style**: tabs (2026-01-02)\n## Memory\n- **Lock**: waits (2026-01-02)\n\n" +
+        "[TRANSCRIPT]\n" +
+        EXPECTED,
+    );
+  });
+
+  test("a store with no live bullet leaves the [CEREBRUM] block out, whatever a cerebrum.md holds", () => {
+    const root = digestProject({}, temps);
+    fs.writeFileSync(path.join(root, ".crank/cerebrum.md"), "## Memory\n- FILEMARKER\n");
+    const { fake, job } = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }]);
+    expect(job.status).toBe(0);
+    const stdin = fake.calls()[0]!.stdin;
+    expect(stdin).toBe("[TRANSCRIPT]\n" + EXPECTED);
+    expect(stdin).not.toContain("FILEMARKER");
   });
 
   test("a delta over MAX_DELTA_CHARS is digested in record-boundary parts across runs", () => {
@@ -183,12 +188,12 @@ describe("digest job (black-box)", () => {
     });
     expect(j.job.status).toBe(0);
     expect(j.fake.calls()[0]!.stdin).toBe(
-      digestRequest(`[USER]\n${words[0]}\n\n[USER]\n${words[1]}`, null, TEMPLATE_CONTEXT).input,
+      digestRequest(`[USER]\n${words[0]}\n\n[USER]\n${words[1]}`, null, BARE_CONTEXT).input,
     );
     expect(j.spool).toEqual(["s1.json"]);
     expect(rerun(j).status).toBe(0);
     expect(j.fake.calls()[1]!.stdin).toBe(
-      digestRequest(`[USER]\n${words[2]}`, SAMPLE_DIGEST.summary, TEMPLATE_CONTEXT).input,
+      digestRequest(`[USER]\n${words[2]}`, SAMPLE_DIGEST.summary, BARE_CONTEXT).input,
     );
     expect(spoolFiles(j.home)).toEqual([]);
 
@@ -197,7 +202,7 @@ describe("digest job (black-box)", () => {
     });
     expect(lone.job.status).toBe(0);
     const stdin = lone.fake.calls()[0]!.stdin;
-    expect(stdin.startsWith(TEMPLATE_CEREBRUM_BLOCK + "[TRANSCRIPT]\n[USER]\nten ten")).toBe(true);
+    expect(stdin.startsWith("[TRANSCRIPT]\n[USER]\nten ten")).toBe(true);
     expect(stdin.endsWith("...[50007 chars cut]")).toBe(true);
     expect(lone.spool).toEqual(["s1.json"]);
     expect(rerun(lone).status).toBe(0);
@@ -775,8 +780,8 @@ describe("digest context", () => {
     ];
     expect(expected.length).toBe(30);
     const stdin = fake.calls()[0]!.stdin;
-    expect(stdin).toContain(
-      "\n\n[EXISTING OBSERVATIONS]\n" + expected.join("\n") + "\n\n[TRANSCRIPT]\n",
+    expect(stdin).toStartWith(
+      "[EXISTING OBSERVATIONS]\n" + expected.join("\n") + "\n\n[TRANSCRIPT]\n",
     );
     for (const title of ["Env row", "Elsewhere row", "Stale f1 row"])
       expect(stdin).not.toContain(title);
@@ -836,6 +841,7 @@ describe("digest context across projects", () => {
   test("the prompt lists each installed project the transcript touches", () => {
     const ws = workspace();
     const { H, storefront, payments } = ws;
+    for (const root of [H, storefront, payments]) seedMarker(root);
     const [hid] = seedMemory(H, [
       { title: "Home row", narrative: "About home.", filesRead: ["src/h.ts"] },
       { title: "Clone row", narrative: "About clone.", filesRead: ["clones/u/x.ts"] },

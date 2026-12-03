@@ -2,15 +2,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs, positive } from "../cli/args.ts";
 import { COMMANDS } from "../cli/commands.ts";
-import { splitPreamble } from "../hooks/lib/cerebrum-files.ts";
 import { parseNamed } from "../cli/code-parse.ts";
+import { renderCerebrum } from "../hooks/lib/bullets.ts";
 import { anchoredSymbol, expandPaths } from "../hooks/lib/code-graph.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
 import { commitAtOrBefore, UNCAPPED } from "../hooks/lib/git-changes.ts";
 import { ownedPaths } from "../hooks/lib/hook-io.ts";
 import { isCommit, localUserId } from "../hooks/lib/identity.ts";
-import { readCerebrum } from "../hooks/lib/injection.ts";
 import {
   openStoreForWrite,
   readStore,
@@ -331,8 +330,8 @@ async function digestContext(
   memory: Memory,
   entry: Session,
 ): Promise<{ context: DigestContext; shown: Map<string, Shown> }> {
-  const md = readCerebrum(path.join(entry.projectRoot, CRANK_DIR));
-  const cerebrum = md === null ? null : (splitPreamble(md).body?.trimEnd() ?? null);
+  const bullets = memory.liveBullets();
+  const cerebrum = bullets.length === 0 ? null : renderCerebrum(bullets);
   const owned = ownedPaths(entry.cwd, entry.paths);
   const others = otherProjects(entry, owned);
   const projects =

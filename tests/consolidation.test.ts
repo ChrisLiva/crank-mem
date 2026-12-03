@@ -278,6 +278,9 @@ describe("digest feeds consolidation", () => {
     const { home, fake, job } = j;
 
     const stdin = fake.calls()[0]!.stdin;
+    expect(stdin).toContain(
+      "[CEREBRUM]\n## Project Conventions\n## Memory\n- **Lock retry**: `src/lock.ts` → `withLock` retries EEXIST for 2 seconds (2026-10-01)\n",
+    );
     const lineB = stdin.indexOf(
       `\n#${b} discovery Lock writes are atomic: The index is written to a temp file and renamed.\n`,
     );
