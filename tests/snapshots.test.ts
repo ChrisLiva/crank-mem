@@ -535,7 +535,7 @@ db.close();
 
     const run = runCli(root, ["restore-memory", `.crank/backups/memory/${v1[0]}`], env);
     expect(run.status).toBe(0);
-    expect(run.stdout.endsWith(`${MIGRATED_LINE}\n`)).toBe(true);
+    expect(run.stdout.split("\n")).toContain(MIGRATED_LINE);
     expect(runCli(root, ["get", "1", "2"], { ...env, ...UTC }).stdout).toBe(V1_GET);
 
     const other = project();
@@ -647,6 +647,64 @@ db.close();
     const stats = runCli(root, ["stats"], env).stdout;
     expect(stats).toContain("  proposals:        1\n");
     expect(stats).toMatch(/^  consolidation:    .* \(ok\)$/m);
+  });
+
+  test("restoring a snapshot older than version 8 replays the imported cerebrum copies, and a version 8 restore replays nothing", () => {
+    const root = project();
+    writeV7Store(root);
+    const env = sharedHome();
+    const real = fs.realpathSync(root);
+    const backups = path.join(real, ".crank/backups");
+    fs.mkdirSync(path.join(backups, "memory"), { recursive: true });
+    fs.copyFileSync(memoryPath(root), path.join(backups, "memory/2026-01-01T00-00-00-000Z.db"));
+    const planted = {
+      "cerebrum-2026-01-01T00-00-00-000Z.md": "## Memory\n- **First**: one\n",
+      "cerebrum-2026-02-01T00-00-00-000Z.md": "## Memory\n- **First**: one\n- **Second**: two\n",
+      "cerebrum-archive-2026-01-01T00-00-00-000Z.md": "## Memory\n- **Never**: imported\n",
+    };
+    fs.mkdirSync(path.join(backups, "imported"));
+    for (const [name, text] of Object.entries(planted))
+      fs.writeFileSync(path.join(backups, "imported", name), text);
+    const moved = (name: string) =>
+      `crank-mem: moved 1 bullets from .crank/cerebrum.md into memory.db (0 lines left out; copy at ${path.join(backups, "imported", name)}).`;
+    const replayed = [
+      moved("cerebrum-2026-01-01T00-00-00-000Z.md"),
+      moved("cerebrum-2026-02-01T00-00-00-000Z.md"),
+    ];
+    const bullets = () => runCli(root, ["get", "b1", "b2"], { ...env, ...UTC }).stdout;
+    const BULLETS = ["**First**: one", "**Second**: two"];
+    const texts = (out: string) =>
+      out
+        .split("\n")
+        .filter((line) => line.startsWith("#b"))
+        .map((line) => line.replace(/^#b\d+ \S+ \S+ /, ""));
+
+    const first = runCli(root, ["restore-memory"], env);
+    expect(first.status).toBe(0);
+    const lines = first.stdout.split("\n");
+    const at = lines.indexOf("  migrated memory.db v7 → v8");
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(lines.slice(at + 1, at + 3)).toEqual(replayed);
+    expect(lines.filter((line) => line.includes("moved "))).toEqual(replayed);
+    expect(texts(bullets())).toEqual(BULLETS);
+    expect(runCli(root, ["search", "Never"], env).stdout).toBe("");
+    expect(fs.readdirSync(path.join(backups, "imported")).sort()).toEqual(Object.keys(planted));
+
+    const v7Copy = snapshots(root).filter((n) => n.endsWith("-v7.db"));
+    expect(v7Copy).toHaveLength(1);
+    const again = runCli(root, ["restore-memory", path.join(backups, "memory", v7Copy[0]!)], env);
+    expect(again.status).toBe(0);
+    const againLines = again.stdout.split("\n");
+    expect(againLines.filter((line) => line.includes("moved "))).toEqual(replayed);
+    const previous = /^ {2}the previous store is at (.+)$/m.exec(again.stdout)?.[1];
+    expect(previous).toBeDefined();
+    expect(texts(bullets())).toEqual(BULLETS);
+
+    const v8 = runCli(root, ["restore-memory", previous!], env);
+    expect(v8.status).toBe(0);
+    expect(v8.stdout).not.toContain("moved ");
+    expect(v8.stdout).not.toContain("migrated memory.db");
+    expect(texts(bullets())).toEqual(BULLETS);
   });
 
   test("a damaged store is moved aside, then restored over", () => {

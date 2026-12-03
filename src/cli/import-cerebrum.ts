@@ -30,7 +30,7 @@ export type ImportResult =
   | { status: "none" }
   | { status: "failed"; error: string };
 
-const IMPORTED_DIR = "imported";
+export const IMPORTED_DIR = "imported";
 
 const SECTION_KINDS = new Map<string, BulletKind>([
   ["project conventions", "project_convention"],
@@ -131,6 +131,38 @@ function linksOf(text: string): { name: string; id: string }[] {
   return links;
 }
 
+type Insert = (bullets: NewBullet[], links: { name: string; id: string }[]) => number;
+
+/** Reads `file` and hands its bullets and links to `insert` (not called with neither). */
+function insertFrom(
+  file: string,
+  mode: Mode,
+  insert: Insert,
+  today: string,
+): { moved: number; leftOut: number } {
+  const text = fs.readFileSync(file, "utf-8");
+  const { bullets, leftOut } = parseCerebrum(text, today, mode);
+  const links = mode === "cerebrum" ? linksOf(text) : [];
+  return {
+    moved: bullets.length === 0 && links.length === 0 ? 0 : insert(bullets, links),
+    leftOut,
+  };
+}
+
+/** Inserts into the project's `memory.db`: its links, then its bullets. */
+function insertIntoStore(root: string): Insert {
+  return (bullets, links) => {
+    const opened = openStoreForWrite(root);
+    if (opened.status !== "open") throw new Error(`store is ${opened.status}`);
+    try {
+      opened.memory.addLinks(links);
+      return opened.memory.importBullets(bullets);
+    } finally {
+      opened.memory.close();
+    }
+  };
+}
+
 /**
  * The one move: copy `file`, insert its bullets and links through `insert` (not called with
  * neither), then delete it; `archive`, when present, is copied and deleted and its contents stay out. A throw leaves
@@ -143,7 +175,7 @@ function moveBullets(
     copyDir: string;
     prefix: string;
     mode: Mode;
-    insert: (bullets: NewBullet[], links: { name: string; id: string }[]) => number;
+    insert: Insert;
   },
   today: string,
 ): ImportResult {
@@ -152,10 +184,7 @@ function moveBullets(
     let result: ImportResult = { status: "none" };
     if (fs.existsSync(m.file)) {
       const copy = setAside(m.file, m.copyDir, m.prefix, stamp);
-      const text = fs.readFileSync(m.file, "utf-8");
-      const { bullets, leftOut } = parseCerebrum(text, today, m.mode);
-      const links = m.mode === "cerebrum" ? linksOf(text) : [];
-      const moved = bullets.length === 0 && links.length === 0 ? 0 : m.insert(bullets, links);
+      const { moved, leftOut } = insertFrom(m.file, m.mode, m.insert, today);
       fs.rmSync(m.file);
       result = { status: "moved", moved, leftOut, copy };
     }
@@ -181,19 +210,28 @@ export function importCerebrum(root: string, crankDir: string): ImportResult {
       copyDir: path.join(crankDir, BACKUPS_DIR, IMPORTED_DIR),
       prefix: "cerebrum",
       mode: "cerebrum",
-      insert(bullets, links) {
-        const opened = openStoreForWrite(root);
-        if (opened.status !== "open") throw new Error(`store is ${opened.status}`);
-        try {
-          opened.memory.addLinks(links);
-          return opened.memory.importBullets(bullets);
-        } finally {
-          opened.memory.close();
-        }
-      },
+      insert: insertIntoStore(root),
     },
     localDate(Date.now()),
   );
+}
+
+/**
+ * Inserts the bullets and links of `file`, a copy `importCerebrum` set aside, into the project's
+ * `memory.db` by the same rules; copies and deletes nothing.
+ */
+export function importCerebrumCopy(root: string, file: string): ImportResult {
+  try {
+    const { moved, leftOut } = insertFrom(
+      file,
+      "cerebrum",
+      insertIntoStore(root),
+      localDate(Date.now()),
+    );
+    return { status: "moved", moved, leftOut, copy: file };
+  } catch (err) {
+    return { status: "failed", error: errorMessage(err) };
+  }
 }
 
 /**
