@@ -1029,6 +1029,16 @@ describe("daemon upkeep", () => {
     expect(e.fake.calls().length).toBe(0);
     expect(pendingProposals(root, e)).toBe("1");
   }, 30_000);
+
+  test("a project whose cerebrum.md is not yet imported is left alone", async () => {
+    const e = setup([DECIDES]);
+    const root = waitingProject(e);
+    fs.writeFileSync(path.join(root, ".crank/cerebrum.md"), "## Memory\n- **Old**: unimported\n");
+    const d = daemon(["--idle-ms", "1", "--sweep-ms", "50", "--consolidate-every-ms", "1"], e);
+    expect(await within(d.exited, 15_000)).toBe(0);
+    expect(e.fake.calls().length).toBe(0);
+    expect(pendingProposals(root, e)).toBe("1");
+  }, 30_000);
 });
 
 describe("daemon graph jobs", () => {

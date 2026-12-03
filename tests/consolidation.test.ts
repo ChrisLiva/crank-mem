@@ -708,7 +708,7 @@ describe("consolidation edge outcomes", () => {
   const getOf = (root: string, ...handles: string[]) => runCli(root, ["get", ...handles], UTC);
   const todayUtc = () => new Date().toISOString().slice(0, 10);
 
-  test("the request lists the live bullets by store id under both headings, whether or not a cerebrum.md exists", () => {
+  test("the request lists the live bullets by store id under both headings", () => {
     const { root, a } = project(
       [
         { kind: "project_convention", text: "**Style**: tabs" },
@@ -724,6 +724,48 @@ describe("consolidation edge outcomes", () => {
         "## Memory\n[B2] **Old**: stale fact (2026-01-02)\n[B3] **Gone**: remove me (2026-01-02)\n",
     );
     expect(fs.existsSync(path.join(root, ".crank/cerebrum.md"))).toBe(false);
+  }, 30_000);
+
+  test("a project whose cerebrum.md is not yet imported is not consolidated", () => {
+    const { root, a } = project();
+    fs.writeFileSync(path.join(root, ".crank/cerebrum.md"), "## Memory\n- **Old**: unimported\n");
+    const j = run(root, a, [{ lines: addP() }]);
+    expect(j.fake.calls().length).toBe(1);
+    expect(getOf(root, "b2").status).toBe(1);
+    expect(statsOf(j)).toContain("\n  proposals:        1\n");
+  }, 30_000);
+
+  test("while preferences.md is not yet imported, a preference proposal stays pending and the project edits land", () => {
+    const { root, a } = project();
+    const home = makeCrankHome();
+    fs.writeFileSync(path.join(home, "preferences.md"), "- **Old**: unimported\n");
+    const j = run(
+      root,
+      a,
+      [
+        {
+          lines: okStreamOf({
+            edits: [
+              { op: "add", heading: "User Preferences", bullet: "**Spaces**: two", proposal: 1 },
+              { op: "add", heading: "Memory", bullet: P, proposal: 2 },
+            ],
+            proposals: [1, 2].map((id) => ({ id, verdict: "accepted", reason: "r" })),
+            stale: [],
+          }),
+        },
+      ],
+      {
+        home,
+        env: UTC,
+        proposals: [
+          { kind: "user_preference", bullet: "Prefers spaces" },
+          { kind: "memory", bullet: P },
+        ],
+      },
+    );
+    expect(getOf(root, "b2").stdout).toContain(P);
+    expect(runCli(root, ["get", "u1"], { CRANK_HOME: home, ...UTC }).status).toBe(1);
+    expect(statsOf(j)).toContain("\n  proposals:        1\n");
   }, 30_000);
 
   const STORE_BULLETS: SeedBullet[] = [

@@ -12,6 +12,7 @@ import {
   toolRoot,
   versionAt,
 } from "../cli/version.ts";
+import { CEREBRUM_FILE } from "../hooks/lib/cerebrum-files.ts";
 import {
   CONFIG_FILE,
   CRANK_DIR,
@@ -377,11 +378,13 @@ function hasPending(root: string): boolean {
 /**
  * Where a project's consolidation stands when no digest is coming: "due" when its store holds a pending
  * proposal or an unreviewed stale flag and no run started within `everyMs`, "waiting" inside that window,
- * null when nothing waits or digests are off.
+ * null when nothing waits, digests are off or its `.crank/cerebrum.md` is not yet imported.
  */
 function upkeepState(root: string, everyMs: number, now: number): "due" | "waiting" | null {
   const crankDir = path.join(root, CRANK_DIR);
   if (!loadConfig(crankDir).digest) return null;
+  // Consolidation waits for `upgrade` to import the file; this check can go once no install can still hold one.
+  if (fs.existsSync(path.join(crankDir, CEREBRUM_FILE))) return null;
   const read = readStoreSync(root, (memory) => memory.pending(1));
   if (read.status !== "open") return null;
   const { proposals, stale, lastStartMs } = read.value;

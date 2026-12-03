@@ -1,12 +1,16 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type { Bullet, BulletEdit } from "../hooks/lib/bullet-store.ts";
 import { joinLines, KIND_HEADINGS, renderBullet, splitStamp } from "../hooks/lib/bullets.ts";
+import { CEREBRUM_FILE } from "../hooks/lib/cerebrum-files.ts";
 import { citationCheck, type CitationCheck } from "../hooks/lib/citations.ts";
-import { errorMessage } from "../hooks/lib/config.ts";
+import { CRANK_DIR, errorMessage } from "../hooks/lib/config.ts";
 import { debugEvent } from "../hooks/lib/debug.ts";
 import { commitAtOrBefore, headCommit, UNCAPPED } from "../hooks/lib/git-changes.ts";
 import { localDate, type Memory, type PendingWork } from "../hooks/lib/memory.ts";
 import { openPreferencesForWrite, readPreferencesSync } from "../hooks/lib/preferences-store.ts";
 import { linkedProjects } from "../hooks/lib/registry.ts";
+import { preferencesFile } from "../hooks/lib/user-state.ts";
 import { PROPOSAL_KINDS, type ConsolidationOutcome } from "../hooks/lib/wire.ts";
 import { oneLine } from "./digest-prompt.ts";
 import { askClaude, type ModelRequest } from "./gateway.ts";
@@ -251,14 +255,16 @@ function writeUserEdits(edits: BulletEdit[], today: string): number[] {
 
 /**
  * Review the project's pending proposals, stale flags and due bullets against its code, and apply
- * the checked edits to its bullets. "not-due" when nothing waits or the last run started less than
- * `everyMs` ago.
+ * the checked edits to its bullets. "not-due" when nothing waits, the last run started less than
+ * `everyMs` ago, or the project's `.crank/cerebrum.md` is not yet imported.
  */
 export async function consolidate(
   root: string,
   memory: Memory,
   opts: { everyMs: number; timeoutMs: number },
 ): Promise<ConsolidationOutcome | "not-due"> {
+  // Edits wait for `upgrade` to import the file; this check can go once no install can still hold one.
+  if (fs.existsSync(path.join(root, CRANK_DIR, CEREBRUM_FILE))) return "not-due";
   const bullets = memory.liveBullets();
   const work = memory.pending(PENDING_LIMIT);
   const head = headCommit(root);
@@ -298,7 +304,13 @@ export async function consolidate(
   const { bulletEdits, userEdits, failed } = splitEdits(r.output.edits, sentProposals);
   const today = localDate(Date.now());
   // The preferences are written first: a write that fails leaves only its own proposals pending.
-  if (userEdits.length > 0) for (const id of writeUserEdits(userEdits, today)) failed.add(id);
+  // Preference edits wait for `upgrade` to import preferences.md; this check can go once no install can still hold one.
+  if (userEdits.length > 0) {
+    const unlanded = fs.existsSync(preferencesFile())
+      ? proposalsOf(userEdits)
+      : writeUserEdits(userEdits, today);
+    for (const id of unlanded) failed.add(id);
+  }
   memory.recordConsolidation({
     startedMs,
     head,
