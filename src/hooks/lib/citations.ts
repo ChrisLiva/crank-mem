@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { bulletSha, ISO_DATE } from "./bullets.ts";
 import { changesSince, type GitBudget } from "./git-changes.ts";
-import { anchorIn, linkedProjectsOf, linkRoots, readCodeFrom, readOtherCode } from "./linked.ts";
+import { anchorIn, linkedProjectsOf, linkRoots, readCodeFrom, readCodeWithin } from "./linked.ts";
 
 /** The linked projects a checker may consult. */
 type Links = () => { name: string; root: string }[];
@@ -28,7 +28,7 @@ interface Placement {
   named(name: string): string[];
 }
 
-function placement(root: string, read: typeof readOtherCode): Placement {
+function placement(root: string, read: typeof readCodeWithin): Placement {
   let known: { paths: Set<string>; byName: Map<string, string[]> } | undefined;
   const load = () =>
     (known ??= (() => {
@@ -64,7 +64,7 @@ function linkedPlacements(links: Links, home: string): LinkedPlacements {
       storedRoot(name) ?? (roots ??= new Map(links().map((p) => [p.name, p.root]))).get(name),
     at: (root) => {
       let linked = placements.get(root);
-      if (!linked) placements.set(root, (linked = placement(root, readOtherCode)));
+      if (!linked) placements.set(root, (linked = placement(root, readCodeWithin)));
       return linked;
     },
   };

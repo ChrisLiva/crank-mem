@@ -13,17 +13,17 @@ import { installedStores, projectResolver } from "./registry.ts";
 
 type Project = { name: string; root: string };
 
-// How long a read of a linked or paired project's code.db waits on a writer; every caller names a
-// wait by purpose and never passes milliseconds.
+// How long a read of a root's code.db or store waits on a writer, the session's own project
+// included; every caller names a wait by purpose and never passes milliseconds.
 const SHORT_WAIT_MS = 100;
 const LONG_WAIT_MS = 500;
-export type OtherWait = "short" | "long";
+export type Wait = "short" | "long";
 
-/** `readCodeDb` over a `code.db` that may be a linked or paired project's, at the wait named. */
-export function readOtherCode<T>(
+/** `readCodeDb` over `root`'s `code.db`, the session's own project included, at the wait named. */
+export function readCodeWithin<T>(
   root: string,
   fn: (db: sqlite.DatabaseSync | null) => T,
-  wait: OtherWait = "short",
+  wait: Wait = "short",
 ): T {
   return readCodeDb(root, fn, wait === "short" ? SHORT_WAIT_MS : LONG_WAIT_MS);
 }
@@ -37,11 +37,11 @@ export function readCodeFrom<T>(
   root: string,
   fn: (db: sqlite.DatabaseSync | null) => T,
 ): T {
-  return root === session ? readCodeDb(root, fn) : readOtherCode(root, fn);
+  return root === session ? readCodeDb(root, fn) : readCodeWithin(root, fn);
 }
 
-/** `readStore` over a store that may be a linked or paired project's, at the short wait. */
-export function readOtherStore<T>(root: string, fn: (memory: MemoryReader) => T | Promise<T>) {
+/** `readStore` over `root`'s store, the session's own project included, at the short wait. */
+export function readStoreWithin<T>(root: string, fn: (memory: MemoryReader) => T | Promise<T>) {
   return readStore(root, fn, SHORT_WAIT_MS);
 }
 

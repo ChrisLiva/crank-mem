@@ -17,7 +17,7 @@ import { changesSince, hookBudget, type GitBudget } from "./lib/git-changes.ts";
 import { callerFiles, parsedAt } from "./lib/code-graph.ts";
 import { providersOf } from "./lib/contracts.ts";
 import { excerptLists, excerptOf } from "./lib/injection.ts";
-import { readCodeFrom, readOtherStore } from "./lib/linked.ts";
+import { readCodeFrom, readStoreWithin } from "./lib/linked.ts";
 import { formatLine, memoryPath, readStoreSync, type MemoryReader } from "./lib/memory.ts";
 import { ownerOf, projectName } from "./lib/owner.ts";
 import { projectResolver } from "./lib/registry.ts";
@@ -118,7 +118,7 @@ async function fetchHistories(reads: Read[], isSeen: (r: Read) => boolean): Prom
   for (const owner of new Set(reads.map((r) => r.owner))) {
     const unseen = reads.filter((r) => r.owner === owner && !isSeen(r));
     const contract = new Map(unseen.map((r) => [r.rel, contractPairs(r)]));
-    const got = await readOtherStore(
+    const got = await readStoreWithin(
       owner,
       (m) => new Map(unseen.map((r) => [r.rel, historyOf(m, r.rel, contract.get(r.rel)!)])),
     );
@@ -151,7 +151,7 @@ async function fetchPairs(found: Histories): Promise<Map<string, PairStore>> {
   for (const [key, { root, paths }] of wanted) {
     if (root === null) continue;
     const store = memoryPath(root);
-    const files = await readOtherStore(
+    const files = await readStoreWithin(
       root,
       (m) => new Map([...paths].map((p) => [p, linesOf(m, p)])),
     );

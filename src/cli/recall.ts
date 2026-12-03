@@ -19,7 +19,7 @@ import { localUserId } from "../hooks/lib/identity.ts";
 import { toPosix } from "../hooks/lib/indexable.ts";
 import { normalizedHash } from "../hooks/lib/memory-write.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
-import { linkedProjects, readOtherStore } from "../hooks/lib/linked.ts";
+import { linkedProjects, readStoreWithin } from "../hooks/lib/linked.ts";
 import { projectResolver, rootsOfName } from "../hooks/lib/registry.ts";
 import { readPreferencesSync } from "../hooks/lib/preferences-store.ts";
 import { relatedFiles } from "../hooks/lib/related-files.ts";
@@ -372,7 +372,7 @@ async function ownerPairs(
   file: NonNullable<Scope["file"]>,
 ): Promise<Pair[]> {
   if (file.root === current) return memory.pairedPaths([file.rel], PAIRED_PATHS);
-  const r = await readOtherStore(file.root, (m) => m.pairedPaths([file.rel], PAIRED_PATHS));
+  const r = await readStoreWithin(file.root, (m) => m.pairedPaths([file.rel], PAIRED_PATHS));
   return r.status === "open" ? r.value : [];
 }
 
@@ -411,7 +411,7 @@ async function federatedSearch(
       hits.push(...storeHits(memory, target.name, target.root, query));
       continue;
     }
-    const r = await readOtherStore(target.root, (m) =>
+    const r = await readStoreWithin(target.root, (m) =>
       storeHits(m, target.name, target.root, query),
     );
     if (r.status === "open") hits.push(...r.value);

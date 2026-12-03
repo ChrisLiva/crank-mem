@@ -13,7 +13,7 @@ import {
   type ProviderTable,
   type RpcPair,
 } from "../src/hooks/lib/contracts.ts";
-import { contractPeers, readOtherCode } from "../src/hooks/lib/linked.ts";
+import { contractPeers, readCodeWithin } from "../src/hooks/lib/linked.ts";
 import { specifierShare } from "../src/hooks/lib/imports.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { installedStores } from "../src/hooks/lib/registry.ts";
@@ -120,7 +120,7 @@ interface TablePair {
 function linkedTables(root: string): Set<string> {
   const provided = new Set<string>();
   for (const linked of contractPeers(root)) {
-    const rows = readOtherCode(linked.root, (other) =>
+    const rows = readCodeWithin(linked.root, (other) =>
       other === null
         ? []
         : (other

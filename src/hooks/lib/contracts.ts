@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import type { SymbolRow } from "./code-graph.ts";
 import { pendingCount } from "./code-db.ts";
-import { contractPeers, readOtherCode, type OtherWait } from "./linked.ts";
+import { contractPeers, readCodeWithin, type Wait } from "./linked.ts";
 import { braceNames, resolveTsJs, TS_JS_EXTENSIONS, TS_JS_NAMED } from "./imports.ts";
 import { byCodeUnit, TEST_PATH } from "./indexable.ts";
 
@@ -347,7 +347,7 @@ function tableConsumers(
   db: sqlite.DatabaseSync,
   root: string,
   symbol: SymbolRow,
-  wait: OtherWait,
+  wait: Wait,
 ): TableConsumers {
   const provided = db
     .prepare(
@@ -375,7 +375,7 @@ function tableConsumers(
       .map((c) => ({ project, path: c.path, line: c.line, name: c.symbol }));
   const result: TableConsumers = { ...none, own: paired(tableRows(db, "consumes", names), null) };
   for (const linked of contractPeers(root)) {
-    readOtherCode(
+    readCodeWithin(
       linked.root,
       (other) => {
         if (other === null) return;
@@ -401,7 +401,7 @@ export function consumersOf(
   db: sqlite.DatabaseSync,
   root: string,
   symbol: SymbolRow,
-  wait: OtherWait,
+  wait: Wait,
 ): { consumers: Consumer[]; pending: LinkedPending[] } {
   const rpc =
     symbol.kind === "method"
@@ -434,7 +434,7 @@ export interface ProviderTable extends ProviderFile {
  * with `rel`, by project, path, then table.
  */
 export function providerTables(root: string, rel: string): ProviderTable[] {
-  const names = readOtherCode(root, (db) =>
+  const names = readCodeWithin(root, (db) =>
     db === null
       ? []
       : (
@@ -449,7 +449,7 @@ export function providerTables(root: string, rel: string): ProviderTable[] {
   if (names.length === 0) return [];
   const found: ProviderTable[] = [];
   for (const linked of contractPeers(root)) {
-    readOtherCode(linked.root, (other) => {
+    readCodeWithin(linked.root, (other) => {
       if (other === null) return;
       const provided = tableRows(other, "provides", names);
       for (const p of provided) {
