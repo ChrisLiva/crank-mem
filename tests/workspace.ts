@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { CRANK_DIR, defaultConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
 import {
-  REPO_ROOT,
   git,
   gitCommit,
   makeCrankHome,
@@ -40,11 +39,6 @@ function install(root: string, home: string): void {
   const crankDir = path.join(root, CRANK_DIR);
   fs.mkdirSync(crankDir, { recursive: true });
   saveConfig(crankDir, { ...defaultConfig(), digest: true });
-  const template = fs.readFileSync(path.join(REPO_ROOT, "src/templates/cerebrum.md"), "utf-8");
-  fs.writeFileSync(
-    path.join(crankDir, "cerebrum.md"),
-    `${template.trimEnd()}\n- **Marker**: project ${path.basename(root)}.\n`,
-  );
   withEnv({ CRANK_HOME: home }, () => registerProject(root));
 }
 

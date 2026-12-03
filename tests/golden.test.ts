@@ -28,7 +28,6 @@ function goldenProject(): string {
     { kind: "memory", text: "**Sample**: a memory bullet", checkedDate: "2026-01-02" },
   ]);
   const yesterday = Date.now() - 86_400_000;
-  setMtime(path.join(root, ".crank/cerebrum.md"), yesterday);
   setMtime(path.join(root, ".crank/journal.md"), yesterday);
   return root;
 }

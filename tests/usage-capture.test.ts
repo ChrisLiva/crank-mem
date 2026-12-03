@@ -116,7 +116,6 @@ describe("usage capture: the session-start line", () => {
 
   test("a store with no live bullet records no bullet count, with or without a preference", () => {
     const bare = makeCrankProject();
-    fs.rmSync(path.join(bare, ".crank/cerebrum.md"));
     const bareRun = sessionStart(bare, claudeSessionStart(bare));
     expect(bareRun.status).toBe(0);
     expect(hookContext(bareRun)).not.toContain(RECALL_BULLET);

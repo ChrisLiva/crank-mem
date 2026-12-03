@@ -156,7 +156,6 @@ describe("digest signals (black-box)", () => {
 
   test("an unwritable crank home leaves the hook silent and exit 0", () => {
     const root = digestProject();
-    setMtime(path.join(root, ".crank/cerebrum.md"), FRESH);
     const run = stop(root, "/dev/null/x");
     expect(run.status).toBe(0);
     expect(run.stdout).toBe("");

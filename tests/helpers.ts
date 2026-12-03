@@ -67,10 +67,6 @@ export function makeCrankProject(files: Record<string, string> = {}): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "crank-proj-"));
   fs.mkdirSync(path.join(root, ".crank"), { recursive: true });
   saveConfig(path.join(root, ".crank"), defaultConfig());
-  fs.copyFileSync(
-    path.join(REPO_ROOT, "src/templates/cerebrum.md"),
-    path.join(root, ".crank/cerebrum.md"),
-  );
   writeFiles(root, files);
   return root;
 }
@@ -767,8 +763,8 @@ export function tempDir(prefix: string): string {
 
 /**
  * A `git clone` of `root` under a fresh `CRANK_HOME` (or `opts.home`), as a second machine holds it:
- * nested `opts.depth` (2) directories deeper, with `root`'s `.crank/config.json`, digest setting,
- * `cerebrum.md` and a closed copy of `memory.db`, registered in that home through `upgrade`. Every file
+ * nested `opts.depth` (2) directories deeper, with `root`'s `.crank/config.json`, digest setting
+ * and a closed copy of `memory.db`, bullets included, registered in that home through `upgrade`. Every file
  * in it is newer than any note `root` holds. A test that renames the clone runs `upgrade` in the new
  * folder with the same home, so the registry lists the new path. `shallow` clones one commit deep, so
  * every older commit is beyond the boundary.
@@ -787,10 +783,7 @@ export function secondClone(
   const from = path.join(root, CRANK_DIR);
   const crankDir = path.join(clone, CRANK_DIR);
   fs.mkdirSync(crankDir, { recursive: true });
-  for (const name of ["config.json", "cerebrum.md"]) {
-    if (fs.existsSync(path.join(from, name)))
-      fs.copyFileSync(path.join(from, name), path.join(crankDir, name));
-  }
+  fs.copyFileSync(path.join(from, "config.json"), path.join(crankDir, "config.json"));
   saveConfig(crankDir, { ...loadConfig(crankDir), digest: loadConfig(from).digest });
   copyClosedStore(path.join(from, "memory.db"), path.join(crankDir, "memory.db"));
 

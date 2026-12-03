@@ -208,7 +208,6 @@ describe("consolidation keeps preferences in preferences.db", () => {
     const root = digestProject({}, temps);
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/p.ts"), "export const p = 1;\n");
-    fs.rmSync(path.join(root, ".crank/cerebrum.md"));
     seedBullets(root, [
       { kind: "memory", text: "**Plain**: the bullet cites no file", checkedDate: "2026-10-01" },
     ]);

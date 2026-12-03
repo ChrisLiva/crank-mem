@@ -57,7 +57,6 @@ describe("pack-release", () => {
       "bin/crank-mem",
       "src/cli/main.ts",
       "src/hooks/session-start.ts",
-      "src/templates/cerebrum.md",
       "package.json",
       "bun.lock",
       "dashboard/dist/index.html",
@@ -72,6 +71,9 @@ describe("pack-release", () => {
         ) || path.basename(entry).startsWith("._"),
     );
     expect(excluded).toEqual([]);
+    expect(
+      listed.filter((entry) => ["src/templates/", "skills/"].some((p) => entry.startsWith(p))),
+    ).toEqual([]);
   });
 
   test("release.json names the packed version", () => {

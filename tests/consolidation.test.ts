@@ -162,7 +162,6 @@ describe("digest feeds consolidation", () => {
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/lock.ts"), "export const LOCK_RETRY_MS = 5000;\n");
     fs.writeFileSync(path.join(root, "src/scan.ts"), "export function walk() {}\n");
-    fs.rmSync(path.join(root, ".crank/cerebrum.md"));
     seedBullets(root, LOCK_BULLETS);
     git(root, "init", "-q");
     // Older than every bullet citing them, so no bullet is re-checked until step 4.
@@ -660,7 +659,6 @@ describe("consolidation edge outcomes", () => {
     const root = digestProject({}, temps);
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/p.ts"), "export const p = 1;\n");
-    fs.rmSync(path.join(root, ".crank/cerebrum.md"));
     if (opts.git) {
       git(root, "init", "-q");
       gitCommitAt(root, "init", "2026-01-01T00:00:00Z");
