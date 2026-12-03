@@ -164,9 +164,9 @@ function insertIntoStore(root: string): Insert {
 }
 
 /**
- * The one move: copy `file`, insert its bullets and links through `insert` (not called with
- * neither), then delete it; `archive`, when present, is copied and deleted and its contents stay out. A throw leaves
- * `file` in place.
+ * The one move: `archive`, when present, is copied and deleted first and its contents stay out;
+ * then `file` is copied, its bullets and links inserted through `insert` (not called with
+ * neither), and `file` deleted. A throw returns `failed` with `file` in place and nothing imported.
  */
 function moveBullets(
   m: {
@@ -181,18 +181,15 @@ function moveBullets(
 ): ImportResult {
   try {
     const stamp = fileStamp();
-    let result: ImportResult = { status: "none" };
-    if (fs.existsSync(m.file)) {
-      const copy = setAside(m.file, m.copyDir, m.prefix, stamp);
-      const { moved, leftOut } = insertFrom(m.file, m.mode, m.insert, today);
-      fs.rmSync(m.file);
-      result = { status: "moved", moved, leftOut, copy };
-    }
     if (fs.existsSync(m.archive)) {
       setAside(m.archive, m.copyDir, `${m.prefix}-archive`, stamp);
       fs.rmSync(m.archive);
     }
-    return result;
+    if (!fs.existsSync(m.file)) return { status: "none" };
+    const copy = setAside(m.file, m.copyDir, m.prefix, stamp);
+    const { moved, leftOut } = insertFrom(m.file, m.mode, m.insert, today);
+    fs.rmSync(m.file);
+    return { status: "moved", moved, leftOut, copy };
   } catch (err) {
     return { status: "failed", error: errorMessage(err) };
   }

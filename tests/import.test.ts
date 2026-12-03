@@ -223,6 +223,25 @@ describe("upgrade moves the cerebrum file into memory.db", () => {
     expect(movedLines(retry.stdout)[0]).toContain("(4 lines left out");
   });
 
+  test("a failed archive copy leaves the file and inserts nothing; the next upgrade moves both", () => {
+    const root = projectWith(FIXTURE);
+    const archive = path.join(root, ".crank", "cerebrum-archive.md");
+    fs.writeFileSync(archive, "## Memory\n- **Archived**: old\n");
+    fs.chmodSync(archive, 0o000);
+    try {
+      const run = upgrade(root);
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain("crank-mem: could not move .crank/cerebrum.md into memory.db (");
+      expect(fs.readFileSync(cerebrumFile(root), "utf-8")).toBe(FIXTURE);
+      expect(got(root, "b1").status).toBe(1);
+    } finally {
+      fs.chmodSync(archive, 0o644);
+    }
+    const retry = upgrade(root);
+    expect(retry.status).toBe(0);
+    expect(movedLines(retry.stdout)[0]).toContain("moved 5 bullets");
+  });
+
   test("a store the write cannot open leaves the file and fails", () => {
     const root = projectWith(FIXTURE);
     plantMemory(root, "unreadable");
