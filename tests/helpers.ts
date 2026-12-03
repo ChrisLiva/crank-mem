@@ -442,7 +442,8 @@ export function seedMemory(
 
 /**
  * Import the bullets into the project's store and return the ids of the ones it inserted, in input order;
- * an input whose text another bullet already holds is skipped and contributes no id.
+ * an input whose text another bullet already holds is skipped and contributes no id. Like any import,
+ * a second call's bullets rank older than the first call's.
  */
 export function seedBullets(
   root: string,

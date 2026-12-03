@@ -196,10 +196,11 @@ describe("the excerpt reads the stores (black-box)", () => {
     expect(ctx).not.toContain("grep");
   });
 
-  test("a bullet checked later than rows stored after it ranks as newer", () => {
+  test("a later checked date does not move a bullet: rank follows when each was stored", () => {
     const { root, home } = seeded();
+    // A seeded batch ranks older than the rows already stored, as an imported file does.
     seedBullets(root, [
-      { kind: "memory", text: "Fresh fact", checkedDate: "2026-03-01" },
+      { kind: "memory", text: "Rechecked fact", checkedDate: "2026-03-01" },
       ...Array.from({ length: 8 }, (_, i) => ({ kind: "memory" as const, text: `Old fact ${i}` })),
     ]);
     const lines = injectIn(root, home).split("\n");
@@ -208,13 +209,13 @@ describe("the excerpt reads the stores (black-box)", () => {
       lines.findIndex((l) => l.startsWith("### Not shown")),
     );
     expect(shown.slice(-2)).toEqual([
+      "- Old fact 7 (2026-01-02)",
       "- **Lock**: waits (2026-01-03)",
-      "- Fresh fact (2026-03-01)",
     ]);
     expect(lines.filter((l) => l.startsWith("- #b"))).toEqual([
+      "- #b3 Rechecked fact",
       "- #b4 Old fact 0",
       "- #b5 Old fact 1",
-      "- #b6 Old fact 2",
     ]);
   });
 });

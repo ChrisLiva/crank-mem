@@ -12,6 +12,7 @@ import {
   registerClone,
   runCli,
   runHook,
+  seedBullets,
   stopDigests,
 } from "./helpers.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
@@ -82,6 +83,30 @@ function got(root: string, ...handles: string[]): ReturnType<typeof runCli> {
 }
 
 describe("upgrade moves the cerebrum file into memory.db", () => {
+  test("imported bullets rank older than a bullet the store already held, whatever their dates", () => {
+    const root = initedCopy();
+    seedBullets(root, [{ kind: "memory", text: "Stored first", checkedDate: "2026-01-02" }]);
+    fs.writeFileSync(
+      cerebrumFile(root),
+      "## Memory\n- File one (2026-05-01)\n- File two (2026-05-02)\n",
+    );
+    expect(upgrade(root).status).toBe(0);
+    const home = makeCrankHome();
+    stopDigests(home);
+    const lines = hookContext(
+      runHook("src/hooks/session-start.ts", JSON.stringify(claudeSessionStart(root)), root, {
+        CRANK_HOME: home,
+        TZ: "UTC",
+      }),
+    ).split("\n");
+    const memory = lines.indexOf("### Memory");
+    expect(lines.slice(memory + 1, memory + 4)).toEqual([
+      "- File one (2026-05-01)",
+      "- File two (2026-05-02)",
+      "- Stored first (2026-01-02)",
+    ]);
+  });
+
   test("each bullet under the five headings becomes a row, and the file is copied then deleted", () => {
     const root = projectWith(FIXTURE);
     expect(fs.existsSync(path.join(root, ".crank", "memory.db"))).toBe(false);

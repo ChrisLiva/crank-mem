@@ -734,10 +734,11 @@ describe("consolidation work", () => {
         edits: [{ op: "remove", id: 3, reason: "gone" }],
       });
       memory.importBullets([bullet("memory", " c "), bullet("memory", "D")]);
+      // An imported bullet ranks older than the rows the store already held.
       expect(memory.liveBullets().map((b) => [b.id, b.text])).toEqual([
+        [4, "D"],
         [1, "A"],
         [2, "B"],
-        [4, "D"],
       ]);
     });
 

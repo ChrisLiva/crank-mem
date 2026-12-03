@@ -181,8 +181,8 @@ function excerptItems(bullets: Bullet[]): ExcerptItem[] {
 
 /**
  * The injected slice of the bullets: the user's preferences first, then Project Conventions, then
- * the newest MEMORY_RECENT_COUNT memory bullets, whole. Each list arrives oldest first, by checked
- * date then id, and prints in that order.
+ * the newest MEMORY_RECENT_COUNT memory bullets, whole. Each list arrives oldest first, by when
+ * each bullet was stored, and prints in that order.
  *
  * User Preferences keep the newest bullets under PREFS_TOKEN_CAP and trim the older ones with no
  * index entry; they count in no `Excerpt` figure.

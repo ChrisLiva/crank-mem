@@ -993,7 +993,7 @@ describe("cross-repo memory", () => {
     );
     const nextCtx = hookContext(next);
     expect(nextCtx).toStartWith("Excerpt of project `payments-api`'s cerebrum.");
-    expect(nextCtx).toContain("- payments-api#b1 ");
+    expect(nextCtx).toContain("- payments-api#b2 ");
     expect(nextCtx).toContain("open one: crank-mem get payments-api#b<id>)");
 
     const lines = (cwd: string, args: string[]) =>

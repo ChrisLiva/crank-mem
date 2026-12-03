@@ -58,11 +58,11 @@ function toBullet(row: BulletRow): Bullet {
   };
 }
 
-/** The bullets not archived, oldest checked date first, then by id. */
+/** The bullets not archived, oldest first: by when each was stored, then by id. A re-check moves none. */
 export function liveBullets(db: sqlite.DatabaseSync): Bullet[] {
   return all(
     db,
-    `SELECT ${BULLET_COLUMNS} FROM bullets WHERE archived_at IS NULL ORDER BY checked_date, id`,
+    `SELECT ${BULLET_COLUMNS} FROM bullets WHERE archived_at IS NULL ORDER BY created_at, id`,
   ).map(toBullet);
 }
 
@@ -198,6 +198,9 @@ export function searchBullets(
 /**
  * Inserts each bullet whose normalized text matches no bullet in the table, live or archived, nor an
  * earlier bullet of this call, and returns how many it inserted. It opens no transaction.
+ *
+ * An imported bullet comes from a file written before the table held any row, so the batch is stored
+ * as older than every row already there and keeps its own order by id.
  */
 export function importBullets(
   db: sqlite.DatabaseSync,
@@ -205,6 +208,8 @@ export function importBullets(
   nowMs: number = Date.now(),
 ): number {
   const seen = new Set(all(db, "SELECT text_hash FROM bullets").map((r) => String(r.text_hash)));
+  const oldest = all(db, "SELECT MIN(created_at) AS at FROM bullets")[0]?.at;
+  const createdAt = oldest == null ? nowMs : Math.min(nowMs, Number(oldest) - 1);
   const insert = db.prepare(
     `INSERT INTO bullets (kind, text, text_hash, checked_date, checked_sha, proposal_id, created_at)
        VALUES (?, ?, ?, ?, ?, NULL, ?)`,
@@ -214,7 +219,7 @@ export function importBullets(
     const hash = normalizedHash(b.text);
     if (seen.has(hash)) continue;
     seen.add(hash);
-    insert.run(b.kind, b.text, hash, b.checkedDate, b.checkedSha, nowMs);
+    insert.run(b.kind, b.text, hash, b.checkedDate, b.checkedSha, createdAt);
     inserted++;
   }
   return inserted;

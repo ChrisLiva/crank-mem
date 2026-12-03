@@ -241,7 +241,7 @@ export interface Memory {
   /** Consolidation runs newest first by id, with ids below `beforeId` when it is set. */
   consolidationRows(q: { beforeId: number | null; limit: number }): ConsolidationRow[];
   activity(sinceMs: number): ActivityEvents;
-  /** The bullets not archived, oldest checked date first, then by id. */
+  /** The bullets not archived, oldest first: by when each was stored, then by id. */
   liveBullets(): Bullet[];
   /** The bullets of `ids`, live or archived, in `ids` order; an unknown id has none. */
   bulletsById(ids: number[]): Bullet[];
