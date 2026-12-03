@@ -1,10 +1,12 @@
 import * as path from "node:path";
 import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
 import { redact } from "../daemon/redact.ts";
+import type { Bullet } from "../hooks/lib/bullet-store.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { anchorStates, expandPaths, expandRelated } from "../hooks/lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "../hooks/lib/contracts.ts";
 import {
+  formatBulletLine,
   formatLine,
   localDate,
   parseHandle,
@@ -371,8 +373,8 @@ export async function queryVector(
 
 type Handle = NonNullable<ReturnType<typeof parseHandle>>;
 
-/** A store the handles name: `ids` in handle order. */
-type HandleStore = { name: string; root: string; ids: number[] };
+/** A store the handles name: `handles` in the order given, each with its kind. */
+type HandleStore = { name: string; root: string; handles: { id: number; kind: Handle["kind"] }[] };
 
 function parseHandles(args: string[]): Handle[] | null {
   const handles = args.map(parseHandle);
@@ -390,11 +392,11 @@ function routeHandles(handles: Handle[], current: string): HandleStore[] | null 
     let target = targets.get(h.project);
     if (target === undefined) targets.set(h.project, (target = namedStore(h.project, current)));
     if (target === null) return null;
-    const store = stores.get(target.root) ?? { ...target, ids: [] };
-    store.ids.push(h.id);
+    const store = stores.get(target.root) ?? { ...target, handles: [] };
+    store.handles.push({ id: h.id, kind: h.kind });
     stores.set(target.root, store);
   }
-  if (!stores.has(current)) stores.set(current, { name: "", root: current, ids: [] });
+  if (!stores.has(current)) stores.set(current, { name: "", root: current, handles: [] });
   return [...stores.values()];
 }
 
@@ -407,6 +409,10 @@ export async function timeline(args: string[]): Promise<number> {
   const depth = flags.depth ?? String(DEFAULT_DEPTH);
   if (handle === null || typeof depth !== "string" || !NUMBER.test(depth)) {
     console.error(COMMANDS.timeline.usage);
+    return 1;
+  }
+  if (handle.kind !== "observation") {
+    console.error("crank-mem: timeline takes an observation id.");
     return 1;
   }
   const project = openNearestProject();
@@ -471,6 +477,15 @@ function formatObservation(o: Observation, root: string): string {
   ].join("\n");
 }
 
+function formatBullet(b: Bullet, handle: string): string {
+  const sha = b.checkedSha === null ? "" : ` @${b.checkedSha}`;
+  return [
+    formatBulletLine(b, handle),
+    `checked: ${b.checkedDate}${sha}`,
+    ...(b.proposalId === null ? [] : [`from: proposal ${b.proposalId}`]),
+  ].join("\n");
+}
+
 export async function get(args: string[]): Promise<number> {
   const handles = parseHandles(args);
   if (handles === null || handles.length === 0) {
@@ -479,37 +494,56 @@ export async function get(args: string[]): Promise<number> {
   }
   const project = openNearestProject();
   if (!project) return 1;
-  const stores = routeHandles(handles.slice(0, MAX_GET), project.root);
+  const requested = handles.slice(0, MAX_GET);
+  const stores = routeHandles(requested, project.root);
   if (stores === null) return 1;
   const blocks: string[] = [];
   for (const store of stores) {
     const found = await getFrom(store, project.root);
     if (found === null) return 1;
-    blocks.push(...found.map((o) => store.name + formatObservation(o, store.root)));
+    blocks.push(...found);
   }
   if (blocks.length === 0) {
-    console.error("crank-mem: no observation found.");
+    const bulletsOnly = requested.every((h) => h.kind !== "observation");
+    console.error(`crank-mem: no ${bulletsOnly ? "bullet" : "observation"} found.`);
     return 1;
   }
   console.log(blocks.join("\n\n"));
   return 0;
 }
 
-/** `store`'s observations of its ids, after its usage line; null once the current store's note is printed. */
-async function getFrom(store: HandleStore, current: string): Promise<Observation[] | null> {
+/**
+ * `store`'s blocks for its handles in the order given, after its usage line, which records observation ids
+ * only; null once the current store's note is printed.
+ */
+async function getFrom(store: HandleStore, current: string): Promise<string[] | null> {
+  const idsOf = (kind: Handle["kind"]) =>
+    store.handles.filter((h) => h.kind === kind).map((h) => h.id);
+  const [observationIds, bulletIds] = [idsOf("observation"), idsOf("bullet")];
   const r =
-    store.ids.length === 0
-      ? { status: "open" as const, value: [] }
-      : await readStore(store.root, (memory) => memory.get(store.ids));
+    store.handles.length === 0
+      ? { status: "open" as const, value: { observations: [], bullets: [] } }
+      : await readStore(store.root, (memory) => ({
+          observations: memory.get(observationIds),
+          bullets: bulletIds.length > 0 ? memory.bulletsById(bulletIds) : [],
+        }));
   if (r.status !== "open") {
     if (store.root !== current) return [];
     console.error(STORE_TEXT[r.status].note);
     return null;
   }
+  const { observations, bullets } = r.value;
   recordUsage(store.root, cliActor(), {
     channel: "get",
-    requested: store.ids,
-    found: r.value.map((o) => o.id),
+    requested: observationIds,
+    found: observations.map((o) => o.id),
   });
-  return r.value;
+  const observationById = new Map(observations.map((o) => [o.id, o]));
+  const bulletById = new Map(bullets.map((b) => [b.id, b]));
+  return store.handles.flatMap((h) => {
+    const o = h.kind === "observation" ? observationById.get(h.id) : undefined;
+    const b = h.kind === "bullet" ? bulletById.get(h.id) : undefined;
+    if (o) return [store.name + formatObservation(o, store.root)];
+    return b ? [formatBullet(b, `${store.name}#b${b.id}`)] : [];
+  });
 }

@@ -15,6 +15,7 @@ import {
   REPO_ROOT,
   runCli,
   runHook,
+  seedBullets,
   seedMemory,
   tempDir,
 } from "./helpers.ts";
@@ -523,6 +524,17 @@ describe("usage capture: the search, timeline and get lines", () => {
     expect(claudeCli(root, ["search", "beta", "--file", "/elsewhere/a.ts"]).status).toBe(0);
     expect([lineCount(bare), lineCount(newer), lineCount(root)]).toEqual([0, 0, 3]);
   }, 30_000);
+
+  test("get records observation ids only, and still writes a line for a call that named only bullets", () => {
+    const root = makeCrankProject();
+    const [first] = seedMemory(root, [{ title: "Gamma" }]);
+    seedBullets(root, [{ kind: "memory", text: "Delta fact" }]);
+    expect(claudeCli(root, ["get", "b1", String(first)]).status).toBe(0);
+    expect(claudeCli(root, ["get", "b1"]).status).toBe(0);
+    const [both, onlyBullet] = usageLines(root);
+    expect(both).toMatchObject({ channel: "get", requested: [first], found: [first] });
+    expect(onlyBullet).toMatchObject({ channel: "get", requested: [], found: [] });
+  });
 
   test("timeline and get record their anchor or ids and what they printed", () => {
     const root = makeCrankProject();

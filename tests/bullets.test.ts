@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { parseBlocks, parseBullets } from "../src/hooks/lib/bullets.ts";
+import {
+  parseBlocks,
+  parseBullets,
+  renderBullet,
+  renderCerebrum,
+} from "../src/hooks/lib/bullets.ts";
+import type { Bullet } from "../src/hooks/lib/bullet-store.ts";
 
 const lines = (text: string): string[] => text.split("\n");
 
@@ -58,5 +64,40 @@ describe("parseBullets", () => {
   test("a lone dash is not a bullet", () => {
     // `- ` requires the space: a horizontal rule or a stray `-` is prose.
     expect(parseBullets(lines("-\n---\n-not a bullet"))).toEqual([]);
+  });
+});
+
+const bullet = (over: Partial<Bullet>): Bullet => ({
+  id: 1,
+  kind: "memory",
+  text: "t",
+  checkedDate: "2026-01-02",
+  checkedSha: null,
+  proposalId: null,
+  createdAtMs: 0,
+  archived: null,
+  ...over,
+});
+
+describe("renderBullet", () => {
+  test("a bullet prints its text and its checked date, with the commit when it has one", () => {
+    const b = { text: "**Lock**: waits", checkedDate: "2026-01-02", checkedSha: "9a6627bb9e7c" };
+    expect(renderBullet(b)).toBe("- **Lock**: waits (2026-01-02 @9a6627bb9e7c)");
+    expect(renderBullet({ ...b, checkedSha: null })).toBe("- **Lock**: waits (2026-01-02)");
+  });
+});
+
+describe("renderCerebrum", () => {
+  test("each kind prints its heading and its bullets, and an empty kind keeps its heading", () => {
+    const bullets = [
+      bullet({ kind: "memory", text: "B", checkedDate: "2026-01-03", checkedSha: "abcdef1" }),
+      bullet({ kind: "project_convention", text: "A" }),
+    ];
+    expect(renderCerebrum(bullets)).toBe(
+      "## Project Conventions\n- A (2026-01-02)\n## Memory\n- B (2026-01-03 @abcdef1)",
+    );
+    expect(renderCerebrum([], ["user_preference", "memory"])).toBe(
+      "## User Preferences\n## Memory",
+    );
   });
 });

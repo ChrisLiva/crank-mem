@@ -1,5 +1,7 @@
 // Markdown bullet grouping that keeps wrapped lines and sub-bullets with their bullet, with lines carried verbatim.
 
+import type { Bullet, BulletKind } from "./bullet-store.ts";
+
 /** A `YYYY-MM-DD` date. Global: use matchAll, match or replace, never test or exec. */
 export const ISO_DATE = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
 
@@ -63,4 +65,32 @@ export function parseBullets(lines: string[]): string[] {
   return parseBlocks(lines)
     .filter((b) => b.kind === "bullet")
     .map((b) => b.lines.join("\n").trimEnd());
+}
+
+const KIND_HEADINGS: Record<BulletKind, string> = {
+  user_preference: "User Preferences",
+  project_convention: "Project Conventions",
+  memory: "Memory",
+};
+
+/** A bullet as a markdown line: `- <text> (<checked date> @<sha>)`, without the `@<sha>` when it has none. */
+export function renderBullet(b: {
+  text: string;
+  checkedDate: string;
+  checkedSha: string | null;
+}): string {
+  return `- ${b.text} (${b.checkedDate}${b.checkedSha === null ? "" : ` @${b.checkedSha}`})`;
+}
+
+/** Each kind's heading, then its bullets one per line, as the cerebrum reads; a kind with no bullet keeps its heading. */
+export function renderCerebrum(
+  bullets: Bullet[],
+  kinds: readonly BulletKind[] = ["project_convention", "memory"],
+): string {
+  return kinds
+    .flatMap((kind) => [
+      `## ${KIND_HEADINGS[kind]}`,
+      ...bullets.filter((b) => b.kind === kind).map(renderBullet),
+    ])
+    .join("\n");
 }

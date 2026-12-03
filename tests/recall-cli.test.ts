@@ -11,6 +11,7 @@ import {
   plantMemory,
   runCli,
   runHook,
+  seedBullets,
   seedMemory,
   stopDigests,
   tempDir,
@@ -20,6 +21,7 @@ import { initedCopy } from "./release-fixtures.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { deleteCodeDb } from "../src/hooks/lib/code-db.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
+import { workspace } from "./workspace.ts";
 
 describe("search", () => {
   test("each hit is dated in the local zone", () => {
@@ -440,6 +442,116 @@ describe("get", () => {
     const run = runCli(root, ["get", "#x"]);
     expect(run.status).toBe(1);
     expect(run.stderr).toContain("Usage: crank-mem get <id...>");
+  });
+});
+
+describe("get prints bullets", () => {
+  const STYLE = {
+    kind: "project_convention" as const,
+    text: "**Style**: tabs",
+    checkedDate: "2026-01-02",
+    checkedSha: "9a6627bb9e7c",
+  };
+
+  test("a bullet prints its header in the local zone, its checked stamp", () => {
+    const root = initedCopy();
+    seedBullets(root, [STYLE, { kind: "memory", text: "Lock waits", checkedDate: "2026-01-03" }]);
+    for (const TZ of ZONES) {
+      const expected = `#b1 ${localDate(0, TZ)} convention **Style**: tabs\nchecked: 2026-01-02 @9a6627bb9e7c\n`;
+      expect(runCli(root, ["get", "b1"], { TZ })).toMatchObject({ status: 0, stdout: expected });
+      expect(runCli(root, ["get", "#b1"], { TZ }).stdout).toBe(expected);
+    }
+    expect(runCli(root, ["get", "b2"]).stdout).toMatch(
+      /^#b2 \S+ memory Lock waits\nchecked: 2026-01-03\n$/,
+    );
+  });
+
+  test("a bullet whose text another bullet already holds, in any case or spacing, is stored once", () => {
+    const root = initedCopy();
+    expect(
+      seedBullets(root, [
+        { kind: "memory", text: "Alpha fact" },
+        { kind: "memory", text: "alpha  FACT" },
+      ]),
+    ).toEqual([1]);
+    const run = runCli(root, ["get", "b1", "b2"]);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toMatch(/^#b1 \S+ memory Alpha fact\nchecked: 2026-01-02\n$/);
+  });
+
+  test("handles mix, blocks print in handle order within a store, and only the first 20 handles count", () => {
+    const root = initedCopy();
+    seedMemory(
+      root,
+      Array.from({ length: 20 }, (_, i) => ({ title: i === 0 ? "Gizmo today" : `Row ${i}` })),
+    );
+    seedBullets(root, [STYLE]);
+    const bullet = "#b1 ";
+    const first = (stdout: string) =>
+      stdout
+        .trimEnd()
+        .split("\n\n")
+        .map((b) => b.split(" ")[0]);
+    const bulletFirst = runCli(root, ["get", "b1", "1"]);
+    expect(bulletFirst.status).toBe(0);
+    expect(bulletFirst.stdout).toStartWith(bullet);
+    expect(bulletFirst.stdout).toMatch(/\n\n#1 \d{4}-\d{2}-\d{2} discovery Gizmo today\nsession: /);
+    expect(first(runCli(root, ["get", "1", "b1"]).stdout)).toEqual(["#1", "#b1"]);
+    const many = runCli(root, [
+      "get",
+      "b1",
+      ...Array.from({ length: 20 }, (_, i) => String(i + 1)),
+    ]);
+    expect(first(many.stdout)).toEqual([
+      "#b1",
+      ...Array.from({ length: 19 }, (_, i) => `#${i + 1}`),
+    ]);
+    expect(many.stdout).not.toMatch(/^#20 /m);
+  });
+
+  test("another project's bullet prints under its project name, grouped by store in the order named", () => {
+    const ws = workspace();
+    seedBullets(ws.H, [STYLE]);
+    seedBullets(ws.storefront, [{ kind: "memory", text: "Front fact" }]);
+    const run = runCli(ws.H, ["get", "storefront#b1", "b1"], { CRANK_HOME: ws.home });
+    expect(run.status).toBe(0);
+    expect(run.stdout.trimEnd().split("\n\n")).toEqual([
+      expect.stringMatching(/^storefront#b1 \S+ memory Front fact\nchecked: 2026-01-02$/),
+      expect.stringMatching(/^#b1 \S+ convention \*\*Style\*\*: tabs\n/),
+    ]);
+  });
+
+  test("no bullet found is a bullet note when every handle was a bullet or preference handle, else an observation note", () => {
+    const root = initedCopy();
+    seedBullets(root, [STYLE]);
+    expect(runCli(root, ["get", "b99"])).toMatchObject({
+      status: 1,
+      stdout: "",
+      stderr: "crank-mem: no bullet found.\n",
+    });
+    expect(runCli(root, ["get", "b99", "77"])).toMatchObject({
+      status: 1,
+      stdout: "",
+      stderr: "crank-mem: no observation found.\n",
+    });
+  });
+
+  test("timeline takes an observation id only", () => {
+    const root = initedCopy();
+    seedBullets(root, [STYLE]);
+    for (const handle of ["b12", "#b12"]) {
+      expect(runCli(root, ["timeline", handle]), handle).toMatchObject({
+        status: 1,
+        stdout: "",
+        stderr: "crank-mem: timeline takes an observation id.\n",
+      });
+    }
+  });
+
+  test("the command list describes get as printing observations and bullets", () => {
+    expect(runCli(initedCopy(), []).stdout).toContain(
+      "get             Print stored observations and bullets in full\n",
+    );
   });
 });
 

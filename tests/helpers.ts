@@ -438,6 +438,41 @@ export function seedMemory(
   }
 }
 
+/**
+ * Import the bullets into the project's store and return the ids of the ones it inserted, in input order;
+ * an input whose text another bullet already holds is skipped and contributes no id.
+ */
+export function seedBullets(
+  root: string,
+  bullets: {
+    kind: "project_convention" | "memory";
+    text: string;
+    checkedDate?: string;
+    checkedSha?: string | null;
+  }[],
+): number[] {
+  const opened = openStoreForWrite(root);
+  if (opened.status !== "open") throw new Error(`seedBullets: store is ${opened.status}`);
+  const memory = opened.memory;
+  try {
+    const before = new Set(memory.liveBullets().map((b) => b.id));
+    memory.importBullets(
+      bullets.map((b) => ({
+        kind: b.kind,
+        text: b.text,
+        checkedDate: b.checkedDate ?? "2026-01-02",
+        checkedSha: b.checkedSha ?? null,
+      })),
+    );
+    return memory
+      .liveBullets()
+      .map((b) => b.id)
+      .filter((id) => !before.has(id));
+  } finally {
+    memory.close();
+  }
+}
+
 /** Store one vector so `search` embeds its query. */
 export function plantVector(root: string, id: number): void {
   const opened = openStoreForWrite(root);

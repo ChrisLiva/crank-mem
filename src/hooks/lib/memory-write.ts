@@ -12,7 +12,7 @@ import { dailyUpkeep } from "./store-upkeep.ts";
 const MAX_ATTEMPTS = 3;
 
 /** sha256 hex of the text, lowercased, with whitespace runs collapsed and trimmed. */
-function normalizedHash(text: string): string {
+export function normalizedHash(text: string): string {
   return crypto
     .createHash("sha256")
     .update(text.toLowerCase().replace(/\s+/g, " ").trim())

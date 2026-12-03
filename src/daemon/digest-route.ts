@@ -106,14 +106,14 @@ function refsBeside(
     });
 }
 
-/** The store and row id a stale `handle` names when the input showed that row; the entry's own name counts as `#`. */
+/** The store and row id a stale `handle` names when it is an observation handle and the input showed that row; the entry's own name counts as `#`. */
 function shownRow(
   handle: string,
   root: string,
   shown: Map<string, Shown>,
 ): { root: string; id: number } | null {
   const h = parseHandle(handle);
-  if (h === null) return null;
+  if (h === null || h.kind !== "observation") return null;
   const s = shown.get(h.project === projectName(root) ? "" : h.project);
   return s?.ids.includes(h.id) ? { root: s.root, id: h.id } : null;
 }

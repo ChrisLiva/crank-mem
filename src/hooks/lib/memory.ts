@@ -1,6 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
+import {
+  bulletsById,
+  importBullets,
+  liveBullets,
+  type Bullet,
+  type BulletKind,
+  type NewBullet,
+} from "./bullet-store.ts";
 import { errorMessage } from "./config.ts";
 import { localUserId } from "./identity.ts";
 import * as queries from "./memory-read.ts";
@@ -41,7 +49,12 @@ export { samePosition } from "./memory-write.ts";
 export const MEMORY_FILE = "memory.db";
 export type MemoryReader = Omit<
   Memory,
-  "appendDigest" | "recordRejection" | "putVectors" | "recordConsolidation" | "maintain"
+  | "appendDigest"
+  | "recordRejection"
+  | "putVectors"
+  | "recordConsolidation"
+  | "maintain"
+  | "importBullets"
 >;
 export type MemoryRead =
   | { status: "open"; memory: MemoryReader }
@@ -215,6 +228,12 @@ export interface Memory {
   /** Consolidation runs newest first by id, with ids below `beforeId` when it is set. */
   consolidationRows(q: { beforeId: number | null; limit: number }): ConsolidationRow[];
   activity(sinceMs: number): ActivityEvents;
+  /** The bullets not archived, by id. */
+  liveBullets(): Bullet[];
+  /** The bullets of `ids`, live or archived, in `ids` order; an unknown id has none. */
+  bulletsById(ids: number[]): Bullet[];
+  /** Inserts the bullets whose text no stored bullet or earlier one of the call matches, and returns how many. */
+  importBullets(bullets: NewBullet[]): number;
   recordConsolidation(run: ConsolidationRecord): void;
   /** The daily pass: see store-upkeep's `dailyUpkeep`. */
   maintain(nowMs?: number): { snapshot: string; deleted: number } | null;
@@ -517,13 +536,37 @@ export function formatLine(line: ObservationLine): string {
   return `#${line.id} ${localDate(line.createdAtMs)} ${line.type} ${line.stale ? "[stale] " : ""}${line.title}`;
 }
 
-const HANDLE = /^(?:(?<project>[A-Za-z0-9._-]+)?#)?(?<id>\d+)$/;
+const BULLET_TYPES: Record<BulletKind, "convention" | "memory" | "preference"> = {
+  project_convention: "convention",
+  memory: "memory",
+  user_preference: "preference",
+};
 
-/** The one parser of a row handle: `209` and `#209` name the current project (`""`), `<name>#209` names `<name>`; else null. */
-export function parseHandle(text: string): { project: string; id: number } | null {
+/** `<handle> <YYYY-MM-DD> <convention|memory|preference> <text>`, dated in local time; `handle` is `#b12`, or `<name>#b12` in another project's store. */
+export function formatBulletLine(bullet: Bullet, handle: string): string {
+  return `${handle} ${localDate(bullet.createdAtMs)} ${BULLET_TYPES[bullet.kind]} ${bullet.text}`;
+}
+
+const HANDLE = /^(?:(?<project>[A-Za-z0-9._-]+)?#)?(?<kind>[bu])?(?<id>\d+)$/;
+
+const HANDLE_KINDS = { b: "bullet", u: "preference" } as const;
+
+/**
+ * The one parser of a row handle: `209` and `#209` name the current project (`""`), `<name>#209` names `<name>`;
+ * a `b` before the id makes a bullet handle and a `u` a user-preference handle, which names no project; else null.
+ */
+export function parseHandle(
+  text: string,
+): { project: string; id: number; kind: "observation" | "bullet" | "preference" } | null {
   const m = HANDLE.exec(text);
   if (!m?.groups) return null;
-  return { project: m.groups.project ?? "", id: Number(m.groups.id) };
+  const { project = "", kind, id } = m.groups;
+  if (kind === "u" && project !== "") return null;
+  return {
+    project,
+    id: Number(id),
+    kind: kind === undefined ? "observation" : HANDLE_KINDS[kind as "b" | "u"],
+  };
 }
 
 /** `YYYY-MM-DD` of an epoch time in the local zone. */
@@ -559,6 +602,9 @@ function createMemory(db: sqlite.DatabaseSync, file: string): Memory {
     staleRows: (q) => queries.staleRows(db, q),
     consolidationRows: (q) => queries.consolidationRows(db, q),
     activity: (sinceMs) => queries.activity(db, sinceMs),
+    liveBullets: () => liveBullets(db),
+    bulletsById: (ids) => bulletsById(db, ids),
+    importBullets: (bullets) => transaction(db, () => importBullets(db, bullets)),
     recordConsolidation: (run) => writes.recordConsolidation(db, run),
     maintain: (nowMs) => writes.maintain(db, file, nowMs),
     close: () => db.close(),

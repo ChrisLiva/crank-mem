@@ -722,7 +722,7 @@ describe("digest context", () => {
       row("Elsewhere row", ["/elsewhere/x.ts"]),
       row("Stale f1 row", ["src/f1.ts"]),
     ]);
-    const [shared, env] = [ids[49]!, ids[50]!];
+    const [shared, env, bulletNamed] = [ids[49]!, ids[50]!, ids[6]!];
     seedMemory(root, [], { stale: [{ id: ids[52]!, reason: "old" }] });
 
     const reads = [
@@ -746,6 +746,7 @@ describe("digest context", () => {
             stale: [
               { id: `#${env}`, reason: "unlisted" },
               { id: `#${shared}`, reason: "wrong" },
+              { id: `#b${bulletNamed}`, reason: "a bullet is no observation" },
             ],
           }),
         },
@@ -780,9 +781,11 @@ describe("digest context", () => {
     for (const title of ["Env row", "Elsewhere row", "Stale f1 row"])
       expect(stdin).not.toContain(title);
 
-    // The first flag names a real row the block left out, so the job drops it; the second names a shown row.
+    // The first flag names a real row the block left out, so the job drops it; the second names a shown row;
+    // the third names a bullet handle whose number is a shown row, which a bullet handle never flags.
     expect(runCli(root, ["stats"]).stdout).toContain("\n  stale:            2\n");
     expect(runCli(root, ["get", String(shared)]).stdout).toMatch(/^stale:.* wrong$/m);
+    expect(runCli(root, ["get", String(bulletNamed)]).stdout).not.toMatch(/^stale:/m);
     const got = runCli(root, ["get", String(env)]);
     expect(got.status).toBe(0);
     expect(got.stdout).toContain("Env row");
@@ -957,10 +960,24 @@ describe("digest context across projects", () => {
 
 describe("parseHandle", () => {
   test("reads a bare id, a #id and a name#id, and nothing else", () => {
-    expect(parseHandle("209")).toEqual({ project: "", id: 209 });
-    expect(parseHandle("#209")).toEqual({ project: "", id: 209 });
-    expect(parseHandle("payments-api.v2_x#007")).toEqual({ project: "payments-api.v2_x", id: 7 });
+    expect(parseHandle("209")).toEqual({ project: "", id: 209, kind: "observation" });
+    expect(parseHandle("#209")).toEqual({ project: "", id: 209, kind: "observation" });
+    expect(parseHandle("payments-api.v2_x#007")).toEqual({
+      project: "payments-api.v2_x",
+      id: 7,
+      kind: "observation",
+    });
     for (const bad of ["", "#", "storefront#", "a b#1", "#-1", "1.5", "#1 ", "x##1", "é#1"])
+      expect(parseHandle(bad)).toBeNull();
+  });
+
+  test("a b names a bullet and a u a preference, and a preference has no project", () => {
+    expect(parseHandle("b12")).toEqual({ project: "", id: 12, kind: "bullet" });
+    expect(parseHandle("#b12")).toEqual({ project: "", id: 12, kind: "bullet" });
+    expect(parseHandle("web#b12")).toEqual({ project: "web", id: 12, kind: "bullet" });
+    expect(parseHandle("u3")).toEqual({ project: "", id: 3, kind: "preference" });
+    expect(parseHandle("#u3")).toEqual({ project: "", id: 3, kind: "preference" });
+    for (const bad of ["foo#u3", "bb12", "B12", "#b", "b", "u", "web#b"])
       expect(parseHandle(bad)).toBeNull();
   });
 });
