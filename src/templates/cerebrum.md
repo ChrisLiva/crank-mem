@@ -1,5 +1,0 @@
-# Cerebrum
-
-## Project Conventions
-
-## Memory
