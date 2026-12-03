@@ -97,6 +97,11 @@ describe("durable memory anchors, stage 1", () => {
     const payCrank = path.join(renamed, CRANK_DIR);
     saveConfig(payCrank, { ...loadConfig(payCrank), name: "billing" });
     registerClone(renamed, front.home);
+    // The clone's upgrade moved cerebrum.md into the store, and the citation check still reads the links line from the file.
+    fs.writeFileSync(
+      path.join(front.root, ".crank/cerebrum.md"),
+      `<!-- links: payments-api=${payId} -->\n`,
+    );
     // Session start reads the bullet from the store; the consolidation above still wrote it to the file.
     seedBullets(front.root, [{ kind: "memory", text: bullet }]);
     const env = { CRANK_HOME: front.home, CLAUDECODE: "" };

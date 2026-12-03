@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   BACKUPS_DIR,
-  CEREBRUM_FILE,
   MANIFEST_FILE,
   fileStamp,
   manifestDirs,
@@ -15,7 +14,7 @@ import { repoRelative } from "../hooks/lib/hook-io.ts";
 // recorded as absent. Read together, oldest dir first, the manifests form the
 // install record: the first entry per path is that file as it was before
 // crank-mem first changed it. Restore replays that entry for paths inside the
-// project, leaves every other path as is, and never replays .crank/cerebrum.md.
+// project and leaves every other path as is.
 
 interface ManifestEntry {
   original: string;
@@ -169,10 +168,8 @@ export function restoreInstall(crankDir: string): RestoreResult {
   const read = readInstallRecord(crankDir);
   if (!("record" in read)) return { status: "unreadable", ...read };
   const root = path.dirname(crankDir);
-  const cerebrum = path.join(crankDir, CEREBRUM_FILE);
   const paths: RestoredPath[] = [];
   for (const [original, entry] of read.record) {
-    if (original === cerebrum) continue;
     const restored = restoreEntry(root, original, entry);
     if (restored !== null) paths.push(restored);
   }

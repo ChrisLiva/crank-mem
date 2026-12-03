@@ -1,0 +1,217 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { cleanup, localDate, makeProject, plantMemory, runCli } from "./helpers.ts";
+import { initedCopy } from "./release-fixtures.ts";
+
+afterEach(cleanup);
+
+const TZ = "Pacific/Kiritimati";
+const MOVED = /^crank-mem: moved .*$/gm;
+
+const FIXTURE = `# Cerebrum
+
+intro prose line
+<!-- links: payments-api=0123456789abcdef0123456789abcdef01234567 -->
+
+## Project Conventions
+- **Style**: tabs (2026-01-02 @9a6627bb9e7c0123)
+
+## User Preferences
+- **Tone**: terse
+
+## Memory
+- **Wrapped**: first line
+  second line
+  - sub point (2026-02-03)
+- **Dated**: fixed on 2026-03-04 in \`src/a.ts\`
+
+## Key Learnings
+- **Legacy**: learned
+
+## Scratch
+- not imported
+stray line
+`;
+
+function cerebrumFile(root: string): string {
+  return path.join(root, ".crank", "cerebrum.md");
+}
+
+function importedCopies(root: string, prefix = "cerebrum-"): string[] {
+  const dir = path.join(root, ".crank", "backups", "imported");
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.startsWith(prefix) && name.endsWith(".md"))
+    .sort();
+}
+
+/** A project holding `text` as its `.crank/cerebrum.md`, with no store. */
+function projectWith(text: string): string {
+  const root = initedCopy();
+  for (const name of ["memory.db", "memory.db-wal", "memory.db-shm"])
+    fs.rmSync(path.join(root, ".crank", name), { force: true });
+  fs.writeFileSync(cerebrumFile(root), text);
+  return root;
+}
+
+function upgrade(root: string): ReturnType<typeof runCli> {
+  return runCli(root, ["upgrade"], { TZ });
+}
+
+function movedLines(stdout: string): string[] {
+  return stdout.match(MOVED) ?? [];
+}
+
+function got(root: string, ...handles: string[]): ReturnType<typeof runCli> {
+  return runCli(root, ["get", ...handles], { TZ });
+}
+
+describe("upgrade moves the cerebrum file into memory.db", () => {
+  test("each bullet under the five headings becomes a row, and the file is copied then deleted", () => {
+    const root = projectWith(FIXTURE);
+    expect(fs.existsSync(path.join(root, ".crank", "memory.db"))).toBe(false);
+    const run = upgrade(root);
+    expect(run.status).toBe(0);
+
+    const copies = importedCopies(root);
+    expect(copies).toHaveLength(1);
+    const copy = path.join(fs.realpathSync(root), ".crank", "backups", "imported", copies[0]!);
+    expect(movedLines(run.stdout)).toEqual([
+      `crank-mem: moved 5 bullets from .crank/cerebrum.md into memory.db (4 lines left out; copy at ${copy}).`,
+    ]);
+    expect(fs.readFileSync(copy, "utf-8")).toBe(FIXTURE);
+    expect(fs.existsSync(cerebrumFile(root))).toBe(false);
+    expect(fs.existsSync(path.join(root, ".crank", "memory.db"))).toBe(true);
+
+    const today = localDate(0, TZ);
+    const read = got(root, "b1", "b2", "b3", "b4", "b5");
+    expect(read.status).toBe(0);
+    expect(read.stdout.split("\n").filter((line) => line !== "")).toEqual([
+      `#b1 ${today} convention **Style**: tabs`,
+      "checked: 2026-01-02 @9a6627bb9e7c",
+      `#b2 ${today} convention **Tone**: terse`,
+      `checked: ${today}`,
+      `#b3 ${today} memory **Wrapped**: first line second line - sub point`,
+      "checked: 2026-02-03",
+      `#b4 ${today} memory **Dated**: fixed on 2026-03-04 in \`src/a.ts\``,
+      "checked: 2026-03-04",
+      `#b5 ${today} memory **Legacy**: learned`,
+      `checked: ${today}`,
+    ]);
+    expect(got(root, "b6").status).toBe(1);
+  });
+
+  test("commit mode adds the git note to the line", () => {
+    const root = projectWith(FIXTURE);
+    const configFile = path.join(root, ".crank", "config.json");
+    const config = JSON.parse(fs.readFileSync(configFile, "utf-8"));
+    config.git = "commit";
+    fs.writeFileSync(configFile, JSON.stringify(config, null, 2));
+    const run = upgrade(root);
+    expect(run.status).toBe(0);
+    expect(movedLines(run.stdout)).toHaveLength(1);
+    expect(movedLines(run.stdout)[0]).toEndWith("md). git will show the file as deleted.");
+  });
+
+  test("a second upgrade moves nothing, and a returning file adds no duplicate; a new bullet is redacted", () => {
+    const root = projectWith(FIXTURE);
+    expect(upgrade(root).status).toBe(0);
+    expect(movedLines(upgrade(root).stdout)).toEqual([]);
+
+    fs.writeFileSync(cerebrumFile(root), FIXTURE);
+    const again = upgrade(root);
+    expect(movedLines(again.stdout)).toHaveLength(1);
+    expect(movedLines(again.stdout)[0]).toStartWith(
+      "crank-mem: moved 0 bullets from .crank/cerebrum.md into memory.db (4 lines left out; copy at ",
+    );
+    expect(got(root, "b6").status).toBe(1);
+    expect(importedCopies(root)).toHaveLength(2);
+
+    const token = "hf_" + "a1".repeat(17);
+    fs.writeFileSync(
+      cerebrumFile(root),
+      `## do-not-repeat\n- **Fresh**: new one, token ${token}\n`,
+    );
+    const fresh = upgrade(root);
+    expect(movedLines(fresh.stdout)).toHaveLength(1);
+    expect(movedLines(fresh.stdout)[0]).toMatch(
+      /^crank-mem: moved 1 bullets from \.crank\/cerebrum\.md into memory\.db \(0 lines left out; copy at /,
+    );
+    expect(got(root, "b6").stdout).toStartWith(
+      `#b6 ${localDate(0, TZ)} memory **Fresh**: new one, token [redacted]\n`,
+    );
+  });
+
+  test("a file with no bullet is copied and deleted, and creates no store", () => {
+    const root = projectWith("# Cerebrum\n\n## Memory\n");
+    const run = upgrade(root);
+    expect(run.status).toBe(0);
+    expect(movedLines(run.stdout)).toHaveLength(1);
+    expect(movedLines(run.stdout)[0]).toStartWith(
+      "crank-mem: moved 0 bullets from .crank/cerebrum.md into memory.db (0 lines left out; copy at ",
+    );
+    expect(fs.existsSync(path.join(root, ".crank", "memory.db"))).toBe(false);
+    expect(importedCopies(root)).toHaveLength(1);
+    expect(fs.existsSync(cerebrumFile(root))).toBe(false);
+  });
+
+  test("a failed copy leaves the file and inserts nothing; the next upgrade moves it", () => {
+    const root = projectWith(FIXTURE);
+    const backups = path.join(root, ".crank", "backups");
+    fs.mkdirSync(backups, { recursive: true });
+    fs.chmodSync(backups, 0o555);
+    try {
+      const run = upgrade(root);
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain("crank-mem: could not move .crank/cerebrum.md into memory.db (");
+      expect(fs.readFileSync(cerebrumFile(root), "utf-8")).toBe(FIXTURE);
+    } finally {
+      fs.chmodSync(backups, 0o755);
+    }
+    const retry = upgrade(root);
+    expect(retry.status).toBe(0);
+    expect(movedLines(retry.stdout)[0]).toContain("moved 5 bullets");
+    expect(movedLines(retry.stdout)[0]).toContain("(4 lines left out");
+  });
+
+  test("a store the write cannot open leaves the file and fails", () => {
+    const root = projectWith(FIXTURE);
+    plantMemory(root, "unreadable");
+    const run = upgrade(root);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("crank-mem: could not move .crank/cerebrum.md into memory.db (");
+    expect(fs.readFileSync(cerebrumFile(root), "utf-8")).toBe(FIXTURE);
+  });
+
+  test("the archive file is copied away and deleted, its contents not imported", () => {
+    const root = initedCopy();
+    fs.rmSync(cerebrumFile(root), { force: true });
+    const archive = path.join(root, ".crank", "cerebrum-archive.md");
+    fs.writeFileSync(archive, "- **Archived**: old\n");
+    expect(upgrade(root).status).toBe(0);
+    expect(fs.existsSync(archive)).toBe(false);
+    const copies = importedCopies(root, "cerebrum-archive-");
+    expect(copies).toHaveLength(1);
+    expect(
+      fs.readFileSync(path.join(root, ".crank", "backups", "imported", copies[0]!), "utf-8"),
+    ).toBe("- **Archived**: old\n");
+    const found = runCli(root, ["search", "Archived"], { TZ });
+    expect(found.stdout).not.toContain("Archived");
+  });
+});
+
+describe("nothing seeds the cerebrum file", () => {
+  test("init creates none and upgrade seeds none", () => {
+    const { root } = makeProject();
+    const init = runCli(root, ["init", "--yes", "--codex", "skip"]);
+    expect(init.status).toBe(0);
+    expect(init.stdout).not.toContain("seeded");
+    expect(fs.existsSync(cerebrumFile(root))).toBe(false);
+    const run = upgrade(root);
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toContain("seeded");
+    expect(fs.existsSync(cerebrumFile(root))).toBe(false);
+  });
+});

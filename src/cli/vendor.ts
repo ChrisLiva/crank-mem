@@ -47,7 +47,3 @@ function hookFiles(dir: string): Map<string, Buffer> {
   }
   return files;
 }
-
-export function templatePath(name: string): string {
-  return path.join(REPO_ROOT, "src", "templates", name);
-}

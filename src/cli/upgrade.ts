@@ -8,6 +8,7 @@ import { dashboardCurrent, dashboardDir, installPackages, setUpDashboard } from 
 import { openProject, reportMigration, reportOrphans } from "./project.ts";
 import { newBackupDir } from "./backups.ts";
 import { printReport, repairInstall, resolveCodex } from "./install.ts";
+import { failedLine, importCerebrum, movedLine } from "./import-cerebrum.ts";
 import {
   CONFIG_FILE,
   CRANK_DIR,
@@ -201,9 +202,32 @@ function repairSync(root: string, crankDir: string): boolean {
   const migration = migrateStore(root);
   reportMigration(migration);
   reportOrphans(migration);
+  const imported = importCerebrumFile(root, crankDir);
 
+  reportVersion(prev, stamped.vendored_version, current);
+  return repaired.failed || imported;
+}
+
+/** Says the install was already current, or that its vendored hooks moved to `current`. */
+function reportVersion(prev: string, vendored: string, current: string): void {
   if (prev === current) console.log(`crank-mem: already at ${current} — nothing else to do.`);
-  else if (stamped.vendored_version === current)
+  else if (vendored === current)
     console.log(`crank-mem: upgraded vendored hooks ${prev} → ${current}`);
-  return repaired.failed;
+}
+
+/** Moves `.crank/cerebrum.md` into `memory.db`, printing its line; true when the move failed. */
+function importCerebrumFile(root: string, crankDir: string): boolean {
+  const result = importCerebrum(root, crankDir);
+  if (result.status === "failed") {
+    console.error(failedLine(".crank/cerebrum.md", "memory.db", result.error));
+    return true;
+  }
+  if (result.status === "moved") {
+    const commit = loadConfig(crankDir).git === "commit";
+    console.log(
+      movedLine(".crank/cerebrum.md", "memory.db", result) +
+        (commit ? " git will show the file as deleted." : ""),
+    );
+  }
+  return false;
 }

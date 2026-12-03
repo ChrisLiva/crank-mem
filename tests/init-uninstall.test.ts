@@ -83,10 +83,6 @@ describe("init → uninstall round-trip", () => {
     expect(fs.existsSync(path.join(root, ".crank/code.db"))).toBe(true);
     for (const retired of ["anatomy.md", "anatomy-index.json", "anatomy-index.lock"])
       expect(fs.existsSync(path.join(root, ".crank", retired))).toBe(false);
-    expect(fs.existsSync(path.join(root, ".crank/cerebrum.md"))).toBe(true);
-    expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf-8")).toBe(
-      "# Cerebrum\n\n## Project Conventions\n\n## Memory\n",
-    );
     expect(fs.existsSync(path.join(root, ".crank/journal.md"))).toBe(false);
     expect(fs.existsSync(path.join(root, ".crank/hooks/lib/scanner.ts"))).toBe(true);
 
@@ -207,7 +203,6 @@ describe("init → uninstall round-trip", () => {
     expect(cli(root, codexHome, "upgrade").stdout).not.toContain("ignore block");
     cli(root, codexHome, "uninstall", "--yes", "--keep-crank");
     expect(fs.readFileSync(gitignore, "utf-8")).toBe("dist/\n");
-    expect(fs.existsSync(path.join(root, ".crank/cerebrum.md"))).toBe(true);
   });
 
   test("upgrade replaces a pre-allowlist .crank/.gitignore, and restore brings the old one back", () => {
@@ -227,25 +222,6 @@ describe("init → uninstall round-trip", () => {
     expect(cli(root, codexHome, "upgrade").stdout).not.toContain(".crank/.gitignore");
     cli(root, codexHome, "uninstall", "--yes", "--restore", "--keep-crank");
     expect(fs.readFileSync(crankGitignore, "utf-8")).toBe(denylist);
-  });
-
-  test("restore keeps a cerebrum edited after upgrade replaced its template preamble", () => {
-    const { root, codexHome } = makeProject();
-    cli(root, codexHome, "init", "--yes", "--git", "commit", "--codex", "skip");
-    const cerebrum = path.join(root, ".crank/cerebrum.md");
-    const preamble = fs.readFileSync(
-      path.join(import.meta.dir, "../src/templates/cerebrum-preamble-0.8.1.md"),
-    );
-    fs.writeFileSync(cerebrum, Buffer.concat([preamble, Buffer.from("## Memory\n")]));
-    const up = cli(root, codexHome, "upgrade");
-    expect(up.status).toBe(0);
-    expect(up.stdout).toContain("replaced the template preamble of .crank/cerebrum.md");
-    fs.appendFileSync(cerebrum, "- **Kept**: added after upgrade (2026-11-05)\n");
-    const memorySnapshot = plantSnapshot(root);
-    const un = cli(root, codexHome, "uninstall", "--yes", "--restore", "--keep-crank");
-    expect(un.status).toBe(0);
-    expect(fs.readFileSync(cerebrum, "utf-8")).toContain("**Kept**: added after upgrade");
-    expect(fs.readFileSync(memorySnapshot, "utf8")).toBe(SNAPSHOT_BYTES);
   });
 
   test("--delete-crank deletes only crank-mem's files and keeps another tool's", () => {
@@ -455,14 +431,13 @@ describe("init → uninstall round-trip", () => {
     }, 20_000);
   }
 
-  test("restore replays a planted later record: inside copies only, never cerebrum or outside paths", () => {
+  test("restore replays a planted later record: inside copies only, never outside paths", () => {
     const { root, codexHome } = makeProject();
     expect(cli(root, codexHome, "init", "--yes", "--codex", "skip").status).toBe(0);
     const r = fs.realpathSync(root);
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "crank-outside-"));
     fs.writeFileSync(path.join(outside, "z"), "keep\n");
     const entries = [
-      { original: path.join(r, ".crank/cerebrum.md"), backupFile: "0-cerebrum.md" },
       { original: "rel/x", backupFile: "1-x" },
       { original: path.join(r, "sub/dir/y.txt"), backupFile: "2-y.txt" },
       { original: path.join(r, "gone.txt"), backupFile: null },
@@ -474,16 +449,12 @@ describe("init → uninstall round-trip", () => {
       root,
       JSON.stringify({ createdAt: "2999-01-01T00-00-00-000Z", entries }),
     );
-    fs.writeFileSync(path.join(dir, "0-cerebrum.md"), "# Old cerebrum\n");
     fs.writeFileSync(path.join(dir, "1-x"), "old x\n");
     fs.writeFileSync(path.join(dir, "2-y.txt"), "y\n");
     fs.writeFileSync(path.join(root, "made.txt"), "made\n");
-    const cerebrumBefore = fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf-8");
 
     const un = cli(root, codexHome, "uninstall", "--yes", "--restore", "--keep-crank");
     expect(un.status).toBe(0);
-    expect(fs.readFileSync(path.join(root, ".crank/cerebrum.md"), "utf-8")).toBe(cerebrumBefore);
-    expect(un.stdout).not.toContain("cerebrum.md");
     expect(un.stdout).toContain("  left rel/x as is (outside this project)\n");
     expect(fs.existsSync(path.join(root, "rel/x"))).toBe(false);
     expect(fs.readFileSync(path.join(root, "sub/dir/y.txt"), "utf-8")).toBe("y\n");

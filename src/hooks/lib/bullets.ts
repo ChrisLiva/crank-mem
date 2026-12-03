@@ -12,6 +12,31 @@ export const ISO_DATE = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
  */
 export const STAMPED_DATE = /\b(\d{4}-\d{2}-\d{2})(?:\s+@([0-9a-f]{7,40}))?\b/g;
 
+const TRAILING_STAMP = new RegExp(`\\s*\\(${STAMPED_DATE.source}\\)\\s*$`);
+
+/**
+ * One trailing `(<date> @<sha>)` or `(<date>)` taken off a bullet line: the rest trimmed, the date,
+ * and the sha cut to its first 12 characters; the date and sha are null when the line has no such stamp.
+ */
+export function splitStamp(line: string): {
+  text: string;
+  date: string | null;
+  sha: string | null;
+} {
+  const m = TRAILING_STAMP.exec(line);
+  if (m === null) return { text: line.trim(), date: null, sha: null };
+  return { text: line.slice(0, m.index).trim(), date: m[1]!, sha: m[2]?.slice(0, 12) ?? null };
+}
+
+/** Each line trimmed, the empty ones dropped, the rest joined by one space. */
+export function joinLines(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join(" ");
+}
+
 /** The commit a bullet was last confirmed at: its last date's stamp; null when the text carries none. */
 export function bulletSha(text: string): string | null {
   let sha: string | null = null;

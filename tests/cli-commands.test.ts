@@ -701,7 +701,7 @@ describe("upgrade", () => {
     });
   }
 
-  test("stale stamp: re-vendors, updates stamp, preserves config/cerebrum/journal", () => {
+  test("stale stamp: re-vendors, updates stamp, preserves config/journal", () => {
     const root = initedCopy(ALPHA);
     const crankDir = path.join(root, ".crank");
     // Simulate an old vendored version + user data.
@@ -710,7 +710,6 @@ describe("upgrade", () => {
     config.vendored_version = "0.10.0";
     config.injection_budget_bytes = 1234; // user-tuned value must survive
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-    fs.appendFileSync(path.join(crankDir, "cerebrum.md"), "- custom memory\n");
     fs.appendFileSync(path.join(crankDir, "journal.md"), "- 2026-07-29: shipped the thing\n");
     fs.writeFileSync(path.join(crankDir, "hooks/session-start.ts"), "// stale vendored copy\n");
 
@@ -727,7 +726,6 @@ describe("upgrade", () => {
     expect(fs.readFileSync(path.join(crankDir, "hooks/session-start.ts"), "utf-8")).not.toContain(
       "stale vendored copy",
     );
-    expect(fs.readFileSync(path.join(crankDir, "cerebrum.md"), "utf-8")).toContain("custom memory");
     expect(fs.readFileSync(path.join(crankDir, "journal.md"), "utf-8")).toContain(
       "shipped the thing",
     );
@@ -957,107 +955,6 @@ describe("upgrade", () => {
     expect(cli(root, "upgrade").status).toBe(0);
     expect(fs.readFileSync(path.join(root, ".codex/hooks.json"), "utf-8")).toBe(own);
   });
-
-  // 0.8.1 and earlier seeded the cerebrum with a protocol preamble; frozen here.
-  function frozenPreamble(): string {
-    const text = fs.readFileSync(
-      path.join(import.meta.dir, "../src/templates/cerebrum-preamble-0.8.1.md"),
-      "utf-8",
-    );
-    expect(Buffer.byteLength(text)).toBe(375);
-    expect(crypto.createHash("sha256").update(text).digest("hex")).toBe(
-      "3439e3f1b33c1c6286c0f1537a324567e5515a1a0d63e3f05c414de73452850d",
-    );
-    return text;
-  }
-
-  test("replaces an unedited template preamble once, after backing up the cerebrum", () => {
-    const root = initedCopy(ALPHA);
-    const crankDir = path.join(root, ".crank");
-    const cerebrum = path.join(crankDir, "cerebrum.md");
-    const old = Buffer.concat([
-      Buffer.from(frozenPreamble()),
-      Buffer.from("## Memory\n- x "),
-      Buffer.from([0xff]),
-      Buffer.from("\n"),
-    ]);
-    fs.writeFileSync(cerebrum, old);
-
-    const run = cli(root, "upgrade");
-    expect(run.status).toBe(0);
-    expect(run.stdout.split("\n")).toContain(
-      "  replaced the template preamble of .crank/cerebrum.md",
-    );
-    expect(
-      fs
-        .readFileSync(cerebrum)
-        .equals(
-          Buffer.concat([
-            Buffer.from("# Cerebrum\n\n## Memory\n- x "),
-            Buffer.from([0xff]),
-            Buffer.from("\n"),
-          ]),
-        ),
-    ).toBe(true);
-
-    const copies = path.join(crankDir, "backups/cerebrum");
-    const names = fs.readdirSync(copies).filter((f) => f.endsWith(".md"));
-    expect(names).toHaveLength(1);
-    expect(fs.readFileSync(path.join(copies, names[0]!)).equals(old)).toBe(true);
-
-    const backups = path.join(crankDir, "backups");
-    for (const dir of fs.readdirSync(backups)) {
-      const file = path.join(backups, dir, "manifest.json");
-      if (!fs.existsSync(file)) continue;
-      const manifest = JSON.parse(fs.readFileSync(file, "utf-8"));
-      expect(
-        manifest.entries.some((e: { original: string }) =>
-          e.original.endsWith("/.crank/cerebrum.md"),
-        ),
-      ).toBe(false);
-    }
-
-    const listing = fs.readdirSync(backups);
-    const copyListing = fs.readdirSync(copies);
-    const again = cli(root, "upgrade");
-    expect(again.status).toBe(0);
-    expect(again.stdout).not.toContain("replaced the template preamble");
-    expect(fs.readdirSync(backups)).toEqual(listing);
-    expect(fs.readdirSync(copies)).toEqual(copyListing);
-  });
-
-  test("keeps an edited preamble, and a cerebrum whose backup fails, byte for byte", () => {
-    const root = initedCopy(ALPHA);
-    const crankDir = path.join(root, ".crank");
-    const cerebrum = path.join(crankDir, "cerebrum.md");
-    const edited = [
-      "# Cerebrum\n\nMy own notes.\n\n## Memory\n",
-      frozenPreamble() + "- no heading — ünïcode (2026-10-01)\n",
-      "",
-    ];
-    for (const text of edited) {
-      fs.writeFileSync(cerebrum, text);
-      const run = cli(root, "upgrade");
-      expect(run.status).toBe(0);
-      expect(run.stdout).not.toContain("replaced the template preamble");
-      expect(fs.readFileSync(cerebrum, "utf-8")).toBe(text);
-    }
-
-    const unedited = frozenPreamble() + "## Memory\n";
-    fs.writeFileSync(cerebrum, unedited);
-    const backups = path.join(crankDir, "backups");
-    fs.chmodSync(backups, 0o555);
-    try {
-      const run = cli(root, "upgrade");
-      expect(run.status).toBe(1);
-      expect(run.stderr).toContain(
-        "crank-mem: could not replace the template preamble of .crank/cerebrum.md (",
-      );
-      expect(fs.readFileSync(cerebrum, "utf-8")).toBe(unedited);
-    } finally {
-      fs.chmodSync(backups, 0o755);
-    }
-  }, 20_000);
 });
 
 describe("flags", () => {

@@ -3,12 +3,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   REPO_ROOT,
-  hookContext,
   makeCrankHome,
   makeProject,
   runCli,
-  runHook,
-  seedBullets,
   snapshot,
   stopDigests,
   tempDir,
@@ -21,7 +18,6 @@ import { applyInstall, removeInstall, repairInstall, resolveCodex } from "../src
 import type { Report } from "../src/cli/install-support.ts";
 import { defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { CRANK_ALLOW_RULES, crankHooks } from "../src/cli/settings.ts";
-import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { V1_DDL } from "./fixtures/schema-v1.ts";
 
 // A home without a stop state lets init and upgrade start a daemon that rewrites .crank/ under the test.
@@ -112,15 +108,6 @@ function expectInitRecorded(root: string, choice: Choice): void {
   const parsed = readConfig(root);
   expect(parsed.codex).toBe(choice);
   expect("codex_trust_written" in parsed).toBe(false);
-  expectCerebrumSeeded(root);
-}
-
-function expectCerebrumSeeded(root: string): void {
-  expect(
-    fs
-      .readFileSync(path.join(root, ".crank/cerebrum.md"))
-      .equals(fs.readFileSync(path.join(REPO_ROOT, "src/templates/cerebrum.md"))),
-  ).toBe(true);
 }
 
 describe("init records the Codex choice", () => {
@@ -232,7 +219,6 @@ for (const git of ["commit", "ignore", "exclude"] as const) {
     const excludeBefore = fs.readFileSync(exclude);
     const init = cli(root, codexHome, home, "init", "--yes", "--git", git, ...CODEX_FLAGS.review);
     expect(init.status).toBe(0);
-    expectCerebrumSeeded(root);
     const real = fs.realpathSync(root);
     expect(registeredRoots(home)).toContain(real);
     const backupsBefore = fs.readdirSync(backups);
@@ -455,12 +441,6 @@ const repairCases: {
     damage: (root) => fs.rmSync(path.join(root, ".crank/.gitignore")),
     files: (root) => [path.join(root, ".crank/.gitignore")],
     line: "  wrote the allowlist .crank/.gitignore",
-  },
-  {
-    name: "cerebrum",
-    damage: (root) => fs.rmSync(path.join(root, ".crank/cerebrum.md")),
-    files: (root) => [path.join(root, ".crank/cerebrum.md")],
-    line: "  seeded .crank/cerebrum.md from the template",
   },
   {
     name: "registry",
@@ -716,16 +696,6 @@ const failedWriteCases: { name: string; damage(root: string): () => void; line: 
     },
     line: "crank-mem: could not write .git/info/exclude (",
   },
-  {
-    name: "cerebrum seed",
-    damage: (root) => {
-      const dir = path.join(root, ".crank");
-      fs.rmSync(path.join(dir, "cerebrum.md"));
-      fs.chmodSync(dir, 0o555);
-      return () => fs.chmodSync(dir, 0o755);
-    },
-    line: "crank-mem: could not seed .crank/cerebrum.md from the template (",
-  },
 ];
 
 for (const c of failedWriteCases) {
@@ -852,15 +822,6 @@ test("a failed re-vendor prints no summary line and exits 1", () => {
   expect(readConfig(root).vendored_version).toBe("0.0.1");
 }, 20_000);
 
-test("init leaves an existing cerebrum alone", () => {
-  const p = project();
-  const cerebrumPath = path.join(p.crankDir, "cerebrum.md");
-  fs.mkdirSync(p.crankDir, { recursive: true });
-  fs.writeFileSync(cerebrumPath, "# Mine\n");
-  expect(initIn(p).failed).toBe(false);
-  expect(fs.readFileSync(cerebrumPath, "utf-8")).toBe("# Mine\n");
-});
-
 test("a failing first file scan stops init before wiring anything", () => {
   const { root, codexHome } = makeProject();
   const exclude = path.join(root, ".git/info/exclude");
@@ -911,50 +872,4 @@ test("a failing item stops init partway", () => {
   expect(fs.readFileSync(exclude).equals(excludeBefore)).toBe(true);
   const registry = path.join(home, "projects.json");
   if (fs.existsSync(registry)) expect(fs.readFileSync(registry, "utf-8")).not.toContain(root);
-});
-
-test("upgrade renames the User Preferences heading to Project Conventions and leaves every other byte", () => {
-  const p = project();
-  initIn(p);
-  const cerebrumPath = path.join(p.crankDir, "cerebrum.md");
-  const before = Buffer.concat([
-    Buffer.from(
-      "# Cerebrum\r\n\n<!-- links: -->\n\n## user preferences \r\n- tabs ünïcode (2026-10-01)\n",
-    ),
-    Buffer.from([0xff]),
-    Buffer.from("\n\n### User Preferences\n- keep\n\n## Memory\n- m1\n"),
-  ]);
-  fs.writeFileSync(cerebrumPath, before);
-
-  const first = upgradeIn(p);
-  expect(first.failed).toBe(false);
-  expect(first.lines).toContain(
-    "  renamed the User Preferences heading of .crank/cerebrum.md to Project Conventions",
-  );
-  const after = fs.readFileSync(cerebrumPath);
-  expect(after.toString("latin1")).toBe(
-    before.toString("latin1").replace("## user preferences \r", "## Project Conventions \r"),
-  );
-
-  const copies = path.join(p.crankDir, "backups/cerebrum");
-  const names = fs.readdirSync(copies).filter((f) => f.endsWith(".md"));
-  expect(names).toHaveLength(1);
-  expect(fs.readFileSync(path.join(copies, names[0]!)).equals(before)).toBe(true);
-
-  // Session start reads the store, which `upgrade` does not yet fill from the file.
-  seedBullets(p.root, [
-    { kind: "project_convention", text: "tabs ünïcode", checkedDate: "2026-10-01" },
-  ]);
-  const ctx = hookContext(
-    runHook("src/hooks/session-start.ts", JSON.stringify(claudeSessionStart(p.root)), p.root, {
-      CRANK_HOME: p.home,
-    }),
-  );
-  expect(ctx).toContain("### Project Conventions\n- tabs ünïcode (2026-10-01)");
-  expect(ctx).not.toContain("User Preferences");
-
-  const second = upgradeIn(p);
-  expect(second.lines.join("\n")).not.toContain("renamed the User Preferences heading");
-  expect(fs.readFileSync(cerebrumPath).equals(after)).toBe(true);
-  expect(fs.readdirSync(copies).filter((f) => f.endsWith(".md"))).toEqual(names);
 });

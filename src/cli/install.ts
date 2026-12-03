@@ -2,11 +2,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { hasCrankHooks } from "./settings.ts";
 import { registerProject, unregisterProject } from "../hooks/lib/registry.ts";
-import { templatePath, vendorHooks, vendoredHooksCurrent } from "./vendor.ts";
+import { vendorHooks, vendoredHooksCurrent } from "./vendor.ts";
 import { cliVersion } from "./version.ts";
 import type { OpenedProject } from "./project.ts";
 import { saveConfig, type CodexChoice, type CrankConfig } from "../hooks/lib/config.ts";
-import { backupCerebrum, CEREBRUM_FILE, splitPreamble } from "../hooks/lib/cerebrum-files.ts";
 import {
   attemptRepair,
   installPaths,
@@ -64,67 +63,6 @@ const vendoredHooks: InstallItem = {
   remove: () => report(),
 };
 
-/** Copy the template to .crank/cerebrum.md when none exists; true exactly when it copied. */
-function seedCerebrum(crankDir: string): boolean {
-  const cerebrumPath = path.join(crankDir, CEREBRUM_FILE);
-  if (fs.existsSync(cerebrumPath)) return false;
-  fs.copyFileSync(templatePath(CEREBRUM_FILE), cerebrumPath);
-  return true;
-}
-
-const USER_PREFERENCES_HEADING = /^## [ \t]*user preferences(?=[ \t\r]*$)/gim;
-
-const cerebrum: InstallItem = {
-  apply({ crankDir }) {
-    seedCerebrum(crankDir);
-    return report();
-  },
-  repair({ crankDir }) {
-    const r = report();
-    const cerebrumPath = path.join(crankDir, CEREBRUM_FILE);
-    let seeded = false;
-    attemptRepair(r, `seed .crank/${CEREBRUM_FILE} from the template`, () => {
-      seeded = seedCerebrum(crankDir);
-      if (seeded) r.lines.push(`  seeded .crank/${CEREBRUM_FILE} from the template`);
-    });
-    if (seeded || r.failed) return r;
-    // 0.8.1 and earlier seeded the cerebrum with a protocol preamble telling
-    // agents how to keep it; consolidation keeps cerebrum, so an unedited copy of
-    // that preamble gives way to the current template's. An edited one is the
-    // user's and stays. latin1 maps each byte to one char, so the body's bytes
-    // survive the rewrite even when they are not valid UTF-8.
-    attemptRepair(r, `replace the template preamble of .crank/${CEREBRUM_FILE}`, () => {
-      const { preamble, body } = splitPreamble(fs.readFileSync(cerebrumPath, "latin1"));
-      if (preamble === fs.readFileSync(templatePath("cerebrum-preamble-0.8.1.md"), "latin1")) {
-        const fresh = splitPreamble(
-          fs.readFileSync(templatePath(CEREBRUM_FILE), "latin1"),
-        ).preamble;
-        if (backupCerebrum(crankDir, fs.readFileSync(cerebrumPath)) === null)
-          throw new Error("could not back up the cerebrum");
-        fs.writeFileSync(cerebrumPath, fresh + (body ?? ""), "latin1");
-        r.lines.push(`  replaced the template preamble of .crank/${CEREBRUM_FILE}`);
-      }
-    });
-    if (r.failed) return r;
-    // The injection reads only the Project Conventions heading, so a cerebrum written
-    // before the rename keeps its bullets by taking the new heading text; every other
-    // byte stays.
-    attemptRepair(r, `rename the User Preferences heading of .crank/${CEREBRUM_FILE}`, () => {
-      const text = fs.readFileSync(cerebrumPath, "latin1");
-      const renamed = text.replace(USER_PREFERENCES_HEADING, "## Project Conventions");
-      if (renamed === text) return;
-      if (backupCerebrum(crankDir, fs.readFileSync(cerebrumPath)) === null)
-        throw new Error("could not back up the cerebrum");
-      fs.writeFileSync(cerebrumPath, renamed, "latin1");
-      r.lines.push(
-        `  renamed the User Preferences heading of .crank/${CEREBRUM_FILE} to Project Conventions`,
-      );
-    });
-    return r;
-  },
-  remove: () => report(),
-};
-
 function ensureRegistered({ root }: InstallContext): Report {
   registerProject(root);
   return report();
@@ -145,7 +83,6 @@ const ITEMS: InstallItem[] = [
   codexWiring,
   crankGitignore,
   gitIgnoreState,
-  cerebrum,
   registry,
 ];
 
