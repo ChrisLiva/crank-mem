@@ -2,13 +2,9 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import type { SymbolRow } from "./code-graph.ts";
 import { pendingCount, readCodeDb } from "./code-db.ts";
-import { storeLinks } from "./citations.ts";
+import { contractPeers } from "./linked.ts";
 import { braceNames, resolveTsJs, TS_JS_EXTENSIONS, TS_JS_NAMED } from "./imports.ts";
 import { byCodeUnit, TEST_PATH } from "./indexable.ts";
-import { CRANK_DIR, loadConfig } from "./config.ts";
-import { projectName } from "./owner.ts";
-import { installedStores } from "./registry.ts";
-import { readStoreSync } from "./memory.ts";
 
 // The contracts table: per-file text facts about an interface two files share without importing
 // each other, here an rpc named by a `.proto` file or a table a model provides and a query reads.
@@ -302,41 +298,6 @@ function consumersOfRpc(db: sqlite.DatabaseSync, rpc: string): Consumer[] {
 /** How long a pairing waits on a writer of each linked project's `code.db`. */
 export const LINKED_WAIT_MS = 100;
 
-const MAX_LINKED = 3;
-
-type LinkedRoot = { name: string; root: string };
-
-// One process run reads the project registry and every store's links once per root.
-const linkedMemo = new Map<string, LinkedRoot[]>();
-
-/**
- * The projects `root` links, plus the installed projects whose store links `root` (by id when the link
- * and `root`'s config both hold one, else by name); each once, by name, the first MAX_LINKED.
- */
-export function linkedRoots(root: string): LinkedRoot[] {
-  const known = linkedMemo.get(root);
-  if (known) return known;
-  const found = new Map<string, LinkedRoot>();
-  for (const linked of storeLinks(root)) found.set(linked.root, linked);
-  const name = projectName(root);
-  const { id } = loadConfig(path.join(root, CRANK_DIR));
-  const linksRoot = (link: { name: string; id: string | null }) =>
-    link.id !== null && id !== "" ? link.id === id : link.name === name;
-  for (const store of installedStores()) {
-    if (found.has(store.root)) continue;
-    const links = readStoreSync(store.root, (memory) => memory.links());
-    if (links.status === "open" && links.value.some(linksRoot)) {
-      found.set(store.root, { name: projectName(store.root), root: store.root });
-    }
-  }
-  found.delete(root);
-  const linked = [...found.values()]
-    .sort((a, b) => byCodeUnit(a.name, b.name))
-    .slice(0, MAX_LINKED);
-  linkedMemo.set(root, linked);
-  return linked;
-}
-
 const dirNames = (file: string): string[] =>
   path.posix
     .dirname(file)
@@ -416,7 +377,7 @@ function tableConsumers(
       )
       .map((c) => ({ project, path: c.path, line: c.line, name: c.symbol }));
   const result: TableConsumers = { ...none, own: paired(tableRows(db, "consumes", names), null) };
-  for (const linked of linkedRoots(root)) {
+  for (const linked of contractPeers(root)) {
     readCodeDb(
       linked.root,
       (other) => {
@@ -493,7 +454,7 @@ export function providerTables(root: string, rel: string, busyMs: number): Provi
   );
   if (names.length === 0) return [];
   const found: ProviderTable[] = [];
-  for (const linked of linkedRoots(root)) {
+  for (const linked of contractPeers(root)) {
     readCodeDb(
       linked.root,
       (other) => {

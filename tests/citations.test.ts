@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { citationCheck, fileCitations, storeLinks } from "../src/hooks/lib/citations.ts";
+import { citationCheck, fileCitations } from "../src/hooks/lib/citations.ts";
+import { linkedProjectsOf } from "../src/hooks/lib/linked.ts";
 import { hookBudget } from "../src/hooks/lib/git-changes.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
@@ -259,16 +260,16 @@ describe("a citation whose first segment names a linked project", () => {
   });
 });
 
-test("storeLinks lists a store's linked projects, and none when the store cannot be read", () => {
+test("linkedProjectsOf lists a store's linked projects, and none when the store cannot be read", () => {
   const linked = makeCrankProject();
   registerProject(linked);
   const root = makeCrankProject();
   seedMemory(root, [], { links: [projectName(linked)] });
-  expect(storeLinks(root)).toEqual([{ name: projectName(linked), root: linked }]);
-  expect(storeLinks(makeCrankProject())).toEqual([]);
+  expect(linkedProjectsOf(root)).toEqual([{ name: projectName(linked), root: linked }]);
+  expect(linkedProjectsOf(makeCrankProject())).toEqual([]);
   for (const state of ["newer", "unreadable"] as const) {
     const r = makeCrankProject();
     plantMemory(r, state);
-    expect(storeLinks(r)).toEqual([]);
+    expect(linkedProjectsOf(r)).toEqual([]);
   }
 });

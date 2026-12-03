@@ -10,7 +10,7 @@ import { debugEvent } from "./debug.ts";
 import { driftNote } from "./drift.ts";
 import { formatLine, readStoreSync, type StoreRead } from "./memory.ts";
 import { readPreferencesSync } from "./preferences-store.ts";
-import { linkedProjects } from "./registry.ts";
+import { linkedProjects } from "./linked.ts";
 import { digestGate, type DigestGate } from "./spool.ts";
 import type { CrankConfig } from "./config.ts";
 import type { UsageEvent } from "./usage.ts";

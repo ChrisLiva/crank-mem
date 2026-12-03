@@ -9,7 +9,7 @@ import { debugEvent } from "../hooks/lib/debug.ts";
 import { commitAtOrBefore, headCommit, UNCAPPED } from "../hooks/lib/git-changes.ts";
 import { localDate, type Memory, type PendingWork } from "../hooks/lib/memory.ts";
 import { openPreferencesForWrite, readPreferencesSync } from "../hooks/lib/preferences-store.ts";
-import { linkedProjects } from "../hooks/lib/registry.ts";
+import { linkedProjects } from "../hooks/lib/linked.ts";
 import { preferencesFile } from "../hooks/lib/user-state.ts";
 import { PROPOSAL_KINDS, type ConsolidationOutcome } from "../hooks/lib/wire.ts";
 import { oneLine } from "./digest-prompt.ts";

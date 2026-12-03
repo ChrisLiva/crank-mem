@@ -3,8 +3,7 @@ import * as path from "node:path";
 import { bulletSha, ISO_DATE } from "./bullets.ts";
 import { readCodeDb } from "./code-db.ts";
 import { changesSince, commitAtOrBefore, type GitBudget } from "./git-changes.ts";
-import { readStoreSync } from "./memory.ts";
-import { linkedProjects, projectResolver } from "./registry.ts";
+import { linkedProjectsOf, linkRoots } from "./linked.ts";
 
 /** The linked projects a checker may consult. */
 type Links = () => { name: string; root: string }[];
@@ -59,23 +58,11 @@ interface LinkedPlacements {
 
 function linkedPlacements(links: Links, home: string): LinkedPlacements {
   let roots: Map<string, string> | undefined;
-  let stored: Map<string, string> | undefined;
   const placements = new Map<string, Placement>();
-  const viaStore = (name: string): string | undefined => {
-    if (!stored) {
-      stored = new Map();
-      const read = readStoreSync(home, (memory) => memory.links());
-      const resolve = projectResolver();
-      for (const ref of read.status === "open" ? read.value : []) {
-        const root = resolve(ref);
-        if (root !== null && !stored.has(ref.name)) stored.set(ref.name, root);
-      }
-    }
-    return stored.get(name);
-  };
+  const storedRoot = linkRoots(home);
   return {
     rootOf: (name) =>
-      viaStore(name) ?? (roots ??= new Map(links().map((p) => [p.name, p.root]))).get(name),
+      storedRoot(name) ?? (roots ??= new Map(links().map((p) => [p.name, p.root]))).get(name),
     at: (root) => {
       let linked = placements.get(root);
       if (!linked) placements.set(root, (linked = placement(root)));
@@ -105,7 +92,7 @@ function linkedPlacements(links: Links, home: string): LinkedPlacements {
 export function citationCheck(
   home: { root: string },
   budget: GitBudget | null,
-  linked: { resolve: Links } | { ignore: Links } = { resolve: () => storeLinks(home.root) },
+  linked: { resolve: Links } | { ignore: Links } = { resolve: () => linkedProjectsOf(home.root) },
 ): CitationCheck {
   const resolve = "resolve" in linked;
   const placements = linkedPlacements(resolve ? linked.resolve : linked.ignore, home.root);
@@ -205,10 +192,4 @@ export function fileCitations(text: string): string[] {
     if (match) cited.push(match[1]!.replace(/^\.\//, ""));
   }
   return cited;
-}
-
-/** `registry.ts` → `linkedProjects` of the project's store; none when the store cannot be read. */
-export function storeLinks(root: string): ReturnType<Links> {
-  const links = readStoreSync(root, linkedProjects);
-  return links.status === "open" ? links.value : [];
 }

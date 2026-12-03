@@ -1400,6 +1400,18 @@ describe("cross-repo memory", () => {
     }
   });
 
+  test("search reads the stores this store links, never the stores that link it", () => {
+    const ws = workspace();
+    const title = "Zanzibar quokka ledger";
+    seedMemory(ws.H, []);
+    seedMemory(ws.payments, [{ title }], { links: ["H"] });
+    const search = (args: string[]) => runCli(ws.H, ["search", ...args, title], sessionless(ws));
+    const plain = search([]);
+    expect(plain.status).toBe(0);
+    expect(plain.stdout).not.toContain(title);
+    expect(search(["--project", "payments-api"]).stdout).toContain(title);
+  });
+
   test("stats counts cited paths as the excerpt tags them, with and without the store", () => {
     const ws = workspace();
     seedMemory(ws.H, [], { links: ["payments-api"] });

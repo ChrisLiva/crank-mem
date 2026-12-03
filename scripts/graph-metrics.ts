@@ -9,12 +9,12 @@ import { calleesOf, type SymbolRow } from "../src/hooks/lib/code-graph.ts";
 import { CRANK_DIR, loadConfig } from "../src/hooks/lib/config.ts";
 import {
   LINKED_WAIT_MS,
-  linkedRoots,
   providerTables,
   rpcPairs,
   type ProviderTable,
   type RpcPair,
 } from "../src/hooks/lib/contracts.ts";
+import { contractPeers } from "../src/hooks/lib/linked.ts";
 import { specifierShare } from "../src/hooks/lib/imports.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { installedStores } from "../src/hooks/lib/registry.ts";
@@ -120,7 +120,7 @@ interface TablePair {
 
 function linkedTables(root: string): Set<string> {
   const provided = new Set<string>();
-  for (const linked of linkedRoots(root)) {
+  for (const linked of contractPeers(root)) {
     const rows = readCodeDb(
       linked.root,
       (other) =>

@@ -1,7 +1,6 @@
 import * as path from "node:path";
 import { CRANK_DIR, loadConfig, readJsonObject } from "./config.ts";
-import { byCodeUnit } from "./indexable.ts";
-import type { MemoryReader, ProjectRef } from "./memory.ts";
+import type { ProjectRef } from "./memory.ts";
 import { isInstalled, projectName, storeDir } from "./owner.ts";
 import { crankHome, ensureCrankHome, writeJsonAtomic } from "./user-state.ts";
 
@@ -136,22 +135,4 @@ export function unusedName(root: string): string {
   let n = 2;
   while (taken.has(`${name}-${n}`)) n++;
   return `${name}-${n}`;
-}
-
-/**
- * The store's linked projects (`Memory` → `links`) that resolve to an installed root, each root once, by its
- * current name, in name order.
- */
-export function linkedProjects(memory: MemoryReader): { name: string; root: string }[] {
-  const refs = memory.links();
-  if (refs.length === 0) return [];
-  const resolve = projectResolver();
-  const found = new Map<string, { name: string; root: string }>();
-  for (const ref of refs) {
-    const root = resolve(ref);
-    if (root !== null && !found.has(root)) found.set(root, { name: projectName(root), root });
-  }
-  return [...found.values()].sort(
-    (a, b) => byCodeUnit(a.name, b.name) || byCodeUnit(a.root, b.root),
-  );
 }
