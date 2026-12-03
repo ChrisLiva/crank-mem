@@ -4,7 +4,7 @@ import { openProject } from "./project.ts";
 import { codeDbPath, graphHealth } from "../hooks/lib/code-db.ts";
 import type { CrankConfig } from "../hooks/lib/config.ts";
 import { citationCheck, fileCitations, type CitationCheck } from "../hooks/lib/citations.ts";
-import { readCerebrum, sessionStartInjection, type Excerpt } from "../hooks/lib/injection.ts";
+import { sessionStartInjection, type Excerpt } from "../hooks/lib/injection.ts";
 import { auditSkillInstalled, installedAtMs, lastAuditMs } from "../hooks/lib/cerebrum-files.ts";
 import { hasCrankHooks } from "./settings.ts";
 import { installPaths } from "./install-support.ts";
@@ -21,7 +21,7 @@ import { daemonAlive, readParked, readSpool, type SpoolItem } from "../hooks/lib
 import { formatUsd, projectStatus, STORE_TEXT, type HealthSummary } from "../hooks/lib/wire.ts";
 import { localDate, memoryPath, readStoreSync } from "../hooks/lib/memory.ts";
 import { projectResolver } from "../hooks/lib/registry.ts";
-import { ISO_DATE } from "../hooks/lib/bullets.ts";
+import { ISO_DATE, renderCerebrum } from "../hooks/lib/bullets.ts";
 import { latestSnapshot } from "../hooks/lib/store-upkeep.ts";
 import { EMBED_MODEL, embedderReady } from "../daemon/embedder.ts";
 import { readUpdateState, updateAvailable } from "./updates.ts";
@@ -40,30 +40,35 @@ const row = (label: string, value: string): string => `  ${(label + ":").padEnd(
 const ageOf = (ms: number): string => age(new Date(ms).toISOString());
 
 /**
- * How much of cerebrum reaches a session, whether the paths it cites still
- * exist, and when the audit skill last ran. The excerpt counts come from
- * composing the injection a Claude session start would get, minus the
- * staleness note, so the budget that cuts bullets is the real one.
+ * How much of the project's bullets reaches a session, whether the paths they cite still
+ * exist, and when the audit skill last ran. The excerpt counts come from composing the
+ * injection a Claude session start would get, minus the staleness note, so the budget that
+ * cuts bullets is the real one. A store that does not open has no cerebrum row.
  */
 function memoryLines(root: string, crankDir: string, config: CrankConfig): string[] {
-  const cerebrumMd = readCerebrum(crankDir);
   const { excerpt: e } = sessionStartInjection(root, crankDir, config, {
     codex: false,
     source: null,
     stalenessNote: null,
   });
   const check = citationCheck({ root }, null);
-  const lines = e
-    ? excerptRows(cerebrumMd, e, check)
-    : [row("cerebrum", cerebrumMd === null ? "missing" : "empty")];
+  const read = readStoreSync(root, (m) => m.liveBullets());
+  const lines: string[] = [];
+  if (read.status === "open") {
+    lines.push(
+      ...(read.value.length && e
+        ? excerptRows(renderCerebrum(read.value), e, check)
+        : [row("cerebrum", "empty")]),
+    );
+  }
   lines.push(row("last audit", lastAuditValue(root, crankDir)));
   return lines;
 }
 
-function excerptRows(cerebrumMd: string | null, e: Excerpt, check: CitationCheck): string[] {
+function excerptRows(cerebrumMd: string, e: Excerpt, check: CitationCheck): string[] {
   // Only paths with a directory: a bare basename may live anywhere.
-  const cited = [...new Set(fileCitations(cerebrumMd ?? "").filter((rel) => rel.includes("/")))];
-  const missing = new Set(check.status(cerebrumMd ?? "", null).missing);
+  const cited = [...new Set(fileCitations(cerebrumMd).filter((rel) => rel.includes("/")))];
+  const missing = new Set(check.status(cerebrumMd, null).missing);
   const existing = cited.filter((rel) => !missing.has(rel)).length;
   return [
     row("cerebrum bullets", `${e.shown} of ${e.total} injected`),

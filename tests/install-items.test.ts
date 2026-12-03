@@ -8,6 +8,7 @@ import {
   makeProject,
   runCli,
   runHook,
+  seedBullets,
   snapshot,
   stopDigests,
   tempDir,
@@ -940,6 +941,10 @@ test("upgrade renames the User Preferences heading to Project Conventions and le
   expect(names).toHaveLength(1);
   expect(fs.readFileSync(path.join(copies, names[0]!)).equals(before)).toBe(true);
 
+  // Session start reads the store, which `upgrade` does not yet fill from the file.
+  seedBullets(p.root, [
+    { kind: "project_convention", text: "tabs ünïcode", checkedDate: "2026-10-01" },
+  ]);
   const ctx = hookContext(
     runHook("src/hooks/session-start.ts", JSON.stringify(claudeSessionStart(p.root)), p.root, {
       CRANK_HOME: p.home,

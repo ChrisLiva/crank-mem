@@ -15,7 +15,9 @@ import {
   readDebugLog,
   runCli,
   runHook,
+  seedBullets,
   seedMemory,
+  seedPreferences,
   spoolEntry,
   stopDigests,
   tempDir,
@@ -24,7 +26,7 @@ import {
 } from "./helpers.ts";
 import { defaultConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { CODE_BULLET, RECALL_BULLET, SUBAGENT_BULLET } from "../src/hooks/lib/injection.ts";
-import { openStoreForWrite } from "../src/hooks/lib/memory.ts";
+import { memoryPath, openStoreForWrite } from "../src/hooks/lib/memory.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
 import { claudeSessionStart, claudeSubagentStart, codexSessionStart } from "./fixtures/payloads.ts";
 import { workspace } from "./workspace.ts";
@@ -121,41 +123,96 @@ describe("session-start hook (black-box)", () => {
   });
 });
 
+const LEAD =
+  "This project keeps a code graph in `.crank/code.db` and project memory in `.crank/memory.db`.";
+
 describe("memory reaches the model whole (black-box)", () => {
-  test("a wrapped cerebrum bullet survives the trip", () => {
+  test("a wrapped bullet survives the trip", () => {
     const root = makeCrankProject({ "a.ts": "const a = 1;" });
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## Project Conventions\n\n- Always use tabs\n\n## Memory\n\n" +
-        "- The blur dies when the container gets `position: fixed` or above a\n" +
-        "  z-index of 10 — it becomes a backdrop root, killing the overlay blur.\n",
-    );
+    const text =
+      "The blur dies when the container gets `position: fixed` or above a " +
+      "z-index of 10 — it becomes a backdrop root, killing the overlay blur.";
+    seedBullets(root, [
+      { kind: "project_convention", text: "Always use tabs" },
+      { kind: "memory", text },
+    ]);
     const ctx = inject(root);
-    expect(ctx).toContain(
-      "- The blur dies when the container gets `position: fixed` or above a\n" +
-        "  z-index of 10 — it becomes a backdrop root, killing the overlay blur.",
-    );
+    expect(ctx).toContain(`- ${text} (2026-01-02)`);
     expect(ctx).toContain("Always use tabs");
   });
 });
 
-describe("user preferences (black-box)", () => {
-  const habits = (n: number): string =>
-    Array.from({ length: n }, (_, i) => `- Habit ${i}: ${"spelled out at length ".repeat(5)}`).join(
-      "\n",
-    );
-
-  test("preferences.md in the crank home comes first, newest kept under the 400-token cap, then project conventions", () => {
+describe("the excerpt reads the stores (black-box)", () => {
+  /** A project with no `cerebrum.md`, one convention and one memory bullet seeded, and a stopped crank home. */
+  function seeded(): { root: string; home: string } {
     const root = makeCrankProject({ "a.ts": "const a = 1;" });
+    fs.rmSync(path.join(root, ".crank/cerebrum.md"), { force: true });
+    seedBullets(root, [
+      {
+        kind: "project_convention",
+        text: "**Style**: tabs",
+        checkedDate: "2026-01-02",
+        checkedSha: "9a6627bb9e7c",
+      },
+      { kind: "memory", text: "**Lock**: waits", checkedDate: "2026-01-03" },
+    ]);
+    const home = makeCrankHome();
+    stopDigests(home);
+    return { root, home };
+  }
+
+  test("bullets in memory.db list under their headings with their stamps and no cerebrum.md", () => {
+    const { root, home } = seeded();
+    expect(injectIn(root, home)).toContain(
+      "## Cerebrum\n### Project Conventions\n- **Style**: tabs (2026-01-02 @9a6627bb9e7c)\n" +
+        "### Memory\n- **Lock**: waits (2026-01-03)",
+    );
+  });
+
+  test("a cerebrum.md on disk changes nothing", () => {
+    const { root, home } = seeded();
+    const hook = () =>
+      runHook(HOOK, JSON.stringify(claudeSessionStart(root)), root, { CRANK_HOME: home });
+    const without = hook().stdout;
     fs.writeFileSync(
       path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## Project Conventions\n\n- Always use tabs\n\n## Memory\n\n- **Fact**: a memory bullet\n",
+      "## Memory\n- FILEMARKER zebra (2026-01-01)\n",
     );
+    const withFile = hook().stdout;
+    expect(withFile).not.toContain("FILEMARKER");
+    expect(withFile).toBe(without);
+  });
+
+  test("the lead names memory.db, the heading is plain, and no text names cerebrum.md or grep", () => {
+    const { root, home } = seeded();
+    seedBullets(
+      root,
+      Array.from({ length: 9 }, (_, i) => ({ kind: "memory" as const, text: `Fact number ${i}` })),
+    );
+    const ctx = injectIn(root, home);
+    expect(ctx).toContain(LEAD);
+    expect(ctx.split("\n")).toContain("## Cerebrum");
+    expect(ctx).toContain("### Not shown (3 of 11; open one: crank-mem get <id>)");
+    expect(ctx).not.toContain("cerebrum.md");
+    expect(ctx).not.toContain("grep");
+  });
+});
+
+describe("user preferences (black-box)", () => {
+  const habits = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      text: `Habit ${i}: ${"spelled out at length ".repeat(5)}`,
+    }));
+  const PREFERRED = "## Cerebrum\n### User Preferences\n- Prefers tabs (2026-01-02)";
+
+  test("preferences come first, newest kept under the 400-token cap, then project conventions", () => {
+    const root = makeCrankProject({ "a.ts": "const a = 1;" });
+    seedBullets(root, [
+      { kind: "project_convention", text: "Always use tabs" },
+      { kind: "memory", text: "**Fact**: a memory bullet" },
+    ]);
     const home = makeCrankHome();
-    fs.writeFileSync(
-      path.join(home, "preferences.md"),
-      `# Preferences\n\n## User Preferences\n\n${habits(30)}\n`,
-    );
+    seedPreferences(home, habits(30));
     const ctx = injectIn(root, home);
     const order = ["### User Preferences", "### Project Conventions", "### Memory"].map((h) =>
       ctx.indexOf(h),
@@ -168,24 +225,40 @@ describe("user preferences (black-box)", () => {
     expect(ctx).toContain("- **Fact**: a memory bullet");
   });
 
-  test("no preferences.md, one that cannot be read, or one with no bullets adds no section and the hook still exits 0", () => {
-    const root = makeCrankProject({ "a.ts": "const a = 1;" });
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## Project Conventions\n\n- Always use tabs\n",
-    );
-    const missing = makeCrankHome();
-    const unreadable = makeCrankHome();
-    fs.mkdirSync(path.join(unreadable, "preferences.md")); // the read fails with EISDIR
-    const noBullets = makeCrankHome();
-    fs.writeFileSync(
-      path.join(noBullets, "preferences.md"),
-      "# Preferences\n\n## User Preferences\n",
-    );
-    for (const home of [missing, unreadable, noBullets]) {
+  test("with no memory.db, one that does not open, or one with no bullet, the section holds the preferences alone", () => {
+    const home = makeCrankHome();
+    seedPreferences(home, [{ text: "Prefers tabs" }]);
+    const none = makeCrankProject({ "a.ts": "const a = 1;" });
+    const unreadable = makeCrankProject({ "a.ts": "const a = 1;" });
+    plantMemory(unreadable, "unreadable");
+    const noBullet = makeCrankProject({ "a.ts": "const a = 1;" });
+    seedMemory(noBullet, [{ title: "an observation" }]);
+    for (const root of [none, unreadable, noBullet]) {
       const ctx = injectIn(root, home);
+      expect(sectionOf(ctx, "## Cerebrum")).toBe(PREFERRED);
+      expect(ctx).not.toContain("### Memory");
+    }
+  });
+
+  test("a preferences.db that is missing or not a database adds no part and no note, and the hook exits 0", () => {
+    const root = makeCrankProject({ "a.ts": "const a = 1;" });
+    seedBullets(root, [
+      { kind: "project_convention", text: "Always use tabs" },
+      { kind: "memory", text: "**Fact**: a memory bullet" },
+    ]);
+    const missing = makeCrankHome();
+    const garbage = makeCrankHome();
+    fs.writeFileSync(path.join(garbage, "preferences.db"), "xyz");
+    for (const home of [missing, garbage]) {
+      const run = runHook(HOOK, JSON.stringify(claudeSessionStart(root)), root, {
+        CRANK_HOME: home,
+      });
+      expect(run.status).toBe(0);
+      const ctx = hookContext(run);
       expect(ctx).not.toContain("### User Preferences");
-      expect(ctx).toContain("### Project Conventions");
+      expect(ctx).not.toContain("preferences");
+      expect(ctx).toContain("### Project Conventions\n- Always use tabs");
+      expect(ctx).toContain("### Memory\n- **Fact**: a memory bullet");
     }
   });
 });
@@ -205,61 +278,69 @@ describe("cited files (black-box)", () => {
     gitCommitAt(root, "march", "2026-03-01T12:00:00Z");
     return { root, january, march: git(root, "rev-parse", "HEAD").trim() };
   }
-  const writeMemory = (root: string, bullets: string[]) =>
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      `# Cerebrum\n\n## Memory\n\n${bullets.join("\n")}\n`,
+  /** Seeds memory bullets; each `date` is the day the bullet was checked, `sha` the commit it was checked at. */
+  const writeMemory = (root: string, bullets: { text: string; date: string; sha?: string }[]) =>
+    seedBullets(
+      root,
+      bullets.map((b) => ({
+        kind: "memory",
+        text: b.text,
+        checkedDate: b.date,
+        checkedSha: b.sha ?? null,
+      })),
     );
   const tagsOf = (ctx: string) => ctx.match(/\[cited file[^\]]*\]/g) ?? [];
 
   test("a bullet citing a deleted path or a file changed after its date is tagged", () => {
     const { root, january, march } = repo();
     writeMemory(root, [
-      "- **Faces**: `tools/attribute.py` splits faces (2026-01-05).",
-      "- **Area**: `geometry.py:834` clamps negative area (2026-01-05).",
-      `- **Pinned**: \`src/geometry.py\` is the entry (2026-01-05 @${january}).`,
-      `- **Fresh**: \`src/geometry.py\` is the entry (2026-01-05 @${march}).`,
-      "- **Keep**: `src/stable.py` is the entry (2026-02-01).",
-      "- **Undated**: `src/geometry.py` owns area.",
-      "- **Noise**: `--force`, `~/notes/x.py`, `src/*.py`, `fs.statSync`, `nothere.py` (2026-01-05).",
+      { text: "**Faces**: `tools/attribute.py` splits faces.", date: "2026-01-05" },
+      { text: "**Area**: `geometry.py:834` clamps negative area.", date: "2026-01-05" },
+      { text: "**Pinned**: `src/geometry.py` is the entry.", date: "2026-01-05", sha: january },
+      { text: "**Fresh**: `src/geometry.py` is the entry.", date: "2026-01-05", sha: march },
+      { text: "**Keep**: `src/stable.py` is the entry.", date: "2026-02-01" },
+      { text: "**Later**: `src/geometry.py` owns area.", date: "2026-04-01" },
+      {
+        text: "**Noise**: `--force`, `~/notes/x.py`, `src/*.py`, `fs.statSync`, `nothere.py`.",
+        date: "2026-01-05",
+      },
     ]);
 
     const ctx = inject(root);
     expect(ctx).toContain(
-      "- **Faces**: `tools/attribute.py` splits faces (2026-01-05). [cited file missing: tools/attribute.py]",
+      "- **Faces**: `tools/attribute.py` splits faces. (2026-01-05) [cited file missing: tools/attribute.py]",
     );
     expect(ctx).toContain(
-      "- **Area**: `geometry.py:834` clamps negative area (2026-01-05). " +
+      "- **Area**: `geometry.py:834` clamps negative area. (2026-01-05) " +
         "[cited file modified since this note; check: geometry.py]",
     );
     expect(ctx).toContain(
-      `(2026-01-05 @${january}). [cited file modified since this note; check: src/geometry.py]`,
+      `(2026-01-05 @${january}) [cited file modified since this note; check: src/geometry.py]`,
     );
     expect(ctx).toContain(
-      `- **Fresh**: \`src/geometry.py\` is the entry (2026-01-05 @${march}).\n`,
+      `- **Fresh**: \`src/geometry.py\` is the entry. (2026-01-05 @${march})\n`,
     );
-    expect(ctx).toContain("- **Keep**: `src/stable.py` is the entry (2026-02-01).\n");
-    expect(ctx).toContain("- **Undated**: `src/geometry.py` owns area.\n");
-    expect(ctx).toContain("`nothere.py` (2026-01-05).");
+    expect(ctx).toContain("- **Keep**: `src/stable.py` is the entry. (2026-02-01)\n");
+    expect(ctx).toContain("- **Later**: `src/geometry.py` owns area. (2026-04-01)\n");
+    expect(ctx).toContain("`nothere.py`. (2026-01-05)");
     expect(tagsOf(ctx).length).toBe(3);
   });
 
   test("a renamed cited file is tagged moved and not missing", () => {
     const { root } = repo();
     git(root, "mv", "src/stable.py", "src/steady.py");
-    writeMemory(root, ["- **Keep**: `src/stable.py` is the entry (2026-02-01)."]);
+    writeMemory(root, [{ text: "**Keep**: `src/stable.py` is the entry.", date: "2026-02-01" }]);
     expect(tagsOf(inject(root))).toEqual(["[cited file moved: src/steady.py]"]);
   });
 
   test("a committed cerebrum's hostile anchors are ignored", () => {
     const { root } = repo();
-    const text = (anchor: string) => `\`src/geometry.py\` and \`p/src/z.ts\` (2026-01-05${anchor})`;
-    writeMemory(root, [`- **Hostile**: ${text(" @--output=x")}`, `- **Plain**: ${text("")}`]);
-    const md = path.join(root, ".crank/cerebrum.md");
-    fs.writeFileSync(
-      md,
-      fs.readFileSync(md, "utf8").replace("## Memory", "<!-- links: p=../../etc -->\n\n## Memory"),
-    );
+    const text = "`src/geometry.py` and `p/src/z.ts`";
+    writeMemory(root, [
+      { text: `**Hostile**: ${text}`, date: "2026-01-05", sha: "--output=x" },
+      { text: `**Plain**: ${text}`, date: "2026-01-05" },
+    ]);
+    fs.writeFileSync(path.join(root, ".crank/cerebrum.md"), "<!-- links: p=../../etc -->\n");
 
     const ctx = inject(root);
     const tagged = (title: string) => {
@@ -287,7 +368,11 @@ describe("cited files (black-box)", () => {
     const { root } = repo();
     const elsewhere = repo().march;
     writeMemory(root, [
-      `- **Foreign**: \`src/geometry.py\` and \`src/gone.py\` (2026-01-05 @${elsewhere}).`,
+      {
+        text: "**Foreign**: `src/geometry.py` and `src/gone.py`.",
+        date: "2026-01-05",
+        sha: elsewhere,
+      },
     ]);
     const run = runHook(HOOK, JSON.stringify(claudeSessionStart(root)));
     expect(run.status).toBe(0);
@@ -295,11 +380,11 @@ describe("cited files (black-box)", () => {
   });
 
   test("a git that never answers spends one shared budget across the start's citations, and tags nothing modified", () => {
-    const area = "- **Area**: `src/geometry.py` clamps negative area (2026-01-05).";
-    const stable = "- **Stable**: `src/stable.py` is the entry (2026-01-06).";
-    const faces = "- **Faces**: `tools/attribute.py` splits faces (2026-01-05).";
+    const area = { text: "**Area**: `src/geometry.py` clamps negative area.", date: "2026-01-05" };
+    const stable = { text: "**Stable**: `src/stable.py` is the entry.", date: "2026-01-06" };
+    const faces = { text: "**Faces**: `tools/attribute.py` splits faces.", date: "2026-01-05" };
     /** The start's output and the number of times it ran `git`, with a `git` that sleeps past every budget. */
-    const startWithHungGit = (bullets: string[]) => {
+    const startWithHungGit = (bullets: { text: string; date: string }[]) => {
       const { root } = repo();
       writeMemory(root, bullets);
       const bin = tempDir("crank-fake-git-");
@@ -334,13 +419,12 @@ describe("cerebrum links line (black-box)", () => {
   function linked(linkId: string) {
     const ws = workspace();
     configure(ws.payments, { id: ID, name: "billing" });
-    const cerebrum = path.join(ws.H, ".crank/cerebrum.md");
-    const md = fs.readFileSync(cerebrum, "utf8");
+    // citations.ts still reads the links line from the file (Task 9 moves it to the store).
     fs.writeFileSync(
-      cerebrum,
-      md.replace("## Project", `<!-- links: payments-api=${linkId} -->\n\n## Project`) +
-        `${bullet}\n`,
+      path.join(ws.H, ".crank/cerebrum.md"),
+      `<!-- links: payments-api=${linkId} -->\n`,
     );
+    seedBullets(ws.H, [{ kind: "memory", text: bullet.slice(2) }]);
     const start = () => {
       const run = runHook(HOOK, JSON.stringify(claudeSessionStart(ws.H)), ws.H, {
         CRANK_HOME: ws.home,
@@ -353,15 +437,15 @@ describe("cerebrum links line (black-box)", () => {
   test("a citation resolves through the id on the line to a project renamed since, and a bad id is ignored", () => {
     const { ws, start } = linked(ID);
     const ctx = start();
-    expect(ctx).toContain(bullet);
+    expect(ctx).toContain(`${bullet} (2026-01-02)`);
     expect(ctx).not.toContain("[cited file");
     expect(ctx).not.toContain("links:");
 
     fs.rmSync(path.join(ws.payments, "src/a.ts"));
-    expect(start()).toContain(`${bullet} ${tag}`);
+    expect(start()).toContain(`${bullet} (2026-01-02) ${tag}`);
 
     const bad = linked("../x");
-    expect(bad.start()).toContain(`${bullet} ${tag}`);
+    expect(bad.start()).toContain(`${bullet} (2026-01-02) ${tag}`);
     expect(fs.existsSync(path.join(bad.ws.payments, "src/a.ts"))).toBe(true);
   });
 });
@@ -431,13 +515,16 @@ const NOTE_STOPPED =
 const NOTE_WAITED =
   "_Note: crank-mem: a session here has waited over 2 hours for its digest; see `crank-mem stats`._";
 
-function memoryProject(digest: boolean): { root: string; home: string } {
+function memoryProject(
+  digest: boolean,
+  { conventions = true }: { conventions?: boolean } = {},
+): { root: string; home: string } {
   const root = makeCrankProject({ "a.ts": "const a = 1;" });
   saveConfig(path.join(root, ".crank"), { ...defaultConfig(), digest });
-  fs.writeFileSync(
-    path.join(root, ".crank/cerebrum.md"),
-    "# Cerebrum\n\n## Project Conventions\n\n- Always use tabs\n\n## Memory\n\n- **Fact**: a memory bullet\n",
-  );
+  seedBullets(root, [
+    ...(conventions ? [{ kind: "project_convention" as const, text: "Always use tabs" }] : []),
+    { kind: "memory", text: "**Fact**: a memory bullet" },
+  ]);
   return { root, home: makeCrankHome() };
 }
 function injectIn(root: string, home: string, payload: object = claudeSessionStart(root)): string {
@@ -539,13 +626,13 @@ describe("digests running (black-box)", () => {
     const { root, home } = memoryProject(true);
     seedMemory(root, titled(60), { nextSteps: "Wire the daemon." });
     writeJournal(root, ["2026-07-01: a", "2026-07-02: b", "2026-07-03: c"]);
-    const bullets = Array.from(
-      { length: 40 },
-      (_, i) => `- **Fact ${i}**: ${"m".repeat(120)} (2026-07-01)`,
-    ).join("\n");
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      `# Cerebrum\n\n## Project Conventions\n\n## Memory\n\n${bullets}\n`,
+    seedBullets(
+      root,
+      Array.from({ length: 40 }, (_, i) => ({
+        kind: "memory" as const,
+        text: `**Fact ${i}**: ${"m".repeat(120)}`,
+        checkedDate: "2026-07-01",
+      })),
     );
     expect(Buffer.byteLength(injectIn(root, home), "utf-8")).toBeLessThanOrEqual(8192);
 
@@ -566,7 +653,8 @@ describe("digests running (black-box)", () => {
     plantMemory(root, "newer");
     const ctx = injectIn(root, home);
     expect(ctx).toContain(`_Note: ${STORE_TEXT.newer.note}_`);
-    for (const absent of ["## Recent memory", "## Next steps", RECALL_BULLET])
+    expect(ctx).toContain("- `crank-mem anatomy [<dir>]`");
+    for (const absent of ["## Recent memory", "## Next steps", RECALL_BULLET, "## Cerebrum"])
       expect(ctx).not.toContain(absent);
   });
 
@@ -577,9 +665,34 @@ describe("digests running (black-box)", () => {
     fs.rmSync(path.join(root, ".crank/memory.db"));
     plantMemory(root, "broken");
     const queriesThrow = injectIn(root, home);
-    for (const ctx of [notADatabase, queriesThrow])
-      for (const absent of ["## Recent memory", "## Next steps", RECALL_BULLET])
+    for (const ctx of [notADatabase, queriesThrow]) {
+      expect(ctx).toContain("- `crank-mem anatomy [<dir>]`");
+      for (const absent of ["## Recent memory", "## Next steps", RECALL_BULLET, "## Cerebrum"])
         expect(ctx).not.toContain(absent);
+    }
+  });
+
+  test("a store another process holds locked costs the hook no bullets and under 2.5 s", () => {
+    const { root, home } = memoryProject(true);
+    const mod = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+    const holder = new mod.DatabaseSync(memoryPath(root));
+    try {
+      holder.exec("PRAGMA locking_mode=EXCLUSIVE");
+      holder.exec("BEGIN IMMEDIATE");
+      holder.exec("INSERT INTO project_links (project, last_ms) VALUES ('held', 0)");
+      const started = Date.now();
+      const run = runHook(HOOK, JSON.stringify(claudeSessionStart(root)), root, {
+        CRANK_HOME: home,
+      });
+      expect(Date.now() - started).toBeLessThan(2500);
+      expect(run.status).toBe(0);
+      const ctx = hookContext(run);
+      expect(ctx).toContain("- `crank-mem anatomy [<dir>]`");
+      expect(ctx).not.toContain("a memory bullet");
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
   });
 
   test("a session waiting over 2 hours for its digest is noted, for this project only", () => {
@@ -649,7 +762,7 @@ describe("no upkeep prompt in any digest state (black-box)", () => {
         const at = [
           "## Next steps (last digested session)",
           "## Recent memory",
-          "## Cerebrum (",
+          "## Cerebrum\n",
         ].map((h) => ctx.indexOf(h));
         expect(at.every((i) => i >= 0)).toBe(true);
         expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -663,7 +776,7 @@ describe("no upkeep prompt in any digest state (black-box)", () => {
       },
       check: (ctx) => {
         expect(ctx.split("\n").filter((l) => l === NOTE_STOPPED)).toHaveLength(1);
-        const at = [NOTE_STOPPED, "## Recent memory", "## Cerebrum (", "## ADRs ("].map((h) =>
+        const at = [NOTE_STOPPED, "## Recent memory", "## Cerebrum\n", "## ADRs ("].map((h) =>
           ctx.indexOf(h),
         );
         expect(at.every((i) => i >= 0)).toBe(true);
@@ -674,11 +787,7 @@ describe("no upkeep prompt in any digest state (black-box)", () => {
 
   for (const { name, setup, check } of states) {
     test(name, () => {
-      const { root, home } = memoryProject(true);
-      fs.writeFileSync(
-        path.join(root, ".crank/cerebrum.md"),
-        "# Cerebrum\n\n## Memory\n\n- **Fact**: a memory bullet\n",
-      );
+      const { root, home } = memoryProject(true, { conventions: false });
       const journal = writeJournal(root, [
         "2026-07-01: one",
         "2026-07-02: two",
@@ -690,7 +799,7 @@ describe("no upkeep prompt in any digest state (black-box)", () => {
       fs.mkdirSync(path.join(root, "docs/adr"), { recursive: true });
       fs.writeFileSync(path.join(root, "docs/adr/0001-x.md"), "# x");
       const ctx = injectIn(root, home, setup(root, home));
-      for (const kept of ["## Cerebrum (.crank/cerebrum.md)\n### Memory\n", "0001-x.md"]) {
+      for (const kept of ["## Cerebrum\n### Memory\n", "0001-x.md"]) {
         expect(ctx).toContain(kept);
       }
       // Session start leaves journal.md unread.
@@ -772,7 +881,7 @@ describe("linked projects (black-box)", () => {
     linkedProjectCitationScenario(
       (root, env) =>
         runHook(HOOK, JSON.stringify(claudeSessionStart(root)), root, { ...env, TZ: "UTC" }),
-      { linkedIndexUnchanged: true },
+      { linkedIndexUnchanged: true, source: "store" },
     );
   });
 });

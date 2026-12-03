@@ -1,7 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { estimateProseTokens } from "./tokens.ts";
-import { parseBullets } from "./bullets.ts";
+import { parseBullets, renderBullet } from "./bullets.ts";
+import type { Bullet } from "./bullet-store.ts";
 import { citationCheck, type CitationCheck } from "./citations.ts";
 import { hookBudget, type GitBudget } from "./git-changes.ts";
 import { graphCounts, readCodeDb, type GraphCounts } from "./code-db.ts";
@@ -10,6 +11,7 @@ import { debugEvent } from "./debug.ts";
 import { preferencesFile } from "./user-state.ts";
 import { driftNote } from "./drift.ts";
 import { formatLine, readStoreSync, storeStatus, type StoreRead } from "./memory.ts";
+import { readPreferencesSync } from "./preferences-store.ts";
 import { linkedProjects } from "./registry.ts";
 import { digestGate, type DigestGate } from "./spool.ts";
 import type { CrankConfig } from "./config.ts";
@@ -61,7 +63,8 @@ export const SUBAGENT_BULLET =
 const MEMORY_HEADINGS = new Set(["memory", "key learnings", "do-not-repeat"]);
 const PREFS_HEADING = "project conventions";
 
-const CEREBRUM_HEADER = "## Cerebrum (.crank/cerebrum.md)";
+const CEREBRUM_HEADER = "## Cerebrum";
+const FILE_CEREBRUM_HEADER = "## Cerebrum (.crank/cerebrum.md)";
 
 /** Unsupported source extensions named in the pointer, most indexed files first. */
 const SYMBOL_GAPS_NAMED = 3;
@@ -97,7 +100,7 @@ function recallBullets(linked: string[]): string[] {
 
 function instructions(graph: GraphCounts | null, recall: boolean, linked: string[]): string {
   const lead =
-    "This project keeps a code graph in `.crank/code.db` and project memory in `.crank/cerebrum.md`.";
+    "This project keeps a code graph in `.crank/code.db` and project memory in `.crank/memory.db`.";
   const bullets = [
     graphPointer(graph),
     CODE_BULLET,
@@ -115,9 +118,8 @@ const PROOF_AND_ADR_BULLETS = `- Memory is not proof of current behavior; verify
   directory. Existing ADRs are settled — don't relitigate them.`;
 
 export interface InjectionSources {
-  cerebrumMd: string | null;
-  /** The user's `preferences.md`, shown ahead of the cerebrum's sections. Absent: none. */
-  userPrefsMd?: string | null;
+  /** The user's preferences and the project's live bullets, as the excerpt lists them. Null: none. */
+  bullets: ExcerptLists | null;
   adrFilenames: string[];
   /** What `code.db` holds, for the anatomy pointer. Absent: the pointer carries no count. */
   graph?: GraphCounts | null;
@@ -135,6 +137,7 @@ export interface InjectionSources {
 }
 
 type Recall = StoreRead<{
+  bullets: Bullet[];
   nextSteps: string | null;
   recent: ObservationLine[];
   linked: { name: string; root: string }[];
@@ -171,40 +174,76 @@ export interface Excerpt {
   shown: number;
   prefsTotal: number;
   prefsShown: number;
-  /** Bullets left out of the excerpt, as written in the file, oldest first. */
+  /** Bullets left out of the excerpt, as rendered lines, oldest first. */
   hidden: string[];
 }
 
+/** One bullet as the excerpt lists it: its rendered line, its text for the index and its id. */
+export type ExcerptItem = { id: number; line: string; text: string };
+export type ExcerptLists = {
+  conventions: ExcerptItem[];
+  memory: ExcerptItem[];
+  userPrefs: ExcerptItem[];
+};
+
+/** How an excerpt words the parts that differ between the store's and the file's reading. */
+interface ExcerptFormat {
+  header: string;
+  /** The index line of a bullet left out. */
+  entry(item: ExcerptItem): string;
+  /** The heading over the index lines. */
+  notShown(hidden: number, total: number): string;
+}
+
+function excerptItems(bullets: Bullet[]): ExcerptItem[] {
+  return bullets.map((b) => ({ id: b.id, line: renderBullet(b), text: b.text }));
+}
+
 /**
- * The injected slice of cerebrum.md: the user's preferences from `userPrefsMd` when given,
- * then Project Conventions, then the most recent memory bullets, whole.
+ * The injected slice of the bullets: the user's preferences first, then Project Conventions, then
+ * the newest MEMORY_RECENT_COUNT memory bullets, whole. Each list arrives oldest first, oldest id
+ * first, and prints in that order.
  *
  * User Preferences keep the newest bullets under PREFS_TOKEN_CAP and trim the older ones with no
- * index entry, since preferences.md is not cerebrum.md; they count in no `Excerpt` figure.
+ * index entry; they count in no `Excerpt` figure.
  *
- * Every bullet lands in one of two buckets by the `## ` heading above it, in
- * document order, so an unmigrated file's Key Learnings and Do-Not-Repeat
- * sections read as one merged memory section.
- *
- * Bullets arrive whole, wrapped prose and sub-bullets included (see
- * lib/bullets.ts): half a learning is worse than none.
- *
- * Every bullet left out is listed after the excerpt by its first
- * INDEX_ENTRY_CHARS characters, so an agent can grep for it.
+ * Every convention or memory bullet left out is listed after the excerpt as `- #b<id> <its first
+ * INDEX_ENTRY_CHARS characters>`, so an agent can open it with `crank-mem get`; `name` prefixes
+ * each id with the project's name, for an excerpt of another project's store.
  *
  * Over either the token cap or `budgetBytes`, the oldest memory index entry
  * goes first while the memory index is over MEMORY_INDEX_ALLOWANCE_BYTES, then
  * the oldest recent memory bullet, which joins the index, then the rest of the
- * memory index, then the preference index entries, then the oldest preference,
+ * memory index, then the convention index entries, then the oldest convention,
  * then the oldest user preference: the newest bullets consolidation added are
  * what the next session most needs, and a user-stated preference outranks
  * anything the agent inferred.
  *
  * `balanced` drops both index lists first, then the oldest bullet of whichever
  * kind takes more bytes, so the SUBAGENT_EXCERPT_BYTES budget still carries a
- * memory bullet when preferences alone would fill it (ADR 0007).
+ * memory bullet when conventions alone would fill it (ADR 0007).
  */
 export function excerptOf(
+  lists: ExcerptLists,
+  budgetBytes: number,
+  cited?: CitationCheck,
+  balanced = false,
+  name = "",
+): Excerpt {
+  return buildExcerpt(lists, budgetBytes, cited, balanced, {
+    header: CEREBRUM_HEADER,
+    entry: (item) => `- ${name}#b${item.id} ${cutText(item.text)}`,
+    notShown: (hidden, total) =>
+      `### Not shown (${hidden} of ${total}; open one: crank-mem get ${name ? `${name}#b<id>` : "<id>"})`,
+  });
+}
+
+/**
+ * `excerptOf` over the text of a `cerebrum.md` and the user's `preferences.md`, for the readers that
+ * have not moved to the stores: its bullets carry no id, and its index lines read as the file's
+ * bullets did.
+ */
+export function fileExcerpt(
   md: string,
   budgetBytes: number,
   cited?: CitationCheck,
@@ -212,24 +251,43 @@ export function excerptOf(
   userPrefsMd?: string | null,
 ): Excerpt {
   const sections = cerebrumSections(md);
-  const userPrefs = parseBullets((userPrefsMd ?? "").split("\n"));
-  capPrefs(userPrefs);
-  const allPrefs = parseBullets(sections.prefs);
-  const allMemory = parseBullets(sections.memory);
-  const prefs = [...allPrefs];
-  const memory = [...allMemory];
+  const items = (lines: string[]): ExcerptItem[] =>
+    parseBullets(lines).map((b) => ({ id: 0, line: b, text: b }));
+  const lists = {
+    conventions: items(sections.prefs),
+    memory: items(sections.memory),
+    userPrefs: items((userPrefsMd ?? "").split("\n")),
+  };
+  return buildExcerpt(lists, budgetBytes, cited, balanced, {
+    header: FILE_CEREBRUM_HEADER,
+    entry: (item) => `- ${cutText(item.text.replace(/^- /, ""))}`,
+    notShown: (hidden, total) => `### Not shown (${hidden} of ${total}; grep .crank/cerebrum.md)`,
+  });
+}
+
+function buildExcerpt(
+  lists: ExcerptLists,
+  budgetBytes: number,
+  cited: CitationCheck | undefined,
+  balanced: boolean,
+  format: ExcerptFormat,
+): Excerpt {
+  const userPrefs = [...lists.userPrefs];
+  capPrefs(userPrefs, format);
+  const prefs = [...lists.conventions];
+  const memory = [...lists.memory];
   const total = prefs.length + memory.length;
   const prefsTotal = prefs.length;
-  const prefsIndex = capPrefs(prefs);
+  const prefsIndex = capPrefs(prefs, format);
   const memoryIndex = memory
     .splice(0, Math.max(0, memory.length - MEMORY_RECENT_COUNT))
-    .map(indexEntry);
+    .map(format.entry);
   if (cited) {
     for (const list of [prefs, memory])
-      list.forEach((b, i) => (list[i] = b + citationTags(b, cited)));
+      list.forEach((b, i) => (list[i] = { ...b, line: b.line + citationTags(b.line, cited) }));
   }
 
-  const state: ExcerptState = { userPrefs, prefs, memory, prefsIndex, memoryIndex, total };
+  const state: ExcerptState = { userPrefs, prefs, memory, prefsIndex, memoryIndex, total, format };
   let text = renderExcerpt(state);
   while (
     text &&
@@ -246,20 +304,21 @@ export function excerptOf(
     prefsTotal,
     prefsShown: prefs.length,
     hidden: [
-      ...allPrefs.slice(0, prefsTotal - prefs.length),
-      ...allMemory.slice(0, allMemory.length - memory.length),
-    ],
+      ...lists.conventions.slice(0, prefsTotal - prefs.length),
+      ...lists.memory.slice(0, lists.memory.length - memory.length),
+    ].map((item) => item.line),
   };
 }
 
 /** The excerpt's bullet and index lists; `shedOne` cuts each from the front in place. */
 interface ExcerptState {
-  userPrefs: string[];
-  prefs: string[];
-  memory: string[];
+  userPrefs: ExcerptItem[];
+  prefs: ExcerptItem[];
+  memory: ExcerptItem[];
   prefsIndex: string[];
   memoryIndex: string[];
   total: number;
+  format: ExcerptFormat;
 }
 
 /** The lines under the preferences heading and under every memory heading, headings included. */
@@ -277,17 +336,19 @@ function cerebrumSections(md: string): { prefs: string[]; memory: string[] } {
   return { prefs, memory };
 }
 
+const linesOf = (list: ExcerptItem[]): string[] => list.map((item) => item.line);
+
 /** Moves the oldest preferences into index entries until the rest fit PREFS_TOKEN_CAP. */
-function capPrefs(prefs: string[]): string[] {
+function capPrefs(prefs: ExcerptItem[], format: ExcerptFormat): string[] {
   const prefsIndex: string[] = [];
-  while (prefs.length && estimateProseTokens(prefs.join("\n")) > PREFS_TOKEN_CAP) {
-    prefsIndex.push(indexEntry(prefs.shift()!));
+  while (prefs.length && estimateProseTokens(linesOf(prefs).join("\n")) > PREFS_TOKEN_CAP) {
+    prefsIndex.push(format.entry(prefs.shift()!));
   }
   return prefsIndex;
 }
 
 function renderExcerpt(state: ExcerptState): string {
-  const { userPrefs, prefs, memory, prefsIndex, memoryIndex, total } = state;
+  const { userPrefs, prefs, memory, prefsIndex, memoryIndex, total, format } = state;
   if (
     !userPrefs.length &&
     !prefs.length &&
@@ -296,12 +357,12 @@ function renderExcerpt(state: ExcerptState): string {
     !memoryIndex.length
   )
     return "";
-  const parts: string[] = [CEREBRUM_HEADER];
-  if (userPrefs.length) parts.push("### User Preferences", ...userPrefs);
-  if (prefs.length) parts.push("### Project Conventions", ...prefs);
-  if (memory.length) parts.push("### Memory", ...memory);
+  const parts: string[] = [format.header];
+  if (userPrefs.length) parts.push("### User Preferences", ...linesOf(userPrefs));
+  if (prefs.length) parts.push("### Project Conventions", ...linesOf(prefs));
+  if (memory.length) parts.push("### Memory", ...linesOf(memory));
   const hidden = total - prefs.length - memory.length;
-  if (hidden) parts.push(`### Not shown (${hidden} of ${total}; grep .crank/cerebrum.md)`);
+  if (hidden) parts.push(format.notShown(hidden, total));
   parts.push(...prefsIndex, ...memoryIndex);
   return parts.join("\n");
 }
@@ -312,14 +373,14 @@ function listBytes(list: string[]): number {
 
 /** One cut by the drop rule `excerptOf` documents. */
 function shedOne(state: ExcerptState, balanced: boolean): void {
-  const { userPrefs, prefs, memory, prefsIndex, memoryIndex } = state;
+  const { userPrefs, prefs, memory, prefsIndex, memoryIndex, format } = state;
   const indexOver =
     balanced || !memory.length || listBytes(memoryIndex) > MEMORY_INDEX_ALLOWANCE_BYTES;
   if (memoryIndex.length && indexOver) memoryIndex.shift();
   else if (balanced && prefsIndex.length) prefsIndex.shift();
-  else if (memory.length && !(balanced && listBytes(prefs) > listBytes(memory))) {
+  else if (memory.length && !(balanced && listBytes(linesOf(prefs)) > listBytes(linesOf(memory)))) {
     const dropped = memory.shift()!;
-    if (!balanced) memoryIndex.push(indexEntry(dropped));
+    if (!balanced) memoryIndex.push(format.entry(dropped));
   } else if (prefsIndex.length) prefsIndex.shift();
   else if (prefs.length) prefs.shift();
   else userPrefs.shift();
@@ -341,16 +402,16 @@ function citationTags(bullet: string, check: CitationCheck): string {
 }
 
 /**
- * One index line for a bullet: its text on one line, cut at a word boundary
- * to INDEX_ENTRY_CHARS, with a code span the cut opened closed again.
+ * A bullet's text on one line, cut at a word boundary to INDEX_ENTRY_CHARS, with a code span the
+ * cut opened closed again; `…` marks a cut.
  */
-function indexEntry(bullet: string): string {
-  const flat = bullet.replace(/^- /, "").replace(/\s+/g, " ").trim();
-  if (flat.length <= INDEX_ENTRY_CHARS) return `- ${flat}`;
+function cutText(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= INDEX_ENTRY_CHARS) return flat;
   const space = flat.lastIndexOf(" ", INDEX_ENTRY_CHARS);
   let cut = flat.slice(0, space > 0 ? space : INDEX_ENTRY_CHARS).trimEnd();
   if ((cut.match(/`/g) ?? []).length % 2) cut += "`";
-  return `- ${cut}…`;
+  return `${cut}…`;
 }
 
 /** What an injection showed, section by section, for its usage line. */
@@ -422,17 +483,15 @@ export function composeInjection(
   const adrReserve = used + adrCost <= budgetBytes ? adrCost : 0;
 
   let excerpt: Excerpt | null = null;
-  if (sources.cerebrumMd) {
+  if (sources.bullets) {
     excerpt = excerptOf(
-      sources.cerebrumMd,
+      sources.bullets,
       budgetBytes - used - adrReserve - bytes(SEP),
       sources.projectRoot
         ? citationCheck({ root: sources.projectRoot }, sources.git ?? hookBudget(), {
             resolve: () => links,
           })
         : undefined,
-      false,
-      sources.userPrefsMd,
     );
     if (excerpt.text) shown.cerebrum = fit(excerpt.text);
   }
@@ -515,7 +574,7 @@ export function subagentInjection(
 
   const md = readCerebrum(crankDir);
   const excerpt = md
-    ? excerptOf(
+    ? fileExcerpt(
         md,
         SUBAGENT_EXCERPT_BYTES,
         citationCheck({ root }, hookBudget()),
@@ -558,6 +617,23 @@ function readUserPreferences(): string | null {
   }
 }
 
+/** The user's live preferences from `preferences.db`; a store that does not open holds none. */
+function storedPreferences(): Bullet[] {
+  const read = readPreferencesSync((p) => p.liveBullets());
+  return read.status === "open" ? read.value : [];
+}
+
+/** The excerpt's lists from the project's live bullets (none unless its store opened) and the user's; null when all are empty. */
+function excerptLists(recall: Recall, preferences: Bullet[]): ExcerptLists | null {
+  const bullets = recall.status === "open" ? recall.value.bullets : [];
+  const lists = {
+    conventions: excerptItems(bullets.filter((b) => b.kind === "project_convention")),
+    memory: excerptItems(bullets.filter((b) => b.kind === "memory")),
+    userPrefs: excerptItems(preferences),
+  };
+  return lists.conventions.length || lists.memory.length || lists.userPrefs.length ? lists : null;
+}
+
 type SessionStartUsage = Extract<UsageEvent, { channel: "session-start" }>;
 
 /**
@@ -568,7 +644,7 @@ type SessionStartUsage = Extract<UsageEvent, { channel: "session-start" }>;
  */
 export function sessionStartInjection(
   root: string,
-  crankDir: string,
+  _crankDir: string,
   config: CrankConfig,
   opts: { codex: boolean; source: string | null; stalenessNote: string | null },
 ): { text: string; excerpt: Excerpt | null; usage: SessionStartUsage } {
@@ -581,8 +657,7 @@ export function sessionStartInjection(
   );
   const sources = {
     git: hookBudget(),
-    cerebrumMd: readCerebrum(crankDir),
-    userPrefsMd: readUserPreferences(),
+    bullets: excerptLists(recall, storedPreferences()),
     adrFilenames: listAdrFilenames(root, config.adr_path),
     graph,
     adrPath: config.adr_path,
@@ -599,7 +674,7 @@ export function sessionStartInjection(
     // Bytes bind, not tokens: see injection_budget_bytes in config.ts.
     injectionBytes: bytes(text),
     budgetBytes: config.injection_budget_bytes,
-    hasCerebrum: sources.cerebrumMd !== null,
+    hasCerebrum: sources.bullets !== null,
     drift: drift !== null,
     adrCount: sources.adrFilenames.length,
     stale: opts.stalenessNote !== null,
@@ -614,7 +689,8 @@ export function sessionStartInjection(
       nextSteps: shown.nextSteps,
       cerebrum: shown.cerebrum,
       adrs: shown.adrs,
-      cerebrumBullets: excerpt ? { shown: excerpt.shown, total: excerpt.total } : null,
+      cerebrumBullets:
+        excerpt && excerpt.total > 0 ? { shown: excerpt.shown, total: excerpt.total } : null,
       bytes: bytes(text),
       budget: config.injection_budget_bytes,
       notes: shown.notes,
@@ -625,6 +701,7 @@ export function sessionStartInjection(
 
 function readRecall(root: string, gate: DigestGate): Recall {
   return readStoreSync(root, (memory) => ({
+    bullets: memory.liveBullets(),
     nextSteps: gate.running && gate.drained ? memory.latestNextSteps() : null,
     recent: memory.recent(RECENT_MEMORY_ROWS),
     linked: linkedProjects(memory),

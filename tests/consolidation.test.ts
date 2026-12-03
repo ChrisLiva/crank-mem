@@ -20,7 +20,9 @@ import {
   readRecord,
   runCli,
   runHook,
+  seedBullets,
   seedMemory,
+  seedPreferences,
   temps,
   userRecord,
   waitFor,
@@ -1095,7 +1097,10 @@ describe("consolidation maintains preferences.md", () => {
     expect(stats(j)).toContain("\n  proposals:        0\n");
     expect(fs.existsSync(path.join(root, ".crank/preferences.md"))).toBe(false);
 
-    // What consolidation wrote is what the next session start injects.
+    // Session start reads the stores, which consolidation does not yet write (Tasks 12 and 13), so
+    // they hold what it wrote to the files.
+    seedPreferences(home, [{ text: TERSE }, { text: TABS }]);
+    seedBullets(root, [{ kind: "project_convention", text: BRANCHES }]);
     const start = runHook(
       "src/hooks/session-start.ts",
       JSON.stringify(claudeSessionStart(root)),

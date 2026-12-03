@@ -6,13 +6,15 @@ import {
   makeCrankHome,
   makeCrankProject,
   runHook,
+  seedBullets,
   setMtime,
   stopDigests,
 } from "./helpers.ts";
 import { defaultConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { claudeSessionStart, claudeStop, claudeSubagentStart } from "./fixtures/payloads.ts";
 
-// Byte-identical to tests/fixtures/golden/ with no memory.db and digest off.
+// Byte-identical to tests/fixtures/golden/ with digest off. The project's memory.db holds one bullet,
+// which session-start prints; subagent-start still reads the same bullet from cerebrum.md.
 
 const GOLDEN = path.join(REPO_ROOT, "tests/fixtures/golden");
 
@@ -26,6 +28,9 @@ function goldenProject(): string {
     path.join(root, ".crank/cerebrum.md"),
     "\n- **Sample**: a memory bullet (2026-01-02)\n",
   );
+  seedBullets(root, [
+    { kind: "memory", text: "**Sample**: a memory bullet", checkedDate: "2026-01-02" },
+  ]);
   const yesterday = Date.now() - 86_400_000;
   setMtime(path.join(root, ".crank/cerebrum.md"), yesterday);
   setMtime(path.join(root, ".crank/journal.md"), yesterday);

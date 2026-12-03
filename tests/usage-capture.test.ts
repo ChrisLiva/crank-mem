@@ -17,6 +17,7 @@ import {
   runHook,
   seedBullets,
   seedMemory,
+  seedPreferences,
   tempDir,
 } from "./helpers.ts";
 import { RECALL_BULLET } from "../src/hooks/lib/injection.ts";
@@ -76,15 +77,16 @@ function commitModeProject(): { root: string; worktree: string } {
 describe("usage capture: the session-start line", () => {
   test("a Claude SessionStart records what its injection showed", () => {
     const root = makeCrankProject({ "docs/adr/0001-x.md": "# X\n" });
-    fs.writeFileSync(
-      path.join(root, ".crank/cerebrum.md"),
-      "# Cerebrum\n\n## Project Conventions\n- p1\n\n## Memory\n- m1\n- m2\n",
-    );
+    seedBullets(root, [
+      { kind: "project_convention", text: "p1" },
+      { kind: "memory", text: "m1" },
+      { kind: "memory", text: "m2" },
+    ]);
     const seeded = seedMemory(root, [{ title: "one" }, { title: "two" }, { title: "three" }]);
     const before = Date.now();
     const run = sessionStart(root, claudeSessionStart(root));
     const ctx = hookContext(run);
-    expect(ctx).toContain("## Cerebrum (.crank/cerebrum.md)");
+    expect(ctx.split("\n")).toContain("## Cerebrum");
     expect(ctx).toContain("## ADRs (");
 
     const lines = usageLines(root);
@@ -112,30 +114,37 @@ describe("usage capture: the session-start line", () => {
     expect(line.ids).toEqual([...ctx.matchAll(/^#(\d+) /gm)].map((m) => Number(m[1])));
   });
 
-  test("without cerebrum.md the line records no cerebrum; a bullet-less one counts zero", () => {
+  test("a store with no live bullet records no bullet count, with or without a preference", () => {
     const bare = makeCrankProject();
     fs.rmSync(path.join(bare, ".crank/cerebrum.md"));
     const bareRun = sessionStart(bare, claudeSessionStart(bare));
     expect(bareRun.status).toBe(0);
     expect(hookContext(bareRun)).not.toContain(RECALL_BULLET);
-    const [noFile] = usageLines(bare);
-    expect(noFile!.recallPointer).toBe(false);
-    expect(noFile!.cerebrum).toBe(false);
-    expect(noFile!.cerebrumBullets).toBeNull();
-    expect(noFile!.ids).toEqual([]);
+    const [noStore] = usageLines(bare);
+    expect(noStore!.recallPointer).toBe(false);
+    expect(noStore!.cerebrum).toBe(false);
+    expect(noStore!.cerebrumBullets).toBeNull();
+    expect(noStore!.ids).toEqual([]);
 
-    const template = makeCrankProject();
-    expect(sessionStart(template, claudeSessionStart(template)).status).toBe(0);
-    const [blank] = usageLines(template);
-    expect(blank!.cerebrum).toBe(false);
-    expect(blank!.cerebrumBullets).toEqual({ shown: 0, total: 0 });
+    const noBullet = makeCrankProject();
+    seedMemory(noBullet, [{ title: "an observation" }]);
+    expect(sessionStart(noBullet, claudeSessionStart(noBullet)).status).toBe(0);
+    const [observed] = usageLines(noBullet);
+    expect(observed!.cerebrum).toBe(false);
+    expect(observed!.cerebrumBullets).toBeNull();
 
-    const empty = makeCrankProject();
-    fs.writeFileSync(path.join(empty, ".crank/cerebrum.md"), "");
-    expect(sessionStart(empty, claudeSessionStart(empty)).status).toBe(0);
-    const [emptyLine] = usageLines(empty);
-    expect(emptyLine!.cerebrum).toBe(false);
-    expect(emptyLine!.cerebrumBullets).toBeNull();
+    // The excerpt then holds the preference alone: printed, but no bullet counted.
+    const preferred = makeCrankProject();
+    seedMemory(preferred, [{ title: "an observation" }]);
+    const home = makeCrankHome();
+    seedPreferences(home, [{ text: "Prefers tabs" }]);
+    const run = runHook(HOOK, JSON.stringify(claudeSessionStart(preferred)), preferred, {
+      CRANK_HOME: home,
+    });
+    expect(hookContext(run)).toContain("## Cerebrum\n### User Preferences\n");
+    const [withPreference] = usageLines(preferred);
+    expect(withPreference!.cerebrum).toBe(true);
+    expect(withPreference!.cerebrumBullets).toBeNull();
   });
 
   test("a Codex SessionStart records agent codex, and a session id that is not a string records a null session", () => {

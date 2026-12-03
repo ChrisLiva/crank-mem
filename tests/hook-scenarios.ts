@@ -14,6 +14,7 @@ import {
   readDaemon,
   readDebugLog,
   runHook,
+  seedBullets,
   seedMemory,
   stopDigests,
   waitFor,
@@ -72,11 +73,15 @@ export async function parseableWriteStartsDaemonUnlessStopped(trigger: Trigger):
 /**
  * A cerebrum bullet citing a linked project's file reads that project's code.db. `trigger` runs
  * the hook against the project that holds the bullet. Only the session-start copy asserts the
- * linked code.db stays byte-identical.
+ * linked code.db stays byte-identical. `source` is where the hook reads the bullet from: the store
+ * prints it as `<text> (<date>)`, the file as written.
  */
 export function linkedProjectCitationScenario(
   trigger: Trigger,
-  { linkedIndexUnchanged }: { linkedIndexUnchanged: boolean },
+  {
+    linkedIndexUnchanged,
+    source = "file",
+  }: { linkedIndexUnchanged: boolean; source?: "store" | "file" },
 ): void {
   const ws = workspace();
   seedMemory(ws.H, [], { links: ["payments-api"] });
@@ -88,8 +93,17 @@ export function linkedProjectCitationScenario(
     env,
   );
   expect(start.status).toBe(0);
-  const bullet = `- **Pay**: see \`payments-api/src/a.ts\` (${localDate(Date.now())}).`;
-  fs.appendFileSync(path.join(ws.H, ".crank/cerebrum.md"), `${bullet}\n`);
+  const date = localDate(Date.now());
+  const text = "**Pay**: see `payments-api/src/a.ts`.";
+  seedBullets(ws.H, [{ kind: "memory", text, checkedDate: date }]);
+  const bullet =
+    source === "store"
+      ? `- ${text} (${date})`
+      : `- **Pay**: see \`payments-api/src/a.ts\` (${date}).`;
+  fs.appendFileSync(
+    path.join(ws.H, ".crank/cerebrum.md"),
+    `- **Pay**: see \`payments-api/src/a.ts\` (${date}).\n`,
+  );
   commitLaterChange(ws.payments, "src/a.ts");
   const linkedIndex = path.join(ws.payments, ".crank/code.db");
   const before = fs.readFileSync(linkedIndex);

@@ -14,7 +14,9 @@ import {
   readDaemon,
   runCli,
   runHook,
+  seedBullets,
   seedMemory,
+  seedPreferences,
   spoolEntry,
   stopDigests,
   type CliRun,
@@ -210,11 +212,35 @@ describe("stats: memory health", () => {
     "- again `foo_bar_baz` with `--strict-mode` (2026-10-02)",
   ].join("\n");
 
-  function memoryProject(root = initedCopy(ALPHA)): string {
+  /** The fixture's bullets, in its order with its dates, in the store; the date-less one is dated `0000-00-00`. */
+  function memoryProject(root = initedCopy(ALPHA), undated = "undated note"): string {
     const crankDir = path.join(root, ".crank");
     fs.mkdirSync(path.join(root, "docs"));
     fs.writeFileSync(path.join(root, "docs/kept.md"), "# kept\n");
-    fs.writeFileSync(path.join(crankDir, "cerebrum.md"), CEREBRUM);
+    seedBullets(root, [
+      { kind: "project_convention", text: "prefers tabs", checkedDate: "2026-08-01" },
+      { kind: "memory", text: undated, checkedDate: "0000-00-00" },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        kind: "memory" as const,
+        text: `**m${i}**: note ${i}`,
+        checkedDate: `2026-09-${10 + i}`,
+      })),
+      {
+        kind: "memory",
+        text: "`src/gone.ts` and `docs/kept.md` and `a.ts` and `-Werror=x`",
+        checkedDate: "2026-09-30",
+      },
+      {
+        kind: "memory",
+        text: "`foo_bar_baz` breaks under `--strict-mode`",
+        checkedDate: "2026-10-01",
+      },
+      {
+        kind: "memory",
+        text: "again `foo_bar_baz` with `--strict-mode`",
+        checkedDate: "2026-10-02",
+      },
+    ]);
     fs.writeFileSync(
       path.join(crankDir, "journal.md"),
       "# Journal\n\n- 2026-10-01: did a; NEXT: do b\n- 2026-10-02: did b\n- 2026-10-03: did c;\n  NEXT: do d\n",
@@ -257,11 +283,9 @@ describe("stats: memory health", () => {
   });
 
   test("a hidden bullet whose only date does not parse counts as undated", () => {
-    const root = memoryProject();
-    const file = path.join(root, ".crank/cerebrum.md");
-    fs.writeFileSync(
-      file,
-      CEREBRUM.replace("- undated note", "- MySQL zero date `0000-00-00` breaks the importer"),
+    const root = memoryProject(
+      initedCopy(ALPHA),
+      "MySQL zero date `0000-00-00` breaks the importer",
     );
     const run = cli(root, "stats");
     expect(run.status).toBe(0);
@@ -283,19 +307,19 @@ describe("stats: memory health", () => {
         ...JSON.parse(fs.readFileSync(configFile, "utf-8")),
         vendored_version: "0.3.2",
         clone_root: clone,
-        injection_budget_bytes: 1340,
+        injection_budget_bytes: 2580,
         debug: true,
       }),
     );
-    const mem = Array.from(
-      { length: 6 },
-      (_, i) => `- **m${i}**: a memory note about thing ${i} (2026-09-1${i})`,
-    );
-    const cerebrum = path.join(crankDir, "cerebrum.md");
-    fs.writeFileSync(
-      cerebrum,
-      `# Cerebrum\n\n## Project Conventions\n- prefers tabs\n\n## Memory\n${mem.join("\n")}\n`,
-    );
+    seedBullets(root, [
+      { kind: "project_convention", text: "prefers tabs" },
+      ...Array.from({ length: 6 }, (_, i) => ({
+        kind: "memory" as const,
+        // Long enough that an index entry is shorter than its bullet, so a cut can end at one bullet.
+        text: `**m${i}**: a memory note about thing ${i} ${"and more detail ".repeat(8)}`.trim(),
+        checkedDate: `2026-09-1${i}`,
+      })),
+    ]);
 
     const hook = runHook(
       "src/hooks/session-start.ts",
@@ -310,7 +334,7 @@ describe("stats: memory health", () => {
       fs.readFileSync(path.join(crankDir, "usage.jsonl"), "utf-8").split("\n")[0]!,
     );
     const { shown, total } = line.cerebrumBullets;
-    expect(shown).toBeLessThan(total); // the drift note costs the excerpt a bullet
+    expect(shown).toBe(total - 1); // the drift note costs the excerpt exactly one bullet
 
     const logFile = path.join(crankDir, "debug.log");
     const log = fs.readFileSync(logFile, "utf-8");
@@ -319,14 +343,27 @@ describe("stats: memory health", () => {
     expect(stats.stdout).toContain(`cerebrum bullets: ${shown} of ${total} injected\n`);
     expect(fs.readFileSync(logFile, "utf-8")).toBe(log);
 
-    fs.rmSync(cerebrum);
-    const missing = cli(root, "stats").stdout;
-    expect(missing).toContain("  cerebrum:         missing\n");
-    expect(missing).not.toContain("cerebrum bullets:");
-    fs.writeFileSync(cerebrum, "");
+    const store = path.join(crankDir, "memory.db");
+    const dropStore = () => {
+      for (const name of ["memory.db", "memory.db-wal", "memory.db-shm"])
+        fs.rmSync(path.join(crankDir, name), { force: true });
+    };
+    dropStore();
+    expect(cli(root, "stats").stdout).not.toMatch(/^ {2}cerebrum/m);
+    plantMemory(root, "unreadable");
+    expect(cli(root, "stats").stdout).not.toMatch(/^ {2}cerebrum/m);
+
+    dropStore();
+    seedMemory(root, [{ title: "an observation" }]);
+    expect(fs.existsSync(store)).toBe(true);
     const empty = cli(root, "stats").stdout;
     expect(empty).toContain("  cerebrum:         empty\n");
     expect(empty).not.toContain("cerebrum bullets:");
+    const home = makeCrankHome();
+    seedPreferences(home, [{ text: "Prefers tabs" }]);
+    const preferred = runCli(root, ["stats"], { CRANK_HOME: home }).stdout;
+    expect(preferred).toContain("  cerebrum:         empty\n");
+    expect(preferred).not.toContain("cerebrum bullets:");
   }, 20_000);
 
   test("dates the last audit by its manifest-less backup dir and says when the skill is missing", () => {

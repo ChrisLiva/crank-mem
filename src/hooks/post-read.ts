@@ -18,7 +18,7 @@ import { changesSince, hookBudget, type GitBudget } from "./lib/git-changes.ts";
 import { readCodeDb } from "./lib/code-db.ts";
 import { callerFiles, expandPaths, parsedAt } from "./lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "./lib/contracts.ts";
-import { excerptOf, readCerebrum } from "./lib/injection.ts";
+import { fileExcerpt, readCerebrum } from "./lib/injection.ts";
 import { formatLine, memoryPath, readStore, type MemoryReader } from "./lib/memory.ts";
 import { ownerOf, projectName } from "./lib/owner.ts";
 import { projectResolver } from "./lib/registry.ts";
@@ -438,7 +438,7 @@ function excerptBlock(
   const used = Buffer.byteLength([...sections, head].join(SEP)) + SEP.length;
   const budget = Math.min(EXCERPT_BYTES, MAX_CALL_BYTES - 1 - used);
   const check = citationCheck({ root }, git);
-  const text = excerptOf(md, budget, check, true).text;
+  const text = fileExcerpt(md, budget, check, true).text;
   return text ? { text: head + SEP + text, mark: CEREBRUM_MARK + root } : null;
 }
 

@@ -154,7 +154,7 @@ describe("wired commands", () => {
     vendorHooks(path.join(root, ".crank"));
     const command = crankHooks("bun", "claude").SessionStart![0]!.hooks[0]!.command;
     const run = runWired(command, root, JSON.stringify(claudeSessionStart(root)));
-    expect(hookContext(run)).toContain("cerebrum");
+    expect(hookContext(run)).toContain("project memory");
   });
 });
 

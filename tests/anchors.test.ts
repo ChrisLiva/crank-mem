@@ -16,7 +16,9 @@ import {
   runCli,
   runHook,
   secondClone,
+  seedBullets,
   seedMemory,
+  seedPreferences,
   stopDigests,
 } from "./helpers.ts";
 import { journey, search } from "./fake-claude.ts";
@@ -95,6 +97,8 @@ describe("durable memory anchors, stage 1", () => {
     const payCrank = path.join(renamed, CRANK_DIR);
     saveConfig(payCrank, { ...loadConfig(payCrank), name: "billing" });
     registerClone(renamed, front.home);
+    // Session start reads the bullet from the store; the consolidation above still wrote it to the file.
+    seedBullets(front.root, [{ kind: "memory", text: bullet }]);
     const env = { CRANK_HOME: front.home, CLAUDECODE: "" };
 
     const read = runHook(
@@ -235,6 +239,10 @@ describe("durable memory anchors, stage 2", () => {
       const made = secondClone(root, opts);
       stopDigests(made.home);
       fs.appendFileSync(path.join(made.root, ".git/info/exclude"), ".crank/\n");
+      // The consolidation above wrote the bullet to the first project's file; the clone reads its own store.
+      seedBullets(made.root, [
+        { kind: "memory", text: bullet, checkedDate: stamp![1]!, checkedSha: stamp![2]! },
+      ]);
       return made;
     };
 
@@ -268,6 +276,14 @@ describe("durable memory anchors, stage 2", () => {
       path.join(clone.root, ".crank/cerebrum.md"),
       `- **Ledger moved**: \`src/b.ts\` now holds it. (2026-11-30 @${renamed})\n`,
     );
+    seedBullets(clone.root, [
+      {
+        kind: "memory",
+        text: "**Ledger moved**: `src/b.ts` now holds it.",
+        checkedDate: "2026-11-30",
+        checkedSha: renamed,
+      },
+    ]);
     expect(hookContext(start(clone.root, clone.home))).not.toContain("modified");
     fs.appendFileSync(path.join(clone.root, "src/b.ts"), "export const edited = 1;\n");
     expect(hookContext(start(clone.root, clone.home))).toContain(
@@ -387,6 +403,9 @@ describe("durable memory anchors, stage 4", () => {
       { hooks: true },
     );
     expect(ran.job.status).toBe(0);
+    // Session start reads the stores; the consolidation above still writes the files.
+    seedPreferences(ran.home, [{ text: TERSE }]);
+    seedBullets(root, [{ kind: "project_convention", text: TABS, checkedDate: "2026-11-01" }]);
 
     const start = (dir: string, home: string) =>
       hookContext(
@@ -401,6 +420,7 @@ describe("durable memory anchors, stage 4", () => {
       path.join(other, ".crank/cerebrum.md"),
       `- ${TABS.replace("Tabs", "Other")}\n`,
     );
+    seedBullets(other, [{ kind: "project_convention", text: TABS.replace("Tabs", "Other") }]);
     const inOther = start(other, ran.home);
     expect(inOther).toContain("### User Preferences");
     expect(inOther).toContain(TERSE);

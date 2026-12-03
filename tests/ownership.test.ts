@@ -24,6 +24,7 @@ import {
   plantCodeDb,
   runCli,
   runHook,
+  seedBullets,
   seedMemory,
   tempDir,
   withEnv,
@@ -90,6 +91,9 @@ function sessionStart(cwd: string, home: string) {
 describe("ownership", () => {
   test("session start and the CLI resolve their project by the walk rule", () => {
     const ws = workspace();
+    // Session start reads the Marker bullet from the store, which the workspace seeds into the file.
+    for (const root of [ws.H, ws.payments])
+      seedBullets(root, [{ kind: "memory", text: `**Marker**: project ${path.basename(root)}.` }]);
     expect(hookContext(sessionStart(ws.H, ws.home))).toContain("project H.");
     const clone = sessionStart(ws.clone, ws.home);
     expect(clone).toMatchObject({ status: 0, stdout: "" });
