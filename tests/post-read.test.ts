@@ -689,4 +689,32 @@ describe("post-read renamed files", () => {
     move("d.ts", "a.ts");
     expect(titles("a.ts")).toEqual(both);
   }, 60_000);
+
+  test("git listing only the old name as changed still tags the renamed file's history", () => {
+    const root = committedProject({ ".gitignore": ".crank/\n", "a.ts": BODY, "b.ts": BODY });
+    const env = { CRANK_HOME: makeCrankHome() };
+    stopDigests(env.CRANK_HOME);
+    seedMemory(root, [{ title: "Stored under a", filesRead: ["a.ts"] }], {
+      head: git(root, "rev-parse", "HEAD").trim(),
+    });
+    git(root, "rm", "b.ts");
+    gitCommit(root, "delete b");
+    git(root, "mv", "a.ts", "b.ts");
+    gitCommit(root, "a to b");
+    expect(runHook(SESSION_START, JSON.stringify(claudeSessionStart(root)), root, env).status).toBe(
+      0,
+    );
+    expect(runCli(root, ["graph-job", root], env).status).toBe(0);
+
+    const r = runHook(
+      HOOK,
+      JSON.stringify(claudePostRead(root, path.join(root, "b.ts"), TRANSCRIPT)),
+      root,
+      env,
+    );
+    expect(r.status).toBe(0);
+    expect(hookContext(r, "PostToolUse").split("\n")[0]).toBe(
+      "History of b.ts (open one: `crank-mem get <id>`): [file changed since]",
+    );
+  }, 60_000);
 });

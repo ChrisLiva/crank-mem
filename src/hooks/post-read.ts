@@ -14,7 +14,7 @@ import { debugEvent, safePath } from "./lib/debug.ts";
 import { citationCheck } from "./lib/citations.ts";
 import { changesSince, hookBudget, type GitBudget } from "./lib/git-changes.ts";
 import { readCodeDb } from "./lib/code-db.ts";
-import { callerFiles, expandPaths, parsedAt } from "./lib/code-graph.ts";
+import { callerFiles, parsedAt } from "./lib/code-graph.ts";
 import { LINKED_WAIT_MS, providersOf } from "./lib/contracts.ts";
 import { excerptLists, excerptOf } from "./lib/injection.ts";
 import {
@@ -103,14 +103,14 @@ function linesOf(m: MemoryReader, names: string[]): PairLine[] {
   return lines.map((line) => ({ line, hash: hashes.get(line.id) }));
 }
 
-/** The lines and paired files of a file under `names`, every name it held: the files its lines cite, then the providers of the tables it reads. */
-function historyOf(m: MemoryReader, names: string[], contract: Pair[]): History {
-  const lines = linesOf(m, names);
-  const stored = lines.length === 0 ? [] : m.pairedPaths(names, PAIRED_FILES);
+/** The lines and paired files of the file `rel`, under every name it held: the files its lines cite, then the providers of the tables it reads. */
+function historyOf(m: MemoryReader, rel: string, contract: Pair[]): History {
+  const lines = linesOf(m, [rel]);
+  const stored = lines.length === 0 ? [] : m.pairedPaths([rel], PAIRED_FILES);
   const extra = contract.filter(
     (c) => !stored.some((p) => p.project === c.project && p.path === c.path),
   );
-  return { lines, names, pairs: [...stored, ...extra] };
+  return { lines, names: m.namesOf([rel]), pairs: [...stored, ...extra] };
 }
 
 /** The provider files, in linked projects, of the tables `read`'s queries read. */
@@ -123,11 +123,10 @@ async function fetchHistories(reads: Read[], isSeen: (r: Read) => boolean): Prom
   for (const owner of new Set(reads.map((r) => r.owner))) {
     const unseen = reads.filter((r) => r.owner === owner && !isSeen(r));
     const contract = new Map(unseen.map((r) => [r.rel, contractPairs(r)]));
-    const names = new Map(unseen.map((r) => [r.rel, expandPaths(owner, [r.rel], LINKED_WAIT_MS)]));
     const got = await readStore(
       owner,
-      (m) =>
-        new Map(unseen.map((r) => [r.rel, historyOf(m, names.get(r.rel)!, contract.get(r.rel)!)])),
+      (m) => new Map(unseen.map((r) => [r.rel, historyOf(m, r.rel, contract.get(r.rel)!)])),
+      LINKED_WAIT_MS,
     );
     if (got.status === "open") out.set(owner, got.value);
   }
@@ -158,10 +157,10 @@ async function fetchPairs(found: Histories): Promise<Map<string, PairStore>> {
   for (const [key, { root, paths }] of wanted) {
     if (root === null) continue;
     const store = memoryPath(root);
-    const names = new Map([...paths].map((p) => [p, expandPaths(root, [p], LINKED_WAIT_MS)]));
     const files = await readStore(
       root,
-      (m) => new Map([...names].map(([p, aliases]) => [p, linesOf(m, aliases)])),
+      (m) => new Map([...paths].map((p) => [p, linesOf(m, [p])])),
+      LINKED_WAIT_MS,
     );
     if (files.status === "open")
       out.set(key, { root, name: projectName(root), store, files: files.value });
