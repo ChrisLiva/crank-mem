@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { bulletSha, ISO_DATE } from "./bullets.ts";
-import { changesSince, type GitBudget } from "./git-changes.ts";
-import { anchorIn, linkedProjectsOf, linkRoots, readCodeFrom, readCodeWithin } from "./linked.ts";
+import { changesSince, commitAtOrBefore, type GitBudget } from "./git-changes.ts";
+import { linkedProjectsOf, linkRoots, readCodeFrom, readCodeWithin } from "./linked.ts";
 
 /** The linked projects a checker may consult. */
 type Links = () => { name: string; root: string }[];
@@ -102,7 +102,11 @@ export function citationCheck(
       const sha = base ?? bulletSha(text);
       const endMs = latestDateEnd(text);
       const changesIn = (root: string) => {
-        const anchor = anchorIn({ home: home.root, root, sha, endMs }, budget);
+        // A stored commit anchors only in the repo it came from; any other root takes the commit
+        // its latest date falls on in its own repo.
+        const anchor =
+          (root === home.root ? sha : null) ??
+          (budget && endMs !== null ? commitAtOrBefore(root, endMs, budget) : null);
         return budget && anchor ? changesSince(root, anchor, budget) : null;
       };
       const missing = new Set<string>();

@@ -2,7 +2,6 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { readCodeDb } from "./code-db.ts";
 import { CRANK_DIR, loadConfig } from "./config.ts";
-import { commitAtOrBefore, type GitBudget } from "./git-changes.ts";
 import { byCodeUnit } from "./indexable.ts";
 import { readStore, readStoreSync, type MemoryReader } from "./memory.ts";
 import { projectName } from "./owner.ts";
@@ -43,21 +42,6 @@ export function readCodeFrom<T>(
 /** `readStore` over `root`'s store, the session's own project included, at the short wait. */
 export function readStoreWithin<T>(root: string, fn: (memory: MemoryReader) => T | Promise<T>) {
   return readStore(root, fn, SHORT_WAIT_MS);
-}
-
-/**
- * The commit a citation anchors at: a stored commit anchors only in the repo it came from, so a
- * citation into another project, or a home citation with no stored commit, takes the commit its
- * latest date falls on in that project's repo. Null when no budget or date allows asking git.
- */
-export function anchorIn(
-  at: { home: string; root: string; sha: string | null; endMs: number | null },
-  budget: GitBudget | null,
-): string | null {
-  return (
-    (at.root === at.home ? at.sha : null) ??
-    (budget && at.endMs !== null ? commitAtOrBefore(at.root, at.endMs, budget) : null)
-  );
 }
 
 /**
