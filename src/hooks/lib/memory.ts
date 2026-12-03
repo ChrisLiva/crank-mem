@@ -190,6 +190,8 @@ type ConsolidationRecord =
       decided: { id: number; state: "accepted" | "rejected"; reason: string }[];
       verdicts: { id: number; verdict: "confirmed" | "cleared" }[];
       edits: BulletEdit[];
+      /** The proposals whose edit did not land before this write: an accepted verdict on one stays pending. */
+      unlanded?: number[];
       /** The local date the edits stamp their bullets with. */
       today: string;
       /** The bullets the run checked against the code: each one no applied edit archived is restamped. */

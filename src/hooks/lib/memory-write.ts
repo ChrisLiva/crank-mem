@@ -167,8 +167,9 @@ export function putVectors(
 }
 
 /**
- * An ok run's writes: its bullet edits, then its proposal decisions, an accepted one held back when
- * its edit never landed (a duplicate-live edit already holds the text), and its stale verdicts.
+ * An ok run's writes: its bullet edits, then its proposal decisions, and its stale verdicts. An accepted
+ * decision is held back when its proposal is in `run.unlanded` or its edit here was skipped and did not
+ * land (a skip because a live bullet already holds the text counts as landed).
  */
 function applyOkRun(
   db: sqlite.DatabaseSync,
@@ -182,7 +183,7 @@ function applyOkRun(
     kinds: ["project_convention", "memory"],
     storeProposal: true,
   });
-  const unlanded = new Set(unlandedProposals(skipped));
+  const unlanded = new Set([...(run.unlanded ?? []), ...unlandedProposals(skipped)]);
   const decide = db.prepare(
     "UPDATE proposals SET state = ?, reason = ?, decided_at = ? WHERE id = ? AND state = 'pending'",
   );

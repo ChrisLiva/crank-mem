@@ -319,10 +319,11 @@ export async function consolidate(
     outcome: "ok",
     sent: [...sentProposals],
     decided: r.output.proposals
-      .filter((p) => sentProposals.has(p.id) && !(p.verdict === "accepted" && failed.has(p.id)))
+      .filter((p) => sentProposals.has(p.id))
       .map((p) => ({ id: p.id, state: p.verdict, reason: redact(p.reason) })),
     verdicts: r.output.stale.filter((s) => sentStale.has(s.id)),
     edits: bulletEdits,
+    unlanded: [...failed],
     today,
     due,
   });
