@@ -269,6 +269,8 @@ describe("cross-repo memory", () => {
     expect(noStore.status).toBe(0);
     expect(noStore.stdout).not.toContain("Excerpt of");
 
+    // Consolidation waits while a cerebrum.md is still on disk.
+    fs.rmSync(path.join(ws.payments, ".crank/cerebrum.md"));
     const { sid, hid, job, fake } = proposalJourney(ws);
     expect(job.status).toBe(0);
     const pCalls = fake.calls().filter((c) => c.argv.includes("-p"));
