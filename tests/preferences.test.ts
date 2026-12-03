@@ -26,13 +26,31 @@ import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { claudeCli, usageLines } from "./fixtures/usage-lines.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
-import { preferencesPath } from "../src/hooks/lib/preferences-store.ts";
+import { openPreferencesForWrite, preferencesPath } from "../src/hooks/lib/preferences-store.ts";
 
 afterEach(cleanup);
 
 const NO_BULLET = "crank-mem: no bullet found.\n";
 
 describe("get prints preferences", () => {
+  test("a preference a replace archived names its replacement as #u", () => {
+    const root = initedCopy();
+    const home = makeCrankHome();
+    const [old] = seedPreferences(home, [{ text: "Prefers tabs" }]);
+    const opened = openPreferencesForWrite(home);
+    if (opened.status !== "open") throw new Error(`preferences are ${opened.status}`);
+    try {
+      opened.store.applyBulletEdits(
+        [{ op: "replace", id: old!, text: "Prefers spaces", reason: "r", proposal: null }],
+        "2026-01-02",
+      );
+    } finally {
+      opened.store.close();
+    }
+    const out = runCli(root, ["get", `u${old}`], { CRANK_HOME: home }).stdout;
+    expect(out).toContain(`replaced by: #u${old! + 1}\n`);
+  });
+
   test("a preference prints its header in the local zone and its checked date, as u1 or #u1", () => {
     const root = initedCopy();
     const home = makeCrankHome();

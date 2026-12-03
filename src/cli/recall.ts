@@ -614,21 +614,21 @@ function formatObservation(o: Observation, root: string): string {
 }
 
 /** An archived bullet's `archived:` line and, when a replace archived it, the `replaced by:` line naming the new bullet. */
-function archivedLines(b: Bullet, archived: NonNullable<Bullet["archived"]>): string[] {
-  const prefix = b.kind === "user_preference" ? "u" : "b";
+function archivedLines(archived: NonNullable<Bullet["archived"]>, prefix: string): string[] {
   return [
     `archived: ${localDate(archived.atMs)} ${archived.reason}`,
-    ...(archived.replacedBy === null ? [] : [`replaced by: #${prefix}${archived.replacedBy}`]),
+    ...(archived.replacedBy === null ? [] : [`replaced by: ${prefix}${archived.replacedBy}`]),
   ];
 }
 
-function formatBullet(b: Bullet, handle: string): string {
+/** `prefix` is the handle up to the id (`storefront#b`, `#b` or `#u`), which names the bullet and its replacement alike. */
+function formatBullet(b: Bullet, prefix: string): string {
   const sha = b.checkedSha === null ? "" : ` @${b.checkedSha}`;
   return [
-    formatBulletLine(b, handle),
+    formatBulletLine(b, `${prefix}${b.id}`),
     `checked: ${b.checkedDate}${sha}`,
     ...(b.proposalId === null ? [] : [`from: proposal ${b.proposalId}`]),
-    ...(b.archived === null ? [] : archivedLines(b, b.archived)),
+    ...(b.archived === null ? [] : archivedLines(b.archived, prefix)),
   ].join("\n");
 }
 
@@ -691,7 +691,7 @@ async function getFrom(store: HandleStore, current: string): Promise<string[] | 
     const o = h.kind === "observation" ? observationById.get(h.id) : undefined;
     const b = h.kind === "bullet" ? bulletById.get(h.id) : undefined;
     if (o) return [store.name + formatObservation(o, store.root)];
-    return b ? [formatBullet(b, `${store.name}#b${b.id}`)] : [];
+    return b ? [formatBullet(b, `${store.name}#b`)] : [];
   });
 }
 
@@ -702,6 +702,6 @@ function getPreferences(store: HandleStore): string[] {
   const byId = new Map(r.value.map((b) => [b.id, b]));
   return store.handles.flatMap((h) => {
     const b = byId.get(h.id);
-    return b ? [formatBullet(b, `#u${b.id}`)] : [];
+    return b ? [formatBullet(b, "#u")] : [];
   });
 }

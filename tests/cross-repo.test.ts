@@ -12,7 +12,12 @@ import {
 import { CRANK_DIR, defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
 import { readUntouched } from "../src/hooks/lib/untouched.ts";
-import { localDate, memoryPath, readStoreSync } from "../src/hooks/lib/memory.ts";
+import {
+  localDate,
+  memoryPath,
+  openStoreForWrite,
+  readStoreSync,
+} from "../src/hooks/lib/memory.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
 import type { Digest } from "../src/daemon/digest-prompt.ts";
 import { okStream, okStreamOf } from "./fixtures/claude-scenarios.ts";
@@ -746,6 +751,37 @@ describe("cross-repo memory", () => {
       sessionless(ws),
     );
     expect([get.status, get.stderr]).toEqual([0, warning]);
+  }, 30_000);
+
+  test("get names the linked project in a replaced-by handle, and the current project by a bare prefix", () => {
+    const ws = workspace();
+    const [old] = seedBullets(ws.storefront, [{ kind: "memory", text: "**Old**: stale fact." }]);
+    const opened = openStoreForWrite(ws.storefront);
+    if (opened.status !== "open") throw new Error(`store is ${opened.status}`);
+    try {
+      opened.memory.recordConsolidation({
+        outcome: "ok",
+        startedMs: Date.now(),
+        model: null,
+        costUsd: 0,
+        sent: [],
+        decided: [],
+        verdicts: [],
+        edits: [
+          { op: "replace", id: old!, text: "**New**: fresh fact.", reason: "r", proposal: null },
+        ],
+        today: "2026-01-02",
+        due: new Set(),
+      });
+    } finally {
+      opened.memory.close();
+    }
+    const replacedBy = (cwd: string, handle: string) =>
+      runCli(cwd, ["get", handle], sessionless(ws))
+        .stdout.split("\n")
+        .find((l) => l.startsWith("replaced by:"));
+    expect(replacedBy(ws.H, `storefront#b${old}`)).toBe(`replaced by: storefront#b${old! + 1}`);
+    expect(replacedBy(ws.storefront, `b${old}`)).toBe(`replaced by: #b${old! + 1}`);
   }, 30_000);
 
   test("a ref resolves by id after its project is renamed", () => {
