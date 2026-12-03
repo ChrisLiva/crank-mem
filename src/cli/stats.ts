@@ -5,7 +5,7 @@ import { codeDbPath, graphHealth } from "../hooks/lib/code-db.ts";
 import type { CrankConfig } from "../hooks/lib/config.ts";
 import { citationCheck, fileCitations, type CitationCheck } from "../hooks/lib/citations.ts";
 import { sessionStartInjection, type Excerpt } from "../hooks/lib/injection.ts";
-import { auditSkillInstalled, installedAtMs, lastAuditMs } from "../hooks/lib/cerebrum-files.ts";
+import { installedAtMs } from "../hooks/lib/cerebrum-files.ts";
 import { hasCrankHooks } from "./settings.ts";
 import { installPaths } from "./install-support.ts";
 import { codexInjectionGaps } from "./codex-sessions.ts";
@@ -40,12 +40,11 @@ const row = (label: string, value: string): string => `  ${(label + ":").padEnd(
 const ageOf = (ms: number): string => age(new Date(ms).toISOString());
 
 /**
- * How much of the project's bullets reaches a session, whether the paths they cite still
- * exist, and when the audit skill last ran. The excerpt counts come from composing the
- * injection a Claude session start would get, minus the staleness note, so the budget that
- * cuts bullets is the real one. A store that does not open has no cerebrum row.
+ * How much of the project's bullets reaches a session and whether the paths they cite still
+ * exist. The excerpt counts come from composing the injection a Claude session start would
+ * get, minus the staleness note, so the budget that cuts bullets is the real one. A store that does not open has no cerebrum row.
  */
-function memoryLines(root: string, crankDir: string, config: CrankConfig): string[] {
+function memoryLines(root: string, config: CrankConfig): string[] {
   const { excerpt: e } = sessionStartInjection(root, config, {
     codex: false,
     source: null,
@@ -61,7 +60,6 @@ function memoryLines(root: string, crankDir: string, config: CrankConfig): strin
         : [row("cerebrum", "empty")]),
     );
   }
-  lines.push(row("last audit", lastAuditValue(root, crankDir)));
   return lines;
 }
 
@@ -97,19 +95,6 @@ function oldestHidden(hidden: string[]): string {
     (dated.length ? `${dated[0]} (${ageOf(Date.parse(dated[0]!))})` : "no dated bullet") +
     (undated ? `, ${undated} undated` : "")
   );
-}
-
-/** The `last audit` row's value: when the audit skill last ran, and whether it is installed. */
-function lastAuditValue(root: string, crankDir: string): string {
-  const audited = lastAuditMs(crankDir);
-  const installed = installedAtMs(crankDir);
-  const skill =
-    auditSkillInstalled(root, false) || auditSkillInstalled(root, true)
-      ? ""
-      : "; audit skill not installed";
-  if (audited !== null) return ageOf(audited) + skill;
-  if (installed !== null) return `never (installed ${ageOf(installed)})` + skill;
-  return "never" + skill;
 }
 
 /** The `update:` row's value: an available release, the last check's date, or no check yet. */
@@ -301,7 +286,7 @@ export async function run(_args: string[]): Promise<number> {
   console.log(`crank-mem stats`);
   for (const line of indexLines(root, config)) console.log(line);
   if (installedCopy()) console.log(row("update", updateValue()));
-  for (const line of memoryLines(root, crankDir, config)) console.log(line);
+  for (const line of memoryLines(root, config)) console.log(line);
   for (const [label, value] of await captureRows(root, config)) console.log(row(label, value));
   for (const line of untouchedLines()) console.log(line);
   for (const line of codexLines(root, crankDir, installPaths(root).codexHooks)) console.log(line);

@@ -33,9 +33,6 @@ export const JOURNAL_FILE = "journal.md";
 export const MARKER_FILE = "cerebrum-nudge.json";
 export const DEDUP_FILE = "cerebrum-dedup.json";
 
-// The audit skill sets disable-model-invocation, so only the user can start it.
-const AUDIT_SKILL = "crank-mem-audit";
-
 /**
  * The one file-name stamp: an ISO time with `:` and `.` made filename-safe.
  * `installedAtMs` and store-upkeep's `DAILY_SNAPSHOT` parse this format back.
@@ -76,9 +73,9 @@ const validId = (id: string): string | null => (isProjectId(id) ? id : null);
 /** Whether `id` survives a round trip through the links line: it holds no space and no `-->`. */
 export const linkable = (id: string): boolean => isProjectId(id) && !/\s|-->/.test(id);
 
-// The names an audit backup dir may hold: the audit skill's backup step
-// (skills/crank-mem-audit/SKILL.md) copies only cerebrum.md, and older audits
-// also copied journal.md and cerebrum-archive.md.
+// The names an audit backup dir may hold: the audit skill of earlier releases
+// wrote those dirs, copying only cerebrum.md, and older audits also copied
+// journal.md and cerebrum-archive.md.
 const AUDIT_BACKUP_FILES = new Set([CEREBRUM_FILE, JOURNAL_FILE, ARCHIVE_FILE]);
 
 /**
@@ -101,27 +98,6 @@ export function isCrankBackup(dir: string): boolean {
   return fs.existsSync(path.join(dir, MANIFEST_FILE)) || isAuditBackup(dir);
 }
 
-/**
- * When the audit skill last ran: the mtime of the newest audit backup dir. Its
- * timestamp format varies by run, so the name is not parsed. Null when no
- * audit backup exists. Never throws.
- */
-export function lastAuditMs(crankDir: string): number | null {
-  const base = path.join(crankDir, BACKUPS_DIR);
-  let newest: number | null = null;
-  try {
-    for (const d of fs.readdirSync(base, { withFileTypes: true })) {
-      const dir = path.join(base, d.name);
-      if (!d.isDirectory() || !isAuditBackup(dir)) continue;
-      const ms = fs.statSync(dir).mtimeMs;
-      if (newest === null || ms > newest) newest = ms;
-    }
-  } catch {
-    // No backups/ dir or an unreadable entry: lastAuditMs never throws.
-  }
-  return newest;
-}
-
 /** Names of the .crank/backups/ dirs that hold the manifest init and upgrade write, oldest first. Empty on any error. Never throws. */
 export function manifestDirs(crankDir: string): string[] {
   const base = path.join(crankDir, BACKUPS_DIR);
@@ -142,11 +118,4 @@ export function installedAtMs(crankDir: string): number | null {
     ? Date.parse(first.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z$/, "T$1:$2:$3.$4Z"))
     : NaN;
   return Number.isNaN(ms) ? null : ms;
-}
-
-/** Whether the audit skill is installed in the project for this agent: `.agents/skills/` on Codex, `.claude/skills/` on Claude. */
-export function auditSkillInstalled(projectRoot: string, codex: boolean): boolean {
-  return fs.existsSync(
-    path.join(projectRoot, codex ? ".agents" : ".claude", "skills", AUDIT_SKILL, "SKILL.md"),
-  );
 }

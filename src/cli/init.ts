@@ -186,6 +186,5 @@ export async function run(args: string[]): Promise<number> {
   console.log(`Next: start a Claude Code session here — project memory injects at session start.`);
   if (config.digest) await digestsTurnedOn(root);
   else console.log("Optional: digest finished sessions into memory — crank-mem digest on");
-  console.log(`Optional: install the audit skill — npx skills add ChrisLiva/crank-mem`);
   return 0;
 }

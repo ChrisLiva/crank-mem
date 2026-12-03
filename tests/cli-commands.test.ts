@@ -46,14 +46,6 @@ const LINKED = {
 const SCAN_LINE = /^crank-mem: full scan complete — \d+ files indexed → \.crank\/code\.db$/m;
 const RETIRED = ["anatomy.md", "anatomy-index.json", "anatomy-index.lock"];
 
-/** A project inited on its own, for a test that reads the install time. */
-function initedProject(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "crank-cli-"));
-  fs.writeFileSync(path.join(root, "a.ts"), ALPHA["a.ts"]);
-  expect(cli(root, "init", "--yes", "--codex", "skip").status).toBe(0);
-  return root;
-}
-
 describe("scan", () => {
   test("rebuilds the graph and picks up new files", () => {
     const root = initedCopy(ALPHA);
@@ -113,6 +105,7 @@ describe("init and upgrade start the parse", () => {
       const init = runCli(root, ["init", "--yes", "--codex", "skip"], env);
       expect(init.status).toBe(0);
       expect(init.stdout).toContain("  indexed 1 files → .crank/code.db\n");
+      expect(init.stdout).not.toContain("audit");
       expect(await daemonUp(home)).toBe(true);
 
       killDaemon(home);
@@ -193,25 +186,6 @@ describe("stats", () => {
 });
 
 describe("stats: memory health", () => {
-  const DAY = 86_400_000;
-  const memory = Array.from(
-    { length: 10 },
-    (_, i) => `- **m${i}**: note ${i} (2026-09-${String(10 + i)})`,
-  );
-  const CEREBRUM = [
-    "# Cerebrum",
-    "",
-    "## Project Conventions",
-    "- prefers tabs (2026-08-01)",
-    "",
-    "## Memory",
-    "- undated note",
-    ...memory,
-    "- `src/gone.ts` and `docs/kept.md` and `a.ts` and `-Werror=x` (2026-09-30)",
-    "- `foo_bar_baz` breaks under `--strict-mode` (2026-10-01)",
-    "- again `foo_bar_baz` with `--strict-mode` (2026-10-02)",
-  ].join("\n");
-
   /** The fixture's bullets, in its order with its dates, in the store; the date-less one is dated `0000-00-00`. */
   function memoryProject(root = initedCopy(ALPHA), undated = "undated note"): string {
     const crankDir = path.join(root, ".crank");
@@ -259,7 +233,7 @@ describe("stats: memory health", () => {
     expect(run.stdout).toContain("cited paths:      1 of 2 exist\n");
     // No upkeep rows: nothing writes the journal, flags overlaps or nudges any more.
     expect(run.stdout).not.toMatch(/^ {2}(?:journal|overlaps:|nudges:)/m);
-    expect(run.stdout).toContain("  last audit:");
+    expect(run.stdout).not.toContain("last audit");
 
     // A cited file deleted since the last scan counts as missing.
     expect(cli(root, "scan").status).toBe(0);
@@ -365,25 +339,6 @@ describe("stats: memory health", () => {
     expect(preferred).toContain("  cerebrum:         empty\n");
     expect(preferred).not.toContain("cerebrum bullets:");
   }, 20_000);
-
-  test("dates the last audit by its manifest-less backup dir and says when the skill is missing", () => {
-    // The copy keeps the template's install time, which can pass the 60 s this line prints as seconds.
-    const root = memoryProject(initedProject());
-    const fresh = cli(root, "stats").stdout;
-    expect(fresh).toMatch(
-      /last audit: {7}never \(installed \d+s ago\); audit skill not installed\n/,
-    );
-
-    const audit = path.join(root, ".crank/backups/20260814-165019");
-    fs.mkdirSync(audit);
-    fs.writeFileSync(path.join(audit, "cerebrum.md"), CEREBRUM);
-    fs.utimesSync(audit, new Date(Date.now() - 3 * DAY), new Date(Date.now() - 3 * DAY));
-    // Newer, but not an audit: backups/cerebrum/ holds timestamped cerebrum copies.
-    fs.mkdirSync(path.join(root, ".crank/backups/cerebrum"));
-    fs.mkdirSync(path.join(root, ".claude/skills/crank-mem-audit"), { recursive: true });
-    fs.writeFileSync(path.join(root, ".claude/skills/crank-mem-audit/SKILL.md"), "");
-    expect(cli(root, "stats").stdout).toContain("last audit:       3d ago\n");
-  });
 });
 
 describe("stats: capture health", () => {
