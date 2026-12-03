@@ -37,7 +37,7 @@ intro prose line
 - **Wrapped**: first line
   second line
   - sub point (2026-02-03)
-- **Dated**: fixed on 2026-03-04 in \`src/a.ts\`
+- **Dated**: fixed on 2026-03-04, seen 2026-01-05 in \`src/a.ts\`
 
 ## Key Learnings
 - **Legacy**: learned
@@ -108,7 +108,7 @@ describe("upgrade moves the cerebrum file into memory.db", () => {
       `checked: ${today}`,
       `#b3 ${today} memory **Wrapped**: first line second line - sub point`,
       "checked: 2026-02-03",
-      `#b4 ${today} memory **Dated**: fixed on 2026-03-04 in \`src/a.ts\``,
+      `#b4 ${today} memory **Dated**: fixed on 2026-03-04, seen 2026-01-05 in \`src/a.ts\``,
       "checked: 2026-03-04",
       `#b5 ${today} memory **Legacy**: learned`,
       `checked: ${today}`,
@@ -141,6 +141,15 @@ describe("upgrade moves the cerebrum file into memory.db", () => {
     );
     expect(got(root, "b6").status).toBe(1);
     expect(importedCopies(root)).toHaveLength(2);
+
+    // A bullet differing from a stored one only by case and spacing imports nothing.
+    fs.writeFileSync(cerebrumFile(root), "## Project Conventions\n- **STYLE**:   Tabs\n");
+    const twin = upgrade(root);
+    expect(movedLines(twin.stdout)).toHaveLength(1);
+    expect(movedLines(twin.stdout)[0]).toStartWith(
+      "crank-mem: moved 0 bullets from .crank/cerebrum.md into memory.db (0 lines left out; copy at ",
+    );
+    expect(got(root, "b6").status).toBe(1);
 
     const token = "hf_" + "a1".repeat(17);
     fs.writeFileSync(
@@ -202,14 +211,14 @@ describe("upgrade moves the cerebrum file into memory.db", () => {
     const root = initedCopy();
     fs.rmSync(cerebrumFile(root), { force: true });
     const archive = path.join(root, ".crank", "cerebrum-archive.md");
-    fs.writeFileSync(archive, "- **Archived**: old\n");
+    fs.writeFileSync(archive, "## Memory\n- **Archived**: old\n");
     expect(upgrade(root).status).toBe(0);
     expect(fs.existsSync(archive)).toBe(false);
     const copies = importedCopies(root, "cerebrum-archive-");
     expect(copies).toHaveLength(1);
     expect(
       fs.readFileSync(path.join(root, ".crank", "backups", "imported", copies[0]!), "utf-8"),
-    ).toBe("- **Archived**: old\n");
+    ).toBe("## Memory\n- **Archived**: old\n");
     const found = runCli(root, ["search", "Archived"], { TZ });
     expect(found.stdout).not.toContain("Archived");
   });
@@ -235,7 +244,7 @@ describe("the links line becomes store links", () => {
     const importer = projectWith(
       FIXTURE.replace(
         /<!-- links:.*-->/,
-        `<!-- links: payments-api=${pay.id} bogus=../x -->`,
+        `<!-- links: payments-api=${pay.id} bogus=../x weird=${"ab".repeat(20)}:x-->y -->`,
       ).replace("## Key Learnings", `${PAY_BULLET}\n\n## Key Learnings`),
     );
     stopDigests(home);
@@ -256,6 +265,7 @@ describe("the links line becomes store links", () => {
     expect(ctx).not.toContain("[cited file missing: payments-api");
     expect(ctx).toContain("- Search also covers linked projects: payments-api.\n");
     expect(ctx).not.toContain("bogus");
+    expect(ctx).not.toContain("weird");
     expect(runCli(importer, ["stats"], env).stdout).toContain(
       "  linked projects:  1 of 1 resolve\n",
     );
@@ -372,6 +382,19 @@ loose text
       );
       expect(fs.readFileSync(path.join(home, "preferences.md"), "utf-8")).toBe(PREFS);
     }
+  });
+
+  test("upgrade --all fails too when the preferences move fails, and leaves the file", () => {
+    const root = initedCopy();
+    const home = prefsHome({});
+    registerClone(root, home);
+    stopDigests(home);
+    fs.writeFileSync(path.join(home, "preferences.md"), PREFS);
+    fs.writeFileSync(path.join(home, "preferences.db"), "xyz");
+    const run = inHome(root, home, "upgrade", "--all");
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("crank-mem: could not move preferences.md into preferences.db (");
+    expect(fs.readFileSync(path.join(home, "preferences.md"), "utf-8")).toBe(PREFS);
   });
 
   test("the archive file is copied away and deleted, its contents not imported", () => {

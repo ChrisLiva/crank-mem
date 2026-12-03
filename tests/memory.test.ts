@@ -725,6 +725,22 @@ describe("consolidation work", () => {
       return memory;
     }
 
+    test("an imported bullet whose text an archived bullet holds, in any case or spacing, is not stored", () => {
+      const memory = withBullets();
+      memory.recordConsolidation({
+        ...ok,
+        startedMs: Date.now(),
+        due: new Set(),
+        edits: [{ op: "remove", id: 3, reason: "gone" }],
+      });
+      memory.importBullets([bullet("memory", " c "), bullet("memory", "D")]);
+      expect(memory.liveBullets().map((b) => [b.id, b.text])).toEqual([
+        [1, "A"],
+        [2, "B"],
+        [4, "D"],
+      ]);
+    });
+
     test("an ok record's edits run as replaces and removes, then adds, then the due bullets' restamp", () => {
       const memory = withBullets();
       const skipped = memory.recordConsolidation({
@@ -828,37 +844,59 @@ describe("consolidation work", () => {
     });
 
     test("an accepted verdict waits for its edit: skipped as dead, limit or duplicate-archived keeps it pending, duplicate-live decides it", async () => {
-      const { memory, p1, p2, p3 } = await seeded();
+      const { memory, append, p1, p2, p3 } = await seeded();
       memory.importBullets([
         { kind: "memory", text: "Live", checkedDate: "2026-01-02", checkedSha: null },
+        { kind: "memory", text: "Gone", checkedDate: "2026-01-02", checkedSha: null },
       ]);
-      const accepted = [p1, p2, p3].map((id) => ({ id, state: "accepted" as const, reason: "r" }));
+      const gone = memory.liveBullets().find((b) => b.text === "Gone")!.id;
+      memory.recordConsolidation({
+        ...base,
+        startedMs: 500,
+        sent: [],
+        decided: [],
+        head: null,
+        edits: [{ op: "remove", id: gone, reason: "r" }],
+      });
+      append({ proposals: [{ kind: "memory", bullet: "- gone" }] });
+      const p4 = memory.pending(20).proposals.at(-1)!.id;
+      const accepted = [p1, p2, p3, p4].map((id) => ({
+        id,
+        state: "accepted" as const,
+        reason: "r",
+      }));
       const skipped = memory.recordConsolidation({
         ...base,
         startedMs: 1000,
-        sent: [p1, p2, p3],
+        sent: [p1, p2, p3, p4],
         decided: accepted,
         head: "a".repeat(40),
         edits: [
           { op: "add", kind: "memory", text: "X", proposal: p1 },
           { op: "replace", id: 99, text: "Y", reason: "r", proposal: p2 },
           { op: "add", kind: "memory", text: "live", proposal: p3 },
+          { op: "add", kind: "memory", text: "gone", proposal: p4 },
         ],
       });
-      expect(skipped.map((s) => s.cause)).toEqual(["dead", "duplicate-live"]);
-      expect(memory.pending(20).proposals.map((p) => p.id)).toEqual([p2]);
+      expect(skipped.map((s) => s.cause)).toEqual(["dead", "duplicate-live", "duplicate-archived"]);
+      expect(memory.pending(20).proposals.map((p) => p.id)).toEqual([p2, p4]);
       const states = Object.fromEntries(
         memory.proposalRows({ state: null, beforeId: null, limit: 10 }).map((r) => [r.id, r.state]),
       );
-      expect(states).toEqual({ [p1]: "accepted", [p2]: "pending", [p3]: "accepted" });
+      expect(states).toEqual({
+        [p1]: "accepted",
+        [p2]: "pending",
+        [p3]: "accepted",
+        [p4]: "pending",
+      });
       expect(memory.liveBullets().find((b) => b.text === "X")?.proposalId).toBe(p1);
 
-      // The run counted one attempt against p2: two more counted runs expire it, not one.
-      const sendP2 = (startedMs: number) =>
-        memory.recordConsolidation({ ...base, startedMs, sent: [p2], decided: [], edits: [] });
-      sendP2(2000);
-      expect(memory.pending(20).proposals.map((p) => p.id)).toEqual([p2]);
-      sendP2(3000);
+      // The run counted one attempt against p2 and p4: two more counted runs expire them, not one.
+      const sendWaiting = (startedMs: number) =>
+        memory.recordConsolidation({ ...base, startedMs, sent: [p2, p4], decided: [], edits: [] });
+      sendWaiting(2000);
+      expect(memory.pending(20).proposals.map((p) => p.id)).toEqual([p2, p4]);
+      sendWaiting(3000);
       expect(memory.pending(20).proposals).toEqual([]);
     });
   });

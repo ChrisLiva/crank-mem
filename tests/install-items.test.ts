@@ -715,6 +715,24 @@ for (const c of failedWriteCases) {
   });
 }
 
+test("a failed ignore check fails a commit-mode upgrade and names the check", () => {
+  const p = project();
+  initIn(p, "commit");
+  const exclude = path.join(p.root, ".git/info/exclude");
+  fs.appendFileSync(exclude, "# crank-mem\n.crank/\n");
+  fs.chmodSync(exclude, 0o444);
+  let up: Report;
+  try {
+    up = upgradeIn(p);
+  } finally {
+    fs.chmodSync(exclude, 0o644);
+  }
+  expect(up.failed).toBe(true);
+  expect(up.warnings.join("\n")).toContain(
+    "crank-mem: could not check .crank/config.json against git ignores (",
+  );
+});
+
 const REVENDORED = "  re-vendored .crank/hooks/, which differed from the running crank-mem";
 const OLD_MTIME = new Date("2001-01-01");
 

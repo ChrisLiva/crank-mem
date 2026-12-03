@@ -475,10 +475,10 @@ export function seedBullets(
   }
 }
 
-/** Import the preferences into `<home>/preferences.db` and return the ids of the ones it inserted, in input order. */
+/** Import the preferences into `<home>/preferences.db`, archive the ones flagged `archived`, and return the ids of the live ones it inserted, in input order. */
 export function seedPreferences(
   home: string,
-  bullets: { text: string; checkedDate?: string }[],
+  bullets: { text: string; checkedDate?: string; archived?: boolean }[],
 ): number[] {
   const opened = openPreferencesForWrite(home);
   if (opened.status !== "open") throw new Error(`seedPreferences: store is ${opened.status}`);
@@ -492,6 +492,14 @@ export function seedPreferences(
         checkedDate: b.checkedDate ?? "2026-01-02",
         checkedSha: null,
       })),
+    );
+    const archived = new Set(bullets.filter((b) => b.archived).map((b) => b.text));
+    const live = readPreferencesSync((p) => p.liveBullets(), home);
+    opened.store.applyBulletEdits(
+      (live.status === "open" ? live.value : [])
+        .filter((b) => archived.has(b.text))
+        .map((b) => ({ op: "remove" as const, id: b.id, reason: "seed" })),
+      "2026-01-02",
     );
     const after = readPreferencesSync((p) => p.liveBullets(), home);
     return (after.status === "open" ? after.value : [])

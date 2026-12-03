@@ -146,7 +146,6 @@ describe("the excerpt reads the stores (black-box)", () => {
   /** A project with no `cerebrum.md`, one convention and one memory bullet seeded, and a stopped crank home. */
   function seeded(): { root: string; home: string } {
     const root = makeCrankProject({ "a.ts": "const a = 1;" });
-    fs.rmSync(path.join(root, ".crank/cerebrum.md"), { force: true });
     seedBullets(root, [
       {
         kind: "project_convention",

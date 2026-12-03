@@ -159,6 +159,7 @@ describe("init → uninstall round-trip", () => {
     const init = cli(root, codexHome, "init", "--yes", "--git", "commit", "--codex", "skip");
     expect(init.status).toBe(0);
     expect(init.stdout).toContain("removed the crank-mem .crank/ ignore block from .gitignore");
+    expect(init.stderr).not.toContain("warning: git ignores");
     expect(fs.readFileSync(path.join(root, ".gitignore"), "utf-8")).toBe("dist/\n");
     expect(ignored(root, ".crank/config.json")).toBe(false);
   });

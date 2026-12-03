@@ -528,19 +528,6 @@ describe("get prints bullets", () => {
     );
   });
 
-  test("a bullet whose text another bullet already holds, in any case or spacing, is stored once", () => {
-    const root = initedCopy();
-    expect(
-      seedBullets(root, [
-        { kind: "memory", text: "Alpha fact" },
-        { kind: "memory", text: "alpha  FACT" },
-      ]),
-    ).toEqual([1]);
-    const run = runCli(root, ["get", "b1", "b2"]);
-    expect(run.status).toBe(0);
-    expect(run.stdout).toMatch(/^#b1 \S+ memory Alpha fact\nchecked: 2026-01-02\n$/);
-  });
-
   test("handles mix, blocks print in handle order within a store, and only the first 20 handles count", () => {
     const root = initedCopy();
     seedMemory(

@@ -232,11 +232,12 @@ describe("consolidation keeps preferences in preferences.db", () => {
 
   test("the request lists live preferences as [U<id>] lines with no heading", () => {
     const home = makeCrankHome();
-    seedPreferences(home, [{ text: "Prefers tabs" }]);
+    seedPreferences(home, [{ text: "Prefers spaces", archived: true }, { text: "Prefers tabs" }]);
     const j = run(home, [empty]);
     expect(j.fake.calls()[1]!.stdin).toContain(
-      "[USER PREFERENCES]\n[U1] Prefers tabs (2026-01-02)\n",
+      "[USER PREFERENCES]\n[U2] Prefers tabs (2026-01-02)\n",
     );
+    expect(j.fake.calls()[1]!.stdin).not.toContain("[U1]");
   }, 30_000);
 
   test.each([
@@ -443,6 +444,15 @@ describe("consolidation keeps preferences in preferences.db", () => {
     expect(rerun(j, 10_000, UTC, ["--consolidate-every-ms", "1"]).status).toBe(0);
     expect(getOf(j, "u2").stdout).toContain(`preference ${SPACES}\n`);
     expect(statsOf(j)).toContain("\n  proposals:        0\n");
+  }, 30_000);
+
+  test("a preferences.db that does not open leaves its proposal pending and the run ok", () => {
+    const home = makeCrankHome();
+    plantPreferences(home, "newer");
+    const j = run(home, [reply([addSpaces()], [1])], [TABS]);
+    expect(statsOf(j)).toMatch(/^  consolidation:    .*\(ok\)$/m);
+    expect(statsOf(j)).toContain("\n  proposals:        1\n");
+    expect(getOf(j, "u1").status).toBe(1);
   }, 30_000);
 
   const FIRST = "**First**: one";
