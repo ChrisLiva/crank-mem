@@ -2,7 +2,6 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { GRAMMARS, readCodeDb } from "./code-db.ts";
 import { byCodeUnit, TEST_PATH } from "./indexable.ts";
-import type { Neighbour } from "./related-files.ts";
 
 // Reads over code.db's symbols, calls and imports: finding a symbol and resolving each call site
 // to the one definition it reaches, when exactly one is provable.
@@ -440,30 +439,6 @@ function pathAliases(db: sqlite.DatabaseSync, paths: string[]): string[] {
   const given = [...new Set(paths)];
   const aliases = new Set([...aliasGroups(db, given).values()].flat());
   return [...given, ...[...aliases].filter((p) => !given.includes(p)).sort(byCodeUnit)];
-}
-
-/** `pathAliases` over `root`'s code.db, or `paths` as given when it is missing, busy past `busyMs` or unreadable. */
-export function expandPaths(root: string, paths: string[], busyMs?: number): string[] {
-  return readCodeDb(root, (db) => (db === null ? paths : pathAliases(db, paths)), busyMs);
-}
-
-/**
- * `related` with `names` filled: each seed's and neighbour's other names from `root`'s renames, kept apart per
- * file so the search counts a file once however many names it held. Seeds and neighbours stay as given; `names`
- * stays empty when code.db is missing, busy past `busyMs` or unreadable.
- */
-export function expandRelated(
-  root: string,
-  related: { seeds: string[]; neighbours: Neighbour[] },
-  busyMs?: number,
-): { seeds: string[]; neighbours: Neighbour[]; names: Record<string, string[]> } {
-  const paths = [...related.seeds, ...related.neighbours.map((n) => n.path)];
-  const groups = readCodeDb(
-    root,
-    (db) => (db === null ? new Map<string, string[]>() : aliasGroups(db, paths)),
-    busyMs,
-  );
-  return { ...related, names: Object.fromEntries(groups) };
 }
 
 /** A stored symbol anchor as `root`'s code graph reads it now; `resolved` is null when the graph cannot say. */

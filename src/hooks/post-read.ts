@@ -103,7 +103,7 @@ function linesOf(m: MemoryReader, names: string[]): PairLine[] {
   return lines.map((line) => ({ line, hash: hashes.get(line.id) }));
 }
 
-/** The lines and paired files of the file `rel`, under every name it held: the files its lines cite, then the providers of the tables it reads. */
+/** The lines and paired files of the file `rel`, stored under any of its names: the files its lines cite, then the providers of the tables it reads. */
 function historyOf(m: MemoryReader, rel: string, contract: Pair[]): History {
   const lines = linesOf(m, [rel]);
   const stored = lines.length === 0 ? [] : m.pairedPaths([rel], PAIRED_FILES);
