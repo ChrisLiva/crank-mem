@@ -20,7 +20,7 @@ import { STORE_TEXT, type ObservationLine } from "./wire.ts";
 // pointer to `crank-mem anatomy`: inlining it cost 74% of the injection
 // (ADR 0005).
 
-/** Ceiling on the whole excerpt, set to catch a runaway file. */
+/** Ceiling on the whole excerpt, in tokens. */
 const CEREBRUM_INJECT_TOKEN_CAP = 1500;
 /**
  * Sub-cap on each of User Preferences and Project Conventions, so neither can crowd memory out of
@@ -30,7 +30,7 @@ export const PREFS_TOKEN_CAP = 400;
 export const ADR_RECENT_COUNT = 20;
 /** Recent memory bullets shown whole; older memory bullets go to the index. */
 export const MEMORY_RECENT_COUNT = 7;
-/** Width of one index entry: a bullet's opening words, enough to grep for. */
+/** Width of one index entry: a bullet's opening words, enough to name it. */
 export const INDEX_ENTRY_CHARS = 48;
 /**
  * Bytes of memory index (INDEX_ENTRY_CHARS-wide entries) kept ahead of the

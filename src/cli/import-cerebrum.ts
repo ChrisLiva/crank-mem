@@ -115,7 +115,7 @@ function bulletOf(kind: BulletKind, lines: string[], today: string, mode: Mode):
   };
 }
 
-/** Copies `file` into `copyDir` as `<prefix>-<stamp>.md`, then removes it; returns the copy's path. */
+/** Copies `file` into `copyDir` as `<prefix>-<stamp>.md`; returns the copy's path. The caller removes `file`. */
 function setAside(file: string, copyDir: string, prefix: string, stamp: string): string {
   fs.mkdirSync(copyDir, { recursive: true });
   const copy = path.join(copyDir, `${prefix}-${stamp}.md`);

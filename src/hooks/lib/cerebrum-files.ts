@@ -19,7 +19,7 @@ export const MANIFEST_FILE = "manifest.json";
 // mistakes this dir for an init/upgrade backup (cli/backups.ts);
 // `uninstall --delete-crank` removes it by name.
 export const BACKUP_DIR = path.join(BACKUPS_DIR, "cerebrum");
-// The same for the per-user preferences.md, under <crank home>.
+// Under <crank home>: preferences.db's daily snapshots and the imported copies of preferences.md.
 export const PREFERENCES_BACKUP_DIR = path.join(BACKUPS_DIR, "preferences");
 export const CEREBRUM_FILE = "cerebrum.md";
 // Where superseded entries go; never injected.
