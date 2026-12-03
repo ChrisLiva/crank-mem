@@ -495,7 +495,8 @@ function Charts({
           <div className="grid gap-0.5">
             <h3 className="text-sm font-semibold">Last consolidation</h3>
             <p className="text-xs text-muted-foreground">
-              Checks proposals and stale flags against the code, then edits cerebrum.md
+              Checks proposals and stale flags against the code, then edits the cerebrum in
+              memory.db
             </p>
           </div>
           <button

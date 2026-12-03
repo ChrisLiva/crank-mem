@@ -7,7 +7,7 @@ Project memory for coding agents: crank-mem records what a project's files conta
 ### Projects
 
 **Project memory**:
-Everything crank-mem keeps for a project: its code graph, its cerebrum and its store.
+Everything crank-mem keeps for a project: its code graph and its store, which holds its cerebrum.
 _Avoid_: Memory (unqualified), context, knowledge
 
 **Project**:
@@ -157,7 +157,7 @@ Something a user asked for or corrected about how they like to work, which follo
 _Avoid_: Preference (unqualified), setting
 
 **Project convention**:
-A bullet that records how a project's code or workflow is done, shared by every user of the project.
+A bullet that records how a project's code or workflow is done.
 _Avoid_: Preference, rule
 
 **Memory bullet**:
@@ -173,12 +173,8 @@ A file path or basename in backticks inside a bullet. The excerpts, consolidatio
 _Avoid_: Reference, file link
 
 **Cerebrum archive**:
-The record of bullets that consolidation removed or replaced, each with its reason.
+The bullets that consolidation removed or replaced: each stays in `memory.db` with its reason and is never injected or searched.
 _Avoid_: Trash, history
-
-**Audit**:
-A review the user starts that checks every bullet against recent sessions and the current code, then rewrites the cerebrum.
-_Avoid_: Cleanup, review
 
 ### Capture
 
@@ -203,7 +199,7 @@ One typed, titled record of something a session did or learned, with the files i
 _Avoid_: Memory, note, row, entry
 
 **Store**:
-A project's database of digests, observations and proposals.
+A project's database of digests, observations, proposals and the bullets of its cerebrum.
 _Avoid_: Memory (unqualified), memory database, DB
 
 **Snapshot**:
@@ -245,7 +241,7 @@ _Avoid_: Paused, off, disabled
 ### Curation
 
 **Curation**:
-The judging of what project memory says: proposals, stale flags, consolidation and audits.
+The judging of what project memory says: proposals, stale flags and consolidation.
 _Avoid_: Upkeep, maintenance, cleanup
 
 **Proposal**:
@@ -329,7 +325,7 @@ The state of a project whose vendored hooks lag the crank-mem that installed the
 _Avoid_: Stale hooks, version mismatch
 
 **Backup**:
-A copy of a file taken before crank-mem changes it, such as an agent's settings file or the cerebrum.
+A copy of a file taken before crank-mem changes it, such as an agent's settings file.
 _Avoid_: Snapshot, copy
 
 **Upgrade**:

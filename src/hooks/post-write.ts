@@ -68,8 +68,8 @@ function classifyPath(at: Session, p: string): PathClass {
   if (owner.kind === "worktree") return { skip: { reason: "worktree", dir: path.dirname(abs) } };
   const r = toPosix(owner.rel);
   if (!r) return { skip: { reason: "owner-root", dir: owner.root } };
-  // Writes under .crank/ (cerebrum.md above all) are never indexable, so
-  // resolving them costs a store open to learn nothing. Answer here instead.
+  // Writes under .crank/ are never indexable, so resolving them costs a store open to learn
+  // nothing. Answer here instead.
   if (r === CRANK_DIR || r.startsWith(`${CRANK_DIR}/`)) {
     return { skip: { reason: "crank-internal", dir: path.dirname(r) } };
   }

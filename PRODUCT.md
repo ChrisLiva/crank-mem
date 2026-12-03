@@ -20,13 +20,13 @@ Browsing stored observations (Memory) supports these jobs; users did not name it
 
 ## Product Purpose
 
-crank-mem is project memory for coding agents. It records what a project's files contain (the code graph) and what past agent sessions learned (the store and `cerebrum.md`), and hands both to each new session. Agents stay unaware of memory upkeep (ADR 0010): digests turn finished and live Claude Code sessions into observations, and consolidation checks what sessions proposed against the code before it edits `cerebrum.md`.
+crank-mem is project memory for coding agents. It records what a project's files contain (the code graph) and what past agent sessions learned (the store, whose bullets are the cerebrum), and hands both to each new session. Agents stay unaware of memory upkeep (ADR 0010): digests turn finished and live Claude Code sessions into observations, and consolidation checks what sessions proposed against the code before it edits the cerebrum's bullets in `memory.db`.
 
 Because that upkeep happens out of sight, the dashboard (`crank-mem dashboard`) exists so a developer can see it: confirm memory capture is healthy, audit what consolidation decided and why, and judge whether memory pays for its cost. Success is a developer who trusts their projects' memory because they can check it, not because they are told to.
 
 ## Positioning
 
-- Memory keeps itself: no agent writes `cerebrum.md`, and no hook asks an agent to keep memory. Digests read transcripts, and consolidation verifies each proposal and stale flag against the code with read-only tools before it accepts it (ADR 0011).
+- Memory keeps itself: no agent writes the cerebrum, and no hook asks an agent to keep memory. Digests read transcripts, and consolidation verifies each proposal and stale flag against the code with read-only tools before it accepts it (ADR 0011).
 - Local and on the user's own account: the store lives in the project as `.crank/memory.db`, embeddings run on the local model in `~/.crank/models`, digests run the unmodified `claude` binary on the user's own login (ADR 0008), and the dashboard serves only on `127.0.0.1`.
 - Every curation outcome carries its reason: rejections, stale flags and archived bullets each record why.
 
@@ -39,7 +39,7 @@ Because that upkeep happens out of sight, the dashboard (`crank-mem dashboard`) 
 
 ## Capabilities and Constraints
 
-- **Read-only, always.** The dashboard never changes project memory. The server opens each store read-only; consolidation alone keeps `cerebrum.md`. This is a settled product decision, not a phase.
+- **Read-only, always.** The dashboard never changes project memory. The server opens each store read-only; consolidation alone keeps the cerebrum in `memory.db`. This is a settled product decision, not a phase.
 - Four views, as tabs in job order: Health (every project's capture status in one table, with the command that fixes a stalled project, then the selected project's figures and per-day charts), Curation, Usage and Memory. A project switcher in the top bar picks the project the views show. Lists move with j/k and the arrow keys.
 - Local only: the server answers only `127.0.0.1` and `localhost` Host headers on its port, requires the token or session cookie, and serves the static build from `dashboard/dist/`.
 - Built by `crank-mem setup` (and rebuilt by `upgrade`) with Vite, React, Tailwind and Radix; the package has no dev server, and the CLI refuses to serve a build whose `.crank-version` stamp is missing or not the running crank-mem's version.
@@ -57,7 +57,7 @@ Because that upkeep happens out of sight, the dashboard (`crank-mem dashboard`) 
 ## Evidence on Hand
 
 - `README.md`, `GLOSSARY.md` and the probe-verified ADRs in `docs/adr/`.
-- Real data in each registered project's `.crank/memory.db`, `cerebrum.md`, `cerebrum-archive.md` and `usage.jsonl`.
+- Real data in each registered project's `.crank/memory.db`, whose bullets are its cerebrum, and `usage.jsonl`, and in the user's `~/.crank/preferences.db`.
 - No testimonials, user counts, benchmarks or published cost studies exist. Future work must not invent them.
 
 ## Product Principles
