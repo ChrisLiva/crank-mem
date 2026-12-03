@@ -5,7 +5,9 @@ import {
   bulletsById,
   importBullets,
   liveBullets,
+  putBulletVectors,
   searchBullets,
+  unembeddedBullets,
   type Bullet,
   type BulletEdit,
   type BulletKind,
@@ -56,6 +58,7 @@ export type MemoryReader = Omit<
   | "appendDigest"
   | "recordRejection"
   | "putVectors"
+  | "putBulletVectors"
   | "recordConsolidation"
   | "maintain"
   | "importBullets"
@@ -246,6 +249,9 @@ export interface Memory {
   searchBullets(query: BulletQuery): { bullet: Bullet; score: number }[];
   /** Inserts the bullets whose text no stored bullet or earlier one of the call matches, and returns how many. */
   importBullets(bullets: NewBullet[]): number;
+  /** The live bullets with no vector for `model`, by id, at most `limit`. */
+  unembeddedBullets(model: string, limit: number): { id: number; text: string }[];
+  putBulletVectors(model: string, rows: { id: number; vector: Float32Array }[]): void;
   /** Records each project as linked, as a digest's links are, with the time of the call. */
   addLinks(links: { name: string; id: string }[]): void;
   recordConsolidation(run: ConsolidationRecord): SkippedEdit[];
@@ -620,6 +626,8 @@ function createMemory(db: sqlite.DatabaseSync, file: string): Memory {
     bulletsById: (ids) => bulletsById(db, ids),
     searchBullets: (query) => searchBullets(db, query),
     importBullets: (bullets) => transaction(db, () => importBullets(db, bullets)),
+    unembeddedBullets: (model, limit) => unembeddedBullets(db, model, limit),
+    putBulletVectors: (model, rows) => transaction(db, () => putBulletVectors(db, model, rows)),
     addLinks: (links) => transaction(db, () => writes.addLinks(db, links)),
     recordConsolidation: (run) => writes.recordConsolidation(db, run),
     maintain: (nowMs) => writes.maintain(db, file, nowMs),

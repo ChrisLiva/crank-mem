@@ -65,6 +65,36 @@ export function liveBullets(db: sqlite.DatabaseSync): Bullet[] {
   );
 }
 
+/** The live bullets with no vector for `model`, by id, at most `limit`. */
+export function unembeddedBullets(
+  db: sqlite.DatabaseSync,
+  model: string,
+  limit: number,
+): { id: number; text: string }[] {
+  return all(
+    db,
+    `SELECT b.id, b.text FROM bullets b WHERE b.archived_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM bullet_vectors v WHERE v.bullet_id = b.id AND v.model = ?)
+       ORDER BY b.id LIMIT ?`,
+    model,
+    limit,
+  ).map((row) => ({ id: Number(row.id), text: String(row.text) }));
+}
+
+/** Stores each row's vector for `model`, replacing the bullet's earlier one; it opens no transaction. */
+export function putBulletVectors(
+  db: sqlite.DatabaseSync,
+  model: string,
+  rows: { id: number; vector: Float32Array }[],
+): void {
+  const put = db.prepare(
+    "INSERT OR REPLACE INTO bullet_vectors (bullet_id, model, vector) VALUES (?, ?, ?)",
+  );
+  for (const { id, vector } of rows) {
+    put.run(id, model, new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength));
+  }
+}
+
 /** The bullets of `ids`, live or archived, in `ids` order; an unknown id has none. */
 export function bulletsById(db: sqlite.DatabaseSync, ids: number[]): Bullet[] {
   return ids.flatMap((id) =>

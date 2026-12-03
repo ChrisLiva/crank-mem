@@ -27,6 +27,7 @@ import {
   runHook,
   seedBullets,
   seedMemory,
+  seedPreferences,
   spoolFiles,
   tempDir,
   temps,
@@ -1070,10 +1071,29 @@ function unembedded(root: string): { id: number; text: string }[] {
   return read.value;
 }
 
+const PUPPY = "The puppy barks at strangers";
+const MIGRATIONS = "Database migrations run in a transaction";
+const TEA = "Prefers tea over coffee";
+// Shares no stem with either bullet: porter reads "barking" and "barks" as one, which a keyword list would match.
+const DOG_QUERY = "dog yapping loudly";
+
+/** `search` stdout with the given extra arguments, reading the model from `home`. */
+function searchIn(root: string, home: string, query: string, ...flags: string[]): string {
+  const run = runCli(root, ["search", query, ...flags], { CRANK_HOME: home });
+  expect(run.status).toBe(0);
+  return run.stdout;
+}
+
 describe("embedding after a digest (black-box, real model)", () => {
-  test("a digest whose embed step fails still stands, and the next digest in the repo embeds its rows", () => {
+  test("a digest whose embed step fails still stands, and the next digest in the repo embeds its rows and its bullets", () => {
     const root = digestProject({}, temps);
-    const first = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }]);
+    seedBullets(root, [
+      { kind: "project_convention", text: PUPPY },
+      { kind: "memory", text: MIGRATIONS },
+    ]);
+    const bare = makeCrankHome();
+    seedPreferences(bare, [{ text: TEA }]);
+    const first = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }], { home: bare });
     expect(first.job.status).toBe(0);
     expect(first.job.stderr).toBe(
       "crank-mem: embedding skipped (the local search model is not installed)\n",
@@ -1085,12 +1105,33 @@ describe("embedding after a digest (black-box, real model)", () => {
       ...SAMPLE_DIGEST,
       observations: [{ ...SAMPLE_DIGEST.observations[1]!, title: "Second session note" }],
     };
-    const next = journey(root, [{ lines: okStream(second) }], {
-      home: makeModelHome(),
-      stem: "s2",
-    });
+    const modelHome = makeModelHome();
+    seedPreferences(modelHome, [{ text: TEA }]);
+    const next = journey(root, [{ lines: okStream(second) }], { home: modelHome, stem: "s2" });
     expect(next.job.status).toBe(0);
     expect(unembedded(root)).toEqual([]);
+
+    const hits = searchIn(root, modelHome, DOG_QUERY).split("\n");
+    const at = (text: string) => hits.findIndex((line) => line.endsWith(` ${text}`));
+    expect(at(PUPPY)).toBeGreaterThanOrEqual(0);
+    expect(at(MIGRATIONS)).toBeGreaterThan(at(PUPPY));
+    expect(searchIn(root, modelHome, "hot drinks choice", "--type", "preference")).toMatch(
+      new RegExp(`^#u1 \\S+ preference ${TEA}\\n`),
+    );
+  }, 60_000);
+  test("a bullet added after the last observation was embedded gets its vector on the next job", () => {
+    const root = digestProject({}, temps);
+    seedBullets(root, [{ kind: "memory", text: MIGRATIONS }]);
+    const home = makeModelHome();
+    const first = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }], { home });
+    expect(first.job.status).toBe(0);
+    expect(unembedded(root)).toEqual([]);
+    expect(searchIn(root, home, DOG_QUERY)).not.toContain(PUPPY);
+
+    seedBullets(root, [{ kind: "project_convention", text: PUPPY }]);
+    expect(runCli(root, ["upkeep-job", root], { CRANK_HOME: home }).status).toBe(0);
+    expect(searchIn(root, home, DOG_QUERY)).toContain(` ${PUPPY}\n`);
+    expect(fs.existsSync(path.join(home, "preferences.db"))).toBe(false);
   }, 60_000);
   test("search finds a row by an exact identifier and by a paraphrase that shares no distinctive word with it", () => {
     const rows: [string, string][] = [

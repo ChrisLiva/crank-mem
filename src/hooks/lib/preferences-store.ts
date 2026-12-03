@@ -7,7 +7,9 @@ import {
   bulletTablesDdl,
   importBullets,
   liveBullets,
+  putBulletVectors,
   searchBullets,
+  unembeddedBullets,
   type Bullet,
   type BulletEdit,
   type BulletQuery,
@@ -34,8 +36,10 @@ export type PreferencesReader = {
   bulletsById(ids: number[]): Bullet[];
   searchBullets(query: BulletQuery): { bullet: Bullet; score: number }[];
 };
-type PreferencesWriter = {
+export type PreferencesWriter = {
   importBullets(bullets: NewBullet[]): number;
+  unembeddedBullets(model: string, limit: number): { id: number; text: string }[];
+  putBulletVectors(model: string, rows: { id: number; vector: Float32Array }[]): void;
   applyBulletEdits(edits: BulletEdit[], today: string): SkippedEdit[];
   close(): void;
 };
@@ -110,6 +114,9 @@ export function openPreferencesForWrite(home?: string): PreferencesWrite {
       migratedFrom,
       store: {
         importBullets: (bullets) => transaction(open, () => importBullets(open, bullets)),
+        unembeddedBullets: (model, limit) => unembeddedBullets(open, model, limit),
+        putBulletVectors: (model, rows) =>
+          transaction(open, () => putBulletVectors(open, model, rows)),
         applyBulletEdits: (edits, today) => applyPreferenceEdits(open, edits, today),
         close: () => open.close(),
       },

@@ -20,6 +20,11 @@ import {
   type SessionKey,
 } from "../hooks/lib/memory.ts";
 import { deleteEntry, readSpool, settleEntry, type SpoolEntry } from "../hooks/lib/spool.ts";
+import {
+  openPreferencesForWrite,
+  preferencesPath,
+  type PreferencesWriter,
+} from "../hooks/lib/preferences-store.ts";
 import { readStopState } from "../hooks/lib/user-state.ts";
 import type { Observation } from "../hooks/lib/wire.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
@@ -382,22 +387,37 @@ function storeHistory(
   return reader.get([...ids]);
 }
 
-/** Store vectors for rows that lack one; a failure leaves them for the next digest and never changes the exit code. */
+/**
+ * Store vectors for the observations and bullets of the store and of `preferences.db` that lack one; a
+ * failure leaves them for the next run and never changes the exit code.
+ */
 async function embedPending(memory: Memory): Promise<void> {
+  let user: PreferencesWriter | null = null;
   try {
-    const rows = memory.unembedded(EMBED_MODEL, EMBED_BATCH);
-    if (rows.length === 0) return;
-    const vectors = await embed(
-      rows.map((r) => r.text),
-      { remote: false },
-    );
-    memory.putVectors(
-      EMBED_MODEL,
-      rows.map((r, i) => ({ id: r.id, vector: vectors[i]! })),
-    );
+    user = openUserStore();
+    const observations = memory.unembedded(EMBED_MODEL, EMBED_BATCH);
+    const bullets = memory.unembeddedBullets(EMBED_MODEL, EMBED_BATCH);
+    const preferences = user?.unembeddedBullets(EMBED_MODEL, EMBED_BATCH) ?? [];
+    const texts = [...observations, ...bullets, ...preferences].map((r) => r.text);
+    if (texts.length === 0) return;
+    const vectors = await embed(texts, { remote: false });
+    const rowsOf = (rows: { id: number }[], from: number) =>
+      rows.map((r, i) => ({ id: r.id, vector: vectors[from + i]! }));
+    memory.putVectors(EMBED_MODEL, rowsOf(observations, 0));
+    memory.putBulletVectors(EMBED_MODEL, rowsOf(bullets, observations.length));
+    user?.putBulletVectors(EMBED_MODEL, rowsOf(preferences, observations.length + bullets.length));
   } catch (err) {
     console.error(`crank-mem: embedding skipped (${errorMessage(err)})`);
+  } finally {
+    user?.close();
   }
+}
+
+/** The user's preferences store opened to write; null, with nothing created, when it does not exist or does not open. */
+function openUserStore(): PreferencesWriter | null {
+  if (!fs.existsSync(preferencesPath())) return null;
+  const opened = openPreferencesForWrite();
+  return opened.status === "open" ? opened.store : null;
 }
 
 /** The share fields every share of one session carries; each store adds its own position. */
