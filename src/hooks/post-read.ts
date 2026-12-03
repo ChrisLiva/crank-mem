@@ -16,16 +16,10 @@ import { citationCheck } from "./lib/citations.ts";
 import { changesSince, hookBudget, type GitBudget } from "./lib/git-changes.ts";
 import { readCodeDb } from "./lib/code-db.ts";
 import { callerFiles, parsedAt } from "./lib/code-graph.ts";
-import { LINKED_WAIT_MS, providersOf } from "./lib/contracts.ts";
+import { providersOf } from "./lib/contracts.ts";
 import { excerptLists, excerptOf } from "./lib/injection.ts";
-import { readOtherCode } from "./lib/linked.ts";
-import {
-  formatLine,
-  memoryPath,
-  readStore,
-  readStoreSync,
-  type MemoryReader,
-} from "./lib/memory.ts";
+import { readOtherCode, readOtherStore } from "./lib/linked.ts";
+import { formatLine, memoryPath, readStoreSync, type MemoryReader } from "./lib/memory.ts";
 import { ownerOf, projectName } from "./lib/owner.ts";
 import { projectResolver } from "./lib/registry.ts";
 import { recordUntouched } from "./lib/untouched.ts";
@@ -125,10 +119,9 @@ async function fetchHistories(reads: Read[], isSeen: (r: Read) => boolean): Prom
   for (const owner of new Set(reads.map((r) => r.owner))) {
     const unseen = reads.filter((r) => r.owner === owner && !isSeen(r));
     const contract = new Map(unseen.map((r) => [r.rel, contractPairs(r)]));
-    const got = await readStore(
+    const got = await readOtherStore(
       owner,
       (m) => new Map(unseen.map((r) => [r.rel, historyOf(m, r.rel, contract.get(r.rel)!)])),
-      LINKED_WAIT_MS,
     );
     if (got.status === "open") out.set(owner, got.value);
   }
@@ -159,10 +152,9 @@ async function fetchPairs(found: Histories): Promise<Map<string, PairStore>> {
   for (const [key, { root, paths }] of wanted) {
     if (root === null) continue;
     const store = memoryPath(root);
-    const files = await readStore(
+    const files = await readOtherStore(
       root,
       (m) => new Map([...paths].map((p) => [p, linesOf(m, p)])),
-      LINKED_WAIT_MS,
     );
     if (files.status === "open")
       out.set(key, { root, name: projectName(root), store, files: files.value });

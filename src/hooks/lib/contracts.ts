@@ -295,9 +295,6 @@ function consumersOfRpc(db: sqlite.DatabaseSync, rpc: string): Consumer[] {
   return rows.map((r) => ({ project: null, ...r }));
 }
 
-/** How long a pairing waits on a writer of each linked project's `code.db`. */
-export const LINKED_WAIT_MS = 100;
-
 const dirNames = (file: string): string[] =>
   path.posix
     .dirname(file)

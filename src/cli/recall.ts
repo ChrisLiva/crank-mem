@@ -4,7 +4,7 @@ import { redact } from "../daemon/redact.ts";
 import type { Bullet, BulletKind } from "../hooks/lib/bullet-store.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { anchorStates } from "../hooks/lib/code-graph.ts";
-import { LINKED_WAIT_MS, providersOf } from "../hooks/lib/contracts.ts";
+import { providersOf } from "../hooks/lib/contracts.ts";
 import {
   BULLET_TYPES,
   formatBulletLine,
@@ -19,7 +19,7 @@ import { localUserId } from "../hooks/lib/identity.ts";
 import { toPosix } from "../hooks/lib/indexable.ts";
 import { normalizedHash } from "../hooks/lib/memory-write.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
-import { linkedProjects } from "../hooks/lib/linked.ts";
+import { linkedProjects, readOtherStore } from "../hooks/lib/linked.ts";
 import { projectResolver, rootsOfName } from "../hooks/lib/registry.ts";
 import { readPreferencesSync } from "../hooks/lib/preferences-store.ts";
 import { relatedFiles } from "../hooks/lib/related-files.ts";
@@ -372,11 +372,7 @@ async function ownerPairs(
   file: NonNullable<Scope["file"]>,
 ): Promise<Pair[]> {
   if (file.root === current) return memory.pairedPaths([file.rel], PAIRED_PATHS);
-  const r = await readStore(
-    file.root,
-    (m) => m.pairedPaths([file.rel], PAIRED_PATHS),
-    LINKED_WAIT_MS,
-  );
+  const r = await readOtherStore(file.root, (m) => m.pairedPaths([file.rel], PAIRED_PATHS));
   return r.status === "open" ? r.value : [];
 }
 
@@ -415,10 +411,8 @@ async function federatedSearch(
       hits.push(...storeHits(memory, target.name, target.root, query));
       continue;
     }
-    const r = await readStore(
-      target.root,
-      (m) => storeHits(m, target.name, target.root, query),
-      LINKED_WAIT_MS,
+    const r = await readOtherStore(target.root, (m) =>
+      storeHits(m, target.name, target.root, query),
     );
     if (r.status === "open") hits.push(...r.value);
   }

@@ -4,7 +4,7 @@ import { readCodeDb } from "./code-db.ts";
 import { CRANK_DIR, loadConfig } from "./config.ts";
 import { commitAtOrBefore, type GitBudget } from "./git-changes.ts";
 import { byCodeUnit } from "./indexable.ts";
-import { readStoreSync, type MemoryReader } from "./memory.ts";
+import { readStore, readStoreSync, type MemoryReader } from "./memory.ts";
 import { projectName } from "./owner.ts";
 import { installedStores, projectResolver } from "./registry.ts";
 
@@ -26,6 +26,11 @@ export function readOtherCode<T>(
   wait: OtherWait = "short",
 ): T {
   return readCodeDb(root, fn, wait === "short" ? SHORT_WAIT_MS : LONG_WAIT_MS);
+}
+
+/** `readStore` over another project's store, at the short wait. */
+export function readOtherStore<T>(root: string, fn: (memory: MemoryReader) => T | Promise<T>) {
+  return readStore(root, fn, SHORT_WAIT_MS);
 }
 
 /**
