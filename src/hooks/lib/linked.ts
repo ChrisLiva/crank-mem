@@ -13,13 +13,13 @@ import { installedStores, projectResolver } from "./registry.ts";
 
 type Project = { name: string; root: string };
 
-// How long a read of another project's code.db waits on a writer; every caller names a wait by
-// purpose and never passes milliseconds.
+// How long a read of a linked or paired project's code.db waits on a writer; every caller names a
+// wait by purpose and never passes milliseconds.
 const SHORT_WAIT_MS = 100;
 const LONG_WAIT_MS = 500;
 export type OtherWait = "short" | "long";
 
-/** `readCodeDb` over another project's `code.db`, at the wait named. */
+/** `readCodeDb` over a `code.db` that may be a linked or paired project's, at the wait named. */
 export function readOtherCode<T>(
   root: string,
   fn: (db: sqlite.DatabaseSync | null) => T,
@@ -28,7 +28,7 @@ export function readOtherCode<T>(
   return readCodeDb(root, fn, wait === "short" ? SHORT_WAIT_MS : LONG_WAIT_MS);
 }
 
-/** `readStore` over another project's store, at the short wait. */
+/** `readStore` over a store that may be a linked or paired project's, at the short wait. */
 export function readOtherStore<T>(root: string, fn: (memory: MemoryReader) => T | Promise<T>) {
   return readStore(root, fn, SHORT_WAIT_MS);
 }
