@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   cleanup,
+  git,
+  gitCommitAt,
   hookContext,
   localDate,
   makeCrankHome,
@@ -15,6 +17,7 @@ import {
   seedBullets,
   stopDigests,
 } from "./helpers.ts";
+import { openStoreForWrite } from "../src/hooks/lib/memory.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
 import { initedCopy } from "./release-fixtures.ts";
 
@@ -265,6 +268,102 @@ describe("upgrade moves the cerebrum file into memory.db", () => {
     ).toBe("## Memory\n- **Archived**: old\n");
     const found = runCli(root, ["search", "Archived"], { TZ });
     expect(found.stdout).not.toContain("Archived");
+  });
+});
+
+describe("upgrade recovers a cerebrum a pull deleted from git history", () => {
+  const OLDER = "## Memory\n- **Older**: before the last edit\n";
+  const CLAUSE =
+    /^crank-mem: moved 5 bullets from \.crank\/cerebrum\.md \(git [0-9a-f]{12}\) into memory\.db \(4 lines left out; copy at .*\)\.$/m;
+
+  /** A repo that committed `.crank/cerebrum.md` as each text in turn, then deleted it in a commit. */
+  function deletedInGit(texts: string[]): string {
+    const root = projectWith(texts[0]!);
+    git(root, "init", "-q");
+    texts.forEach((text, i) => {
+      fs.writeFileSync(cerebrumFile(root), text);
+      git(root, "add", "-f", ".crank/cerebrum.md");
+      gitCommitAt(root, `cerebrum ${i}`, `2026-01-0${i + 1}T00:00:00Z`);
+    });
+    git(root, "rm", "-q", ".crank/cerebrum.md");
+    gitCommitAt(root, "drop cerebrum", "2026-02-01T00:00:00Z");
+    return root;
+  }
+
+  test("a store with no bullet rows takes the file as it stood before the deleting commit", () => {
+    const root = deletedInGit([OLDER, FIXTURE]);
+    expect(fs.existsSync(cerebrumFile(root))).toBe(false);
+    const run = upgrade(root);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toMatch(CLAUSE);
+    expect(got(root, "b1").stdout).toStartWith(
+      `#b1 ${localDate(0, TZ)} convention **Style**: tabs`,
+    );
+    expect(got(root, "b6").status).toBe(1);
+    const copies = importedCopies(root);
+    expect(copies).toHaveLength(1);
+    expect(
+      fs.readFileSync(path.join(root, ".crank", "backups", "imported", copies[0]!), "utf-8"),
+    ).toBe(FIXTURE);
+  });
+
+  test("a second upgrade inserts no bullet and prints no moved line", () => {
+    const root = deletedInGit([FIXTURE]);
+    expect(upgrade(root).status).toBe(0);
+    const again = upgrade(root);
+    expect(again.status).toBe(0);
+    expect(movedLines(again.stdout)).toEqual([]);
+    expect(got(root, "b5").status).toBe(0);
+    expect(got(root, "b6").status).toBe(1);
+    expect(importedCopies(root)).toHaveLength(1);
+  });
+
+  test("a store whose only bullet row is archived takes nothing", () => {
+    const root = deletedInGit([FIXTURE]);
+    const [id] = seedBullets(root, [{ kind: "memory", text: "Held once" }]);
+    const opened = openStoreForWrite(root);
+    if (opened.status !== "open") throw new Error(`store is ${opened.status}`);
+    try {
+      opened.memory.recordConsolidation({
+        outcome: "ok",
+        startedMs: Date.now(),
+        model: null,
+        costUsd: 0,
+        sent: [],
+        decided: [],
+        verdicts: [],
+        edits: [{ op: "remove", id: id!, reason: "r" }],
+        today: "2026-01-02",
+        due: new Set(),
+      });
+    } finally {
+      opened.memory.close();
+    }
+    const run = upgrade(root);
+    expect(run.status).toBe(0);
+    expect(movedLines(run.stdout)).toEqual([]);
+    expect(got(root, "b2").status).toBe(1);
+    expect(importedCopies(root)).toEqual([]);
+  });
+
+  test("a missing file that no commit deleted takes nothing and exits 0", () => {
+    const root = projectWith(FIXTURE);
+    git(root, "init", "-q");
+    gitCommitAt(root, "start", "2026-01-01T00:00:00Z");
+    fs.rmSync(cerebrumFile(root));
+    const run = upgrade(root);
+    expect(run.status).toBe(0);
+    expect(movedLines(run.stdout)).toEqual([]);
+    expect(importedCopies(root)).toEqual([]);
+  });
+
+  test("a deleted file holding no bullet leaves no copy and prints no moved line", () => {
+    const root = deletedInGit(["## Memory\n"]);
+    const first = upgrade(root);
+    expect(first.status).toBe(0);
+    expect(movedLines(first.stdout)).toEqual([]);
+    expect(importedCopies(root)).toEqual([]);
+    expect(movedLines(upgrade(root).stdout)).toEqual([]);
   });
 });
 

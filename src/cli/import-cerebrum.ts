@@ -13,8 +13,10 @@ import {
   PREFERENCES_ARCHIVE_FILE,
   PREFERENCES_BACKUP_DIR,
 } from "../hooks/lib/cerebrum-files.ts";
+import { runGit } from "../hooks/lib/activity.ts";
 import { errorMessage } from "../hooks/lib/config.ts";
-import { localDate, openStoreForWrite } from "../hooks/lib/memory.ts";
+import { isCommit } from "../hooks/lib/identity.ts";
+import { localDate, openStoreForWrite, readStoreSync } from "../hooks/lib/memory.ts";
 import { openPreferencesForWrite } from "../hooks/lib/preferences-store.ts";
 import { crankHome, preferencesFile } from "../hooks/lib/user-state.ts";
 
@@ -211,6 +213,50 @@ export function importCerebrum(root: string, crankDir: string): ImportResult {
     },
     localDate(Date.now()),
   );
+}
+
+export type RecoverResult =
+  | Exclude<ImportResult, { status: "moved" }>
+  | (Extract<ImportResult, { status: "moved" }> & { sha: string });
+
+const GIT_RECOVER_TIMEOUT_MS = 10_000;
+
+/**
+ * For a project whose `.crank/cerebrum.md` is missing and whose store holds no bullet row: imports
+ * the file as the most recent commit that deleted it left it, saving that text as a copy under
+ * `.crank/backups/imported/` first. Any git miss, and a file with no bullet, return `none`, with
+ * no copy left.
+ */
+export function recoverCerebrum(root: string, crankDir: string): RecoverResult {
+  if (fs.existsSync(path.join(crankDir, CEREBRUM_FILE))) return { status: "none" };
+  const store = readStoreSync(root, (m) => m.hasBullets());
+  const empty = store.status === "missing" || (store.status === "open" && !store.value);
+  if (!empty) return { status: "none" };
+
+  const rel = `.crank/${CEREBRUM_FILE}`;
+  const deleted = runGit(
+    root,
+    ["log", "-1", "--diff-filter=D", "--format=%H", "--", rel],
+    GIT_RECOVER_TIMEOUT_MS,
+  );
+  if ("error" in deleted) return { status: "none" };
+  const sha = deleted.stdout.trim();
+  if (!isCommit(sha)) return { status: "none" };
+  const text = runGit(root, ["show", `${sha}^:./${rel}`], GIT_RECOVER_TIMEOUT_MS);
+  if ("error" in text) return { status: "none" };
+
+  const copy = path.join(crankDir, BACKUPS_DIR, IMPORTED_DIR, `cerebrum-${fileStamp()}.md`);
+  try {
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.writeFileSync(copy, text.stdout);
+  } catch (err) {
+    return { status: "failed", error: errorMessage(err) };
+  }
+  const result = importCerebrumCopy(root, copy);
+  if (result.status === "failed") return result;
+  if (result.status === "moved" && result.moved > 0) return { ...result, sha };
+  fs.rmSync(copy, { force: true });
+  return { status: "none" };
 }
 
 /**

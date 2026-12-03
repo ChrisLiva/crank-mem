@@ -8,7 +8,13 @@ import { dashboardCurrent, dashboardDir, installPackages, setUpDashboard } from 
 import { openProject, reportMigration, reportOrphans } from "./project.ts";
 import { newBackupDir } from "./backups.ts";
 import { printReport, repairInstall, resolveCodex } from "./install.ts";
-import { failedLine, importCerebrum, importPreferences, movedLine } from "./import-cerebrum.ts";
+import {
+  failedLine,
+  importCerebrum,
+  importPreferences,
+  movedLine,
+  recoverCerebrum,
+} from "./import-cerebrum.ts";
 import {
   CONFIG_FILE,
   CRANK_DIR,
@@ -231,19 +237,30 @@ function reportVersion(prev: string, vendored: string, current: string): void {
     console.log(`crank-mem: upgraded vendored hooks ${prev} → ${current}`);
 }
 
-/** Moves `.crank/cerebrum.md` into `memory.db`, printing its line; true when the move failed. */
+/**
+ * Moves `.crank/cerebrum.md` into `memory.db`, or recovers it from git history when it is missing,
+ * printing the line; true when the move failed.
+ */
 function importCerebrumFile(root: string, crankDir: string): boolean {
+  const file = ".crank/cerebrum.md";
   const result = importCerebrum(root, crankDir);
+  if (result.status === "none") {
+    const recovered = recoverCerebrum(root, crankDir);
+    if (recovered.status === "failed") {
+      console.error(failedLine(file, "memory.db", recovered.error));
+      return true;
+    }
+    if (recovered.status === "moved")
+      console.log(movedLine(`${file} (git ${recovered.sha.slice(0, 12)})`, "memory.db", recovered));
+    return false;
+  }
   if (result.status === "failed") {
-    console.error(failedLine(".crank/cerebrum.md", "memory.db", result.error));
+    console.error(failedLine(file, "memory.db", result.error));
     return true;
   }
-  if (result.status === "moved") {
-    const commit = loadConfig(crankDir).git === "commit";
-    console.log(
-      movedLine(".crank/cerebrum.md", "memory.db", result) +
-        (commit ? " git will show the file as deleted." : ""),
-    );
-  }
+  const commit = loadConfig(crankDir).git === "commit";
+  console.log(
+    movedLine(file, "memory.db", result) + (commit ? " git will show the file as deleted." : ""),
+  );
   return false;
 }

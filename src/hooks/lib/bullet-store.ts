@@ -66,6 +66,11 @@ export function liveBullets(db: sqlite.DatabaseSync): Bullet[] {
   ).map(toBullet);
 }
 
+/** True when the store holds any bullet row, live or archived. */
+export function hasBullets(db: sqlite.DatabaseSync): boolean {
+  return all(db, "SELECT 1 FROM bullets LIMIT 1").length > 0;
+}
+
 /** The live bullets with no vector for `model`, by id, at most `limit`. */
 export function unembeddedBullets(
   db: sqlite.DatabaseSync,
