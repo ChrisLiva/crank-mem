@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { unlandedProposals, type BulletEdit } from "../hooks/lib/bullet-store.ts";
+import { proposalsOf, unlandedProposals, type BulletEdit } from "../hooks/lib/bullet-store.ts";
 import { joinLines, KIND_HEADINGS, splitStamp } from "../hooks/lib/bullets.ts";
 import { errorMessage } from "../hooks/lib/config.ts";
 import { debugEvent } from "../hooks/lib/debug.ts";
@@ -76,10 +76,6 @@ function narrowEdit(e: OutputEdit, sent: Set<number>): { user: boolean; edit: Bu
   const edit = user && isBareUserWrite(e) ? null : narrow(e, sent);
   return edit && { user, edit };
 }
-
-/** The proposals `edits` name: a remove names none. */
-const proposalsOf = (edits: BulletEdit[]): number[] =>
-  edits.flatMap((e) => (e.op !== "remove" && e.proposal !== null ? [e.proposal] : []));
 
 /**
  * Narrow the output edits into those for the project's bullets and those for the user's

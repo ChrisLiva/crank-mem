@@ -237,13 +237,13 @@ export type BulletEdit =
 type SkipCause = "dead" | "limit" | "duplicate-live" | "duplicate-archived";
 export type SkippedEdit = { edit: BulletEdit; cause: SkipCause };
 
+/** The proposals `edits` name: a remove names none. */
+export const proposalsOf = (edits: BulletEdit[]): number[] =>
+  edits.flatMap((e) => (e.op !== "remove" && e.proposal !== null ? [e.proposal] : []));
+
 /** The proposals whose edit did not land: each skipped add or replace that names one, unless a live bullet already holds its text. */
 export function unlandedProposals(skipped: SkippedEdit[]): number[] {
-  return skipped.flatMap(({ edit, cause }) =>
-    edit.op !== "remove" && edit.proposal !== null && cause !== "duplicate-live"
-      ? [edit.proposal]
-      : [],
-  );
+  return proposalsOf(skipped.filter((s) => s.cause !== "duplicate-live").map((s) => s.edit));
 }
 
 type EditOpts = {
