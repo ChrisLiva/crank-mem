@@ -18,6 +18,12 @@ import { distill } from "./transcript.ts";
 
 const TEXT_FILL_BUDGET_MS = 30_000;
 
+/** Digests and session text are both on for the project. */
+function switchesOn(root: string): boolean {
+  const config = loadConfig(path.join(root, CRANK_DIR));
+  return config.digest && config.session_text;
+}
+
 type Item = { transcriptPath: string; stretch: Stretch };
 
 /** The digested sessions whose transcript remains and whose text lags their digested position, oldest first; null when a store will not read. */
@@ -45,6 +51,11 @@ function fill(store: TextWriter, { transcriptPath, stretch }: Item): void {
   else store.mark(stretch, "unreachable");
 }
 
+/** True when a digested session of the project lacks text its transcript can supply; false when either switch is off or a store will not read. */
+export function textDue(root: string): boolean {
+  return switchesOn(root) && (work(root)?.length ?? 0) > 0;
+}
+
 /** Fills at least one session, then none that would start after the budget. Exit 1 asks the daemon to hold the project. */
 export async function run(args: string[]): Promise<number> {
   const root = args[0];
@@ -52,8 +63,7 @@ export async function run(args: string[]): Promise<number> {
     console.error(COMMANDS["text-job"].usage);
     return 1;
   }
-  const config = loadConfig(path.join(root, CRANK_DIR));
-  if (!config.digest || !config.session_text) return 0;
+  if (!switchesOn(root)) return 0;
   const { flags } = parseArgs(args.slice(1), COMMANDS["text-job"].value);
   const budgetMs = positive(flags["budget-ms"], TEXT_FILL_BUDGET_MS);
   const items = work(root);

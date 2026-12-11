@@ -45,12 +45,14 @@ import {
 } from "../hooks/lib/user-state.ts";
 import { CONSOLIDATE_EVERY_MS } from "./consolidate.ts";
 import { RUN_TIMEOUT_MS } from "./gateway.ts";
+import { textDue } from "./text-fill.ts";
 
 // `crank-mem daemon`: one per user, owning <crank home>/daemon.json. Each sweep
 // heartbeats, prunes the spool and starts at most one child, across every
 // project: `crank-mem graph-job` for a project with unparsed files, else
 // `crank-mem job` for a spool entry, else `crank-mem upkeep-job` for a store whose
-// consolidation is due. The first sweep starts a release check when one is due;
+// consolidation is due, else `crank-mem text-job` for a store whose digested sessions
+// lack their text. The first sweep starts a release check when one is due;
 // in auto mode an installed copy runs `self-update` (or `upgrade --all` for
 // lagging projects) as that one child, between digest jobs. Hooks start it
 // through ensureDaemon; it exits when idle, stopped, upgraded, or replaced by
@@ -220,13 +222,14 @@ class Daemon {
     return "continue";
   }
 
-  /** Starts at most one child, in order: an update, a graph parse (code before the next digest), the next digest, a due upkeep. */
+  /** Starts at most one child, in order: an update, a graph parse (code before the next digest), the next digest, a due upkeep, a session-text back-fill. */
   private startWork(): void {
     if (this.stopping || this.job !== null) return;
     this.startAuto();
     if (this.job === null) this.startGraph();
     if (this.job === null) this.startNext();
     if (this.job === null) this.startUpkeep();
+    if (this.job === null) this.startText();
   }
 
   /** On the first sweep, start the release check when one is due, without waiting for it. */
@@ -282,6 +285,17 @@ class Daemon {
       if (upkeepState(root, this.opts.consolidateEveryMs, now) !== "due") continue;
       const argv = ["upkeep-job", root, ...this.jobFlags()];
       this.startChild(REPO_ROOT, argv, (code) => this.settle(key, code));
+      return;
+    }
+  }
+
+  /** Start `text-job` for the first installed store with no hold whose digested sessions lack their text. */
+  private startText(): void {
+    const now = Date.now();
+    for (const { root } of installedStores()) {
+      const key = `text:${root}`;
+      if ((this.holds.get(key)?.untilMs ?? 0) > now || !textDue(root)) continue;
+      this.startChild(REPO_ROOT, ["text-job", root], (code) => this.settle(key, code));
       return;
     }
   }

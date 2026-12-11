@@ -23,6 +23,7 @@ import {
   setMtime,
   spoolFiles,
   queryCodeDb,
+  readSessionText,
   startDaemon,
   stopDigests,
   userRecord,
@@ -1038,6 +1039,41 @@ describe("daemon upkeep", () => {
     expect(await within(d.exited, 15_000)).toBe(0);
     expect(e.fake.calls().length).toBe(0);
     expect(pendingProposals(root, e)).toBe("1");
+  }, 30_000);
+});
+
+describe("daemon session text", () => {
+  const IDLE = ["--idle-ms", "1", "--sweep-ms", "50"];
+  const DIGESTED = { uuid: "u29", timestamp: "2026-01-02T03:04:29.000Z" };
+
+  /** A registered project with digests on whose store holds one digested session with its transcript and no session text. */
+  function digestedProject(e: Env, local?: object): string {
+    const root = digestProject({}, temps);
+    if (local) fs.writeFileSync(path.join(root, ".crank/config.local.json"), JSON.stringify(local));
+    seedMemory(root, [{ title: "Seed" }], {
+      session: "s1",
+      next: DIGESTED,
+      transcriptPath: transcriptCopy("s1"),
+    });
+    withEnv({ CRANK_HOME: e.home }, () => registerProject(root));
+    return root;
+  }
+
+  test("a registered project with a digested session and no session text is back-filled with no model call, and the daemon then idles out", async () => {
+    const e = setup([OK]);
+    const root = digestedProject(e);
+    const d = daemon(IDLE, e);
+    await waitFor(() => readSessionText(root)?.deltas.length === 1, 20_000);
+    expect(await within(d.exited, 15_000)).toBe(0);
+    expect(e.fake.calls().length).toBe(0);
+  }, 40_000);
+
+  test("a project with session text off is left alone", async () => {
+    const e = setup([OK]);
+    const root = digestedProject(e, { digest: true, session_text: false });
+    const d = daemon(IDLE, e);
+    expect(await within(d.exited, 15_000)).toBe(0);
+    expect(readSessionText(root)).toBeNull();
   }, 30_000);
 });
 
