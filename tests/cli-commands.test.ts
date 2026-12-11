@@ -6,6 +6,7 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import {
   ALLOW_RULES,
+  BROKEN_LOCAL,
   holdCodeDb,
   killDaemon,
   makeCrankHome,
@@ -138,12 +139,11 @@ describe("graph-job", () => {
     delete shared.id;
     fs.writeFileSync(sharedFile, JSON.stringify(shared, null, 2) + "\n");
     const localFile = path.join(root, ".crank/config.local.json");
-    const broken = '{"digest": true, "clone_root": "/somewhere", ';
-    fs.writeFileSync(localFile, broken);
+    fs.writeFileSync(localFile, BROKEN_LOCAL);
     const run = runCli(root, ["graph-job", root]);
     expect(run.status).toBe(0);
     expect(run.stderr).toContain("crank-mem: project id not written (");
-    expect(fs.readFileSync(localFile, "utf-8")).toBe(broken);
+    expect(fs.readFileSync(localFile, "utf-8")).toBe(BROKEN_LOCAL);
     expect(JSON.parse(fs.readFileSync(sharedFile, "utf-8")).id).toBeUndefined();
     expect(fs.existsSync(path.join(root, ".crank/code.db"))).toBe(true);
   });

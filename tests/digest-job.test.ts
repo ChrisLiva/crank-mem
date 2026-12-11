@@ -11,6 +11,7 @@ import { parseHandle, readStoreSync, type Position } from "../src/hooks/lib/memo
 import type * as sqlite from "node:sqlite";
 import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import {
+  PROSE,
   REPO_ROOT,
   appendRecords,
   children,
@@ -70,8 +71,6 @@ const EXPECTED = fs.readFileSync(
   path.join(REPO_ROOT, "tests/fixtures/transcript.expected.txt"),
   "utf8",
 );
-
-const PROSE = fs.readFileSync(path.join(REPO_ROOT, "tests/fixtures/transcript.prose.txt"), "utf8");
 
 afterEach(cleanup);
 

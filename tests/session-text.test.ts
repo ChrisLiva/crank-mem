@@ -7,6 +7,12 @@ import { CRANK_DIR } from "../src/hooks/lib/config.ts";
 import { readStoreSync, type Position } from "../src/hooks/lib/memory.ts";
 import { openTextForWrite } from "../src/daemon/text-store.ts";
 import {
+  BROKEN_LOCAL,
+  BROKEN_LOCAL_LINE,
+  KEPT,
+  PERSON,
+  PROSE,
+  PROSE_TO_U19,
   REPO_ROOT,
   appendRecords,
   childEnv,
@@ -27,8 +33,6 @@ import {
 import { FIXTURE, fakeClaude, journey, laterRecords, rerun, stop } from "./fake-claude.ts";
 import { okStream } from "./fixtures/claude-scenarios.ts";
 import { SAMPLE_DIGEST } from "./fixtures/digest-output.ts";
-
-const PROSE = fs.readFileSync(path.join(REPO_ROOT, "tests/fixtures/transcript.prose.txt"), "utf8");
 
 afterEach(cleanup);
 
@@ -102,7 +106,7 @@ describe("text-job", () => {
     const j = journey(root, [{ lines: okStream(SAMPLE_DIGEST) }], { skipJob: true });
     digested(root, "s1", pos(19), j.transcript);
     expect(textJob(root).status).toBe(0);
-    expect(readSessionText(root)?.deltas[0]?.text).toBe(PROSE.slice(0, 4613));
+    expect(readSessionText(root)?.deltas[0]?.text).toBe(PROSE_TO_U19);
 
     const later = laterRecords();
     appendRecords(j.transcript, later.records);
@@ -113,7 +117,7 @@ describe("text-job", () => {
     expect(kept?.deltas[1]).toMatchObject({
       source: "digest",
       start_uuid: "u19",
-      text: PROSE.slice(4615) + "\n\n" + later.text,
+      text: PROSE.slice(PROSE_TO_U19.length + 2) + "\n\n" + later.text,
     });
   });
 
@@ -181,7 +185,7 @@ describe("text-job", () => {
     expect(
       kept?.deltas.map((d) => [d.source, d.start_uuid, d.end_uuid, String(d.text).length]),
     ).toEqual([
-      ["backfill", null, "u19", 4613],
+      ["backfill", null, "u19", PROSE_TO_U19.length],
       ["backfill", "u19", "u29", 108],
     ]);
     expect(textJob(root).status).toBe(0);
@@ -289,15 +293,11 @@ describe("text-job", () => {
   });
 });
 
-const KEPT =
-  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
 const MARKER = "The planner already returns a change list";
 const OFF_LINE =
   "crank-mem: session text off. Stored text stays until `crank-mem session-text purge` deletes it.\n";
 const ON_LINE = `crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not. ${KEPT}\n`;
 
-/** A person's shell: the announcement is recorded only for a run that is not an agent's. */
-const PERSON = { CLAUDECODE: "" };
 /** An agent's shell, as Claude Code's Bash tool sets it up. */
 const AGENT = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "agent-session" };
 
@@ -353,15 +353,12 @@ describe("session-text", () => {
 
   test("on and off refuse a config.local.json beside the store that does not parse", () => {
     const root = digestProject({}, temps);
-    const broken = '{"digest": true, "clone_root": "/somewhere", ';
-    fs.writeFileSync(localConfig(root), broken);
+    fs.writeFileSync(localConfig(root), BROKEN_LOCAL);
     for (const sub of ["on", "off"]) {
       const run = sessionTextCli(root, sub);
       expect(run.status).toBe(1);
-      expect(run.stderr).toContain(
-        "config.local.json does not parse as a JSON object; fix or delete it.",
-      );
-      expect(fs.readFileSync(localConfig(root), "utf8")).toBe(broken);
+      expect(run.stderr).toContain(BROKEN_LOCAL_LINE);
+      expect(fs.readFileSync(localConfig(root), "utf8")).toBe(BROKEN_LOCAL);
       expect(fs.existsSync(sessionsFile(root))).toBe(false);
     }
   });

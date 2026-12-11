@@ -30,6 +30,28 @@ import { cliVersion } from "../src/cli/version.ts";
 
 export const REPO_ROOT = path.resolve(import.meta.dir, "..");
 
+/** A person's shell: `session_text_announced` is recorded only for a run that is not an agent's. */
+export const PERSON = { CLAUDECODE: "" };
+
+/** A `config.local.json` that does not parse, and the line a command that refuses it prints. */
+export const BROKEN_LOCAL = '{"digest": true, "clone_root": "/somewhere", ';
+export const BROKEN_LOCAL_LINE =
+  "config.local.json does not parse as a JSON object; fix or delete it.";
+
+/** What session text keeps: the hand-written oracle for `src/cli/session-text.ts` → `KEPT`. */
+export const KEPT =
+  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
+
+/** The prose of `tests/fixtures/transcript.jsonl`, and its part through record u19. */
+export const PROSE = fs.readFileSync(
+  path.join(REPO_ROOT, "tests/fixtures/transcript.prose.txt"),
+  "utf8",
+);
+export const PROSE_TO_U19 = PROSE.slice(
+  0,
+  PROSE.indexOf("\n\n[TOOL_USE Read] [sensitive file omitted]"),
+);
+
 /** The permissions.allow rules `crank-mem init` writes, in order: the hand-written oracle for `CRANK_ALLOW_RULES`. */
 export const ALLOW_RULES = [
   "Bash(crank-mem search *)",

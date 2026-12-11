@@ -14,6 +14,8 @@ import {
   LOCAL_CONFIG_FILE,
 } from "../src/hooks/lib/config.ts";
 import {
+  BROKEN_LOCAL,
+  BROKEN_LOCAL_LINE,
   REPO_ROOT,
   fakeCloneRoot,
   makeCrankHome,
@@ -240,11 +242,8 @@ describe("session_text", () => {
 });
 
 describe("a config.local.json that does not parse", () => {
-  const BROKEN = '{"digest": true, "clone_root": "/somewhere", ';
-  const LINE = "config.local.json does not parse as a JSON object; fix or delete it.";
-
   test("no writer rebuilds it", () => {
-    for (const content of [BROKEN, "[1]", "null", ""]) {
+    for (const content of [BROKEN_LOCAL, "[1]", "null", ""]) {
       const dir = dirWithConfig("{}");
       const localFile = path.join(dir, LOCAL_CONFIG_FILE);
       fs.writeFileSync(localFile, content);
@@ -259,7 +258,7 @@ describe("a config.local.json that does not parse", () => {
   test("upgrade refuses the project and changes nothing", () => {
     const root = makeCrankProject();
     const crankDir = path.join(root, ".crank");
-    fs.writeFileSync(path.join(crankDir, LOCAL_CONFIG_FILE), BROKEN);
+    fs.writeFileSync(path.join(crankDir, LOCAL_CONFIG_FILE), BROKEN_LOCAL);
     const state = () => ({
       shared: fs.readFileSync(path.join(crankDir, CONFIG_FILE), "utf-8"),
       local: fs.readFileSync(path.join(crankDir, LOCAL_CONFIG_FILE), "utf-8"),
@@ -268,14 +267,14 @@ describe("a config.local.json that does not parse", () => {
     const before = state();
     const upgrade = runCli(root, ["upgrade"]);
     expect(upgrade.status).toBe(1);
-    expect(upgrade.stderr).toContain(LINE);
+    expect(upgrade.stderr).toContain(BROKEN_LOCAL_LINE);
     expect(state()).toEqual(before);
   });
 
   test("hooks leave it as it is and say nothing about it", () => {
     const root = makeCrankProject({ "a.ts": "export const a = 1;\n" });
     const localFile = path.join(root, ".crank", LOCAL_CONFIG_FILE);
-    fs.writeFileSync(localFile, BROKEN);
+    fs.writeFileSync(localFile, BROKEN_LOCAL);
     const transcript = path.join(root, "t.jsonl");
     fs.copyFileSync(path.join(REPO_ROOT, "tests/fixtures/transcript.jsonl"), transcript);
     const payloads: [string, Record<string, unknown>][] = [
@@ -290,7 +289,7 @@ describe("a config.local.json that does not parse", () => {
       });
       expect(run.status).toBe(0);
       expect(run.stdout).not.toContain("config.local.json");
-      expect(fs.readFileSync(localFile, "utf-8")).toBe(BROKEN);
+      expect(fs.readFileSync(localFile, "utf-8")).toBe(BROKEN_LOCAL);
     }
   });
 });

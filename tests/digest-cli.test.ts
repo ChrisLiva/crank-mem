@@ -3,6 +3,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  BROKEN_LOCAL,
+  BROKEN_LOCAL_LINE,
+  KEPT,
+  PERSON,
   git,
   gitCommit,
   makeCrankHome,
@@ -43,17 +47,12 @@ function localConfig(root: string): Record<string, unknown> {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")) : {};
 }
 
-/** A person's shell: the announcement is recorded only for a run that is not an agent's. */
-const PERSON = { CLAUDECODE: "" };
 const ON_LINE = "crank-mem: digests on. They run on your Claude login through `claude -p`.\n";
-const KEPT =
-  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
 const ON =
   ON_LINE +
   `crank-mem: each digested session's conversation is kept in .crank/sessions.db. ${KEPT}\n`;
 const OFF = "crank-mem: digests off. Stored memory stays readable.\n";
 const NOT_READY = "crank-mem: warning: search by meaning is not ready; run `crank-mem setup`.\n";
-const BROKEN = '{"digest": true, "clone_root": "/somewhere", ';
 const USAGE = "Usage: crank-mem digest on|off|resume\n";
 
 describe("digest on|off", () => {
@@ -93,7 +92,7 @@ describe("digest on|off", () => {
   test("digest on with session text off says nothing about it", () => {
     const root = initedCopy();
     fs.writeFileSync(path.join(root, ".crank/config.local.json"), '{"session_text": false}');
-    const on = runCli(root, ["digest", "on"], { CRANK_HOME: makeCrankHome() });
+    const on = runCli(root, ["digest", "on"], { CRANK_HOME: makeCrankHome(), ...PERSON });
     expect(on.status).toBe(0);
     expect(on.stdout).toBe(ON_LINE);
     expect(localConfig(root)).toMatchObject({ digest: true, session_text: false });
@@ -113,16 +112,14 @@ describe("digest on|off", () => {
   test("digest on and off refuse a config.local.json that does not parse, and change nothing", () => {
     const root = initedCopy();
     const localFile = path.join(root, ".crank/config.local.json");
-    fs.writeFileSync(localFile, BROKEN);
+    fs.writeFileSync(localFile, BROKEN_LOCAL);
     const shared = fs.readFileSync(path.join(root, ".crank/config.json"));
     for (const sub of ["on", "off"]) {
       const run = runCli(root, ["digest", sub], { CRANK_HOME: makeCrankHome() });
       expect(run.status).toBe(1);
       expect(run.stdout).toBe("");
-      expect(run.stderr).toContain(
-        "config.local.json does not parse as a JSON object; fix or delete it.",
-      );
-      expect(fs.readFileSync(localFile, "utf-8")).toBe(BROKEN);
+      expect(run.stderr).toContain(BROKEN_LOCAL_LINE);
+      expect(fs.readFileSync(localFile, "utf-8")).toBe(BROKEN_LOCAL);
       expect(fs.readFileSync(path.join(root, ".crank/config.json")).equals(shared)).toBe(true);
       expect(fs.existsSync(path.join(root, ".crank/sessions.db"))).toBe(false);
     }

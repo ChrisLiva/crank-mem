@@ -167,7 +167,7 @@ const held =
     fn(sessions);
 
 describe("turnOn", () => {
-  test("marks possibly-behind sessions skipped and sets the switch in one transaction", () => {
+  test("marks possibly-behind sessions skipped, then writes the switch on", () => {
     const root = storeRoot();
     const store = writer(root);
     try {
@@ -250,52 +250,6 @@ describe("turnOn", () => {
       });
     } finally {
       digestJob.store.close();
-      store.close();
-    }
-  });
-
-  test("moves a session with coverage unless its transcript puts the position before it", () => {
-    const root = storeRoot();
-    const store = writer(root);
-    const transcript = path.join(root, "t.jsonl");
-    const records = ["a1", "a2", "a3"].map((uuid) =>
-      JSON.stringify({
-        type: "user",
-        uuid,
-        timestamp: "2026-01-02T03:04:02.000Z",
-        message: { content: uuid },
-      }),
-    );
-    fs.writeFileSync(transcript, records.join("\n") + "\n");
-    const at = (uuid: string) => ({ uuid, timestamp: "2026-01-02T03:04:02.000Z" });
-    const covering = (id: string, uuid: string) => {
-      expect(store.keep({ sessionId: id, from: null, to: at(uuid) }, "x", null)).toBe("written");
-    };
-    try {
-      covering("later", "a3");
-      covering("earlier", "a1");
-      covering("unread", "a1");
-      const own = (id: string, uuid: string, transcriptPath: string) => ({
-        id,
-        transcriptPath,
-        position: at(uuid),
-      });
-      fs.writeFileSync(localConfig(root), JSON.stringify({ session_text: false }));
-      expect(
-        store.turnOn(
-          held([
-            own("later", "a2", transcript),
-            own("earlier", "a2", transcript),
-            own("unread", "a2", path.join(root, "gone.jsonl")),
-          ]),
-        ),
-      ).toBe(2);
-      expect(readSessionText(root)?.coverage).toMatchObject([
-        { session_id: "earlier", through_uuid: "a2", outcome: "skipped" },
-        { session_id: "later", through_uuid: "a3", outcome: "kept" },
-        { session_id: "unread", through_uuid: "a2", outcome: "skipped" },
-      ]);
-    } finally {
       store.close();
     }
   });

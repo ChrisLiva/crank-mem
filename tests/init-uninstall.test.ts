@@ -3,7 +3,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { ALLOW_RULES, makeProject, runCli, snapshot, stopDigests, type CliRun } from "./helpers.ts";
+import {
+  ALLOW_RULES,
+  BROKEN_LOCAL_LINE,
+  makeProject,
+  runCli,
+  snapshot,
+  stopDigests,
+  type CliRun,
+} from "./helpers.ts";
 
 // Smoke: init into a temp project, check the wiring, uninstall, then expect a
 // byte-identical restore and no crank residue.
@@ -558,9 +566,7 @@ describe("init → uninstall round-trip", () => {
     fs.writeFileSync(path.join(root, ".crank/config.local.json"), "{not json");
     const run = cli(root, codexHome, "init", "--yes", "--codex", "skip");
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain(
-      "config.local.json does not parse as a JSON object; fix or delete it.",
-    );
+    expect(run.stderr).toContain(BROKEN_LOCAL_LINE);
     expect(fs.readdirSync(path.join(root, ".crank"))).toEqual(["config.local.json"]);
     expect(fs.readFileSync(path.join(root, ".crank/config.local.json"), "utf-8")).toBe("{not json");
     expect(fs.existsSync(path.join(root, ".claude"))).toBe(false);

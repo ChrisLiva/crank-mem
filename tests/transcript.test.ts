@@ -3,15 +3,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { distill } from "../src/daemon/transcript.ts";
-import { REPO_ROOT } from "./helpers.ts";
+import { PROSE, PROSE_TO_U19, REPO_ROOT } from "./helpers.ts";
 
 const FIXTURE = path.join(REPO_ROOT, "tests/fixtures/transcript.jsonl");
 const EXPECTED = path.join(REPO_ROOT, "tests/fixtures/transcript.expected.txt");
 const expectedText = fs.readFileSync(EXPECTED, "utf8");
-const proseText = fs.readFileSync(
-  path.join(REPO_ROOT, "tests/fixtures/transcript.prose.txt"),
-  "utf8",
-);
 
 const pos = (nn: number) => {
   const s = String(nn).padStart(2, "0");
@@ -54,7 +50,7 @@ describe("distill on the fixture transcript", () => {
   });
 
   test("the prose is the golden's blocks minus shell commands, shell output and file-tool results", () => {
-    expect(distill(FIXTURE, null, 400_000).prose).toBe(proseText);
+    expect(distill(FIXTURE, null, 400_000).prose).toBe(PROSE);
   });
 
   test("a result in a delta keeps its tool name when its call came before after", () => {
@@ -482,7 +478,7 @@ describe("until", () => {
     const d = distill(FIXTURE, null, 400_000, pos(19));
     expect(d.next).toEqual(pos(19));
     expect(d.text).toBe(expectedText.slice(0, 5869));
-    expect(d.prose).toBe(proseText.slice(0, 4613));
+    expect(d.prose).toBe(PROSE_TO_U19);
   });
 
   test("combines with after", () => {
