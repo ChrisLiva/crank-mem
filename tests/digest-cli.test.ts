@@ -49,6 +49,7 @@ const ON =
   "crank-mem: each digested session's text is kept in .crank/sessions.db, without shell commands or output, file contents, or MCP tool results; `crank-mem session-text off` stops that.\n";
 const OFF = "crank-mem: digests off. Stored memory stays readable.\n";
 const NOT_READY = "crank-mem: warning: search by meaning is not ready; run `crank-mem setup`.\n";
+const BROKEN = '{"digest": true, "clone_root": "/somewhere", ';
 const USAGE = "Usage: crank-mem digest on|off|resume\n";
 
 describe("digest on|off", () => {
@@ -92,6 +93,24 @@ describe("digest on|off", () => {
     expect(on.status).toBe(0);
     expect(on.stdout).toBe(ON_LINE);
     expect(localConfig(root)).toMatchObject({ digest: true, session_text: false });
+  });
+
+  test("digest on and off refuse a config.local.json that does not parse, and change nothing", () => {
+    const root = initedCopy();
+    const localFile = path.join(root, ".crank/config.local.json");
+    fs.writeFileSync(localFile, BROKEN);
+    const shared = fs.readFileSync(path.join(root, ".crank/config.json"));
+    for (const sub of ["on", "off"]) {
+      const run = runCli(root, ["digest", sub], { CRANK_HOME: makeCrankHome() });
+      expect(run.status).toBe(1);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain(
+        "config.local.json does not parse as a JSON object; fix or delete it.",
+      );
+      expect(fs.readFileSync(localFile, "utf-8")).toBe(BROKEN);
+      expect(fs.readFileSync(path.join(root, ".crank/config.json")).equals(shared)).toBe(true);
+      expect(fs.existsSync(path.join(root, ".crank/sessions.db"))).toBe(false);
+    }
   });
 
   test("any other subcommand, or none, prints usage and exits 1 without touching config", () => {

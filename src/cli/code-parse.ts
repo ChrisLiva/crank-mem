@@ -2,7 +2,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { COMMANDS } from "./commands.ts";
-import { CRANK_DIR, loadConfig, saveConfig, type CrankConfig } from "../hooks/lib/config.ts";
+import {
+  CRANK_DIR,
+  errorMessage,
+  loadConfig,
+  saveConfig,
+  type CrankConfig,
+} from "../hooks/lib/config.ts";
 import {
   clearDerivedFacts,
   deleteCodeDb,
@@ -371,8 +377,13 @@ export async function run(args: string[]): Promise<number> {
   // Runs before the refresh: git's walk to the root commit waits on no write lock.
   if (config.id === "") {
     const computed = computeProjectId(root);
-    if ("id" in computed)
-      saveConfig(crankDir, { ...config, id: computed.id, local_only: computed.localOnly });
+    if ("id" in computed) {
+      try {
+        saveConfig(crankDir, { ...config, id: computed.id, local_only: computed.localOnly });
+      } catch (err) {
+        console.error(`crank-mem: project id not written (${errorMessage(err)})`);
+      }
+    }
   }
   const deadlineMs = Date.now() + GRAPH_JOB_MS;
   const refreshed = await refreshGraph(root, config, { deadlineMs });

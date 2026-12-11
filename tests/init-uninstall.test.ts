@@ -552,6 +552,20 @@ describe("init → uninstall round-trip", () => {
     expect(second.stderr).toContain("already initialized");
   });
 
+  test("init refuses a leftover config.local.json that does not parse and creates nothing", () => {
+    const { root, codexHome } = makeProject();
+    fs.mkdirSync(path.join(root, ".crank"));
+    fs.writeFileSync(path.join(root, ".crank/config.local.json"), "{not json");
+    const run = cli(root, codexHome, "init", "--yes", "--codex", "skip");
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(
+      "config.local.json does not parse as a JSON object; fix or delete it.",
+    );
+    expect(fs.readdirSync(path.join(root, ".crank"))).toEqual(["config.local.json"]);
+    expect(fs.readFileSync(path.join(root, ".crank/config.local.json"), "utf-8")).toBe("{not json");
+    expect(fs.existsSync(path.join(root, ".claude"))).toBe(false);
+  });
+
   const notAManifest = (manifest: string): string =>
     `crank-mem: could not read ${manifest} (not a crank-mem manifest) — falling back to surgical removal.`;
   const rewriteInitManifest = (initManifest: string, edit: (m: any) => void): void => {

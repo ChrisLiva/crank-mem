@@ -5,7 +5,7 @@ import { COMMANDS } from "./commands.ts";
 import { cliVersion, installedCopy, REPO_ROOT, toolRoot } from "./version.ts";
 import { printUpdateNotice } from "./updates.ts";
 import { dashboardCurrent, dashboardDir, installPackages, setUpDashboard } from "./setup.ts";
-import { openProject, reportMigration, reportOrphans } from "./project.ts";
+import { brokenLocalConfig, openProject, reportMigration, reportOrphans } from "./project.ts";
 import { newBackupDir } from "./backups.ts";
 import { printReport, repairInstall, resolveCodex } from "./install.ts";
 import {
@@ -107,6 +107,7 @@ export async function repairProject(
 ): Promise<"ok" | "failed" | "busy" | "missing"> {
   const crankDir = path.join(root, CRANK_DIR);
   if (!fs.existsSync(path.join(crankDir, CONFIG_FILE))) return "missing";
+  if (brokenLocalConfig(crankDir)) return "failed";
   const repair = () => (repairSync(root, crankDir) ? "failed" : "ok");
   // withLock's callback is synchronous, so the whole repair stays inside it.
   const result = opts.lock

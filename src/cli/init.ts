@@ -22,6 +22,7 @@ import { isInstalled } from "../hooks/lib/owner.ts";
 import { unusedName } from "../hooks/lib/registry.ts";
 import { startParsing, writeFileFacts } from "./scan.ts";
 import { digestsTurnedOn } from "./digest.ts";
+import { brokenLocalConfig } from "./project.ts";
 
 function detectRuntime(): CrankConfig["runtime"] | null {
   if (spawnSync("bun", ["--version"], { stdio: "ignore" }).status === 0) return "bun";
@@ -146,6 +147,7 @@ export async function run(args: string[]): Promise<number> {
     );
     return 1;
   }
+  if (brokenLocalConfig(crankDir)) return 1;
 
   const runtime = detectRuntime();
   if (!runtime) {

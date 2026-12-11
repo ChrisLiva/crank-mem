@@ -6,7 +6,7 @@ import { readStoreSync } from "../hooks/lib/memory.ts";
 import { ensureDaemon, queueTranscript, transcriptStem } from "../hooks/lib/spool.ts";
 import { clearStopState, readStopState } from "../hooks/lib/user-state.ts";
 import { COMMANDS } from "./commands.ts";
-import { openNearestProject } from "./project.ts";
+import { brokenLocalConfig, openNearestProject } from "./project.ts";
 import { toolRoot } from "./version.ts";
 import { printUpdateNotice } from "./updates.ts";
 import { embedderReady } from "../daemon/embedder.ts";
@@ -31,7 +31,7 @@ export async function run(args: string[]): Promise<number> {
     return 1;
   }
   const project = openNearestProject();
-  if (!project) return 1;
+  if (!project || brokenLocalConfig(project.crankDir)) return 1;
   saveConfig(project.crankDir, { ...project.config, digest: sub === "on" });
   if (sub === "on") await digestsTurnedOn(project.root);
   else console.log("crank-mem: digests off. Stored memory stays readable.");

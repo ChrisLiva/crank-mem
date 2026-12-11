@@ -297,6 +297,21 @@ describe("session-text", () => {
     expect(readSessionText(root)).toBeNull();
   });
 
+  test("on and off refuse a config.local.json beside the store that does not parse", () => {
+    const root = digestProject({}, temps);
+    const broken = '{"digest": true, "clone_root": "/somewhere", ';
+    fs.writeFileSync(localConfig(root), broken);
+    for (const sub of ["on", "off"]) {
+      const run = sessionTextCli(root, sub);
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain(
+        "config.local.json does not parse as a JSON object; fix or delete it.",
+      );
+      expect(fs.readFileSync(localConfig(root), "utf8")).toBe(broken);
+      expect(fs.existsSync(sessionsFile(root))).toBe(false);
+    }
+  });
+
   test("off from a linked worktree turns text off for the whole project", () => {
     const main = digestProject({}, temps);
     git(main, "init", "-q", "-b", "main");

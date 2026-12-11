@@ -81,7 +81,8 @@ export interface CrankConfig {
   /**
    * Keep each digested stretch's prose in the project's session-text store (on by default).
    * Read only from config.local.json, where only `false` turns it off; a config.local.json that exists
-   * but does not parse turns it off.
+   * but does not parse turns it off. Written only by `setSessionText`; `saveConfig` leaves it as the
+   * file holds it.
    */
   session_text: boolean;
   /** The project's id (`identity.ts`); "" on an install that has none. */
@@ -203,8 +204,11 @@ function carryUnknown(config: CrankConfig, raw: Record<string, unknown>): void {
 
 /** Writes config.json without the per-checkout keys, which go to config.local.json beside any other keys it holds. */
 export function saveConfig(crankDir: string, config: CrankConfig): void {
-  const { digest, session_text: sessionText, clone_root: cloneRoot, ...rest } = config;
+  const { digest, clone_root: cloneRoot, ...rest } = config;
+  const problem = localConfigProblem(crankDir);
+  if (problem !== null) throw new Error(problem);
   const shared: Record<string, unknown> = { ...rest };
+  delete shared.session_text;
   delete shared.invalidId;
   if (shared.codex === null) delete shared.codex;
   if (shared.name === null) delete shared.name;
@@ -214,14 +218,23 @@ export function saveConfig(crankDir: string, config: CrankConfig): void {
   writeLocal(crankDir, (local) => {
     if (digest) local.digest = true;
     else delete local.digest;
-    setSessionTextKey(local, sessionText);
     if (cloneRoot !== "") local.clone_root = cloneRoot;
     else delete local.clone_root;
   });
 }
 
+/** Why config.local.json must not be rewritten: it exists and does not parse as a JSON object; null when it is absent or parses. */
+export function localConfigProblem(crankDir: string): string | null {
+  const file = path.join(crankDir, LOCAL_CONFIG_FILE);
+  return readJsonObject(file) === null && fs.existsSync(file)
+    ? `${file} does not parse as a JSON object; fix or delete it`
+    : null;
+}
+
 /** Applies `edit` to config.local.json's object and writes it back, or removes the file when nothing is left in it. */
 function writeLocal(crankDir: string, edit: (local: Obj) => void): void {
+  const problem = localConfigProblem(crankDir);
+  if (problem !== null) throw new Error(problem);
   const localFile = path.join(crankDir, LOCAL_CONFIG_FILE);
   const local = readJsonObject(localFile) ?? {};
   edit(local);
@@ -230,14 +243,12 @@ function writeLocal(crankDir: string, edit: (local: Obj) => void): void {
   else fs.rmSync(localFile, { force: true });
 }
 
-function setSessionTextKey(local: Obj, on: boolean): void {
-  if (on) delete local.session_text;
-  else local.session_text = false;
-}
-
 /** Sets session text's switch in config.local.json alone, leaving config.json and the file's other keys as they are. */
 export function setSessionText(crankDir: string, on: boolean): void {
-  writeLocal(crankDir, (local) => setSessionTextKey(local, on));
+  writeLocal(crankDir, (local) => {
+    if (on) delete local.session_text;
+    else local.session_text = false;
+  });
 }
 
 const SENSITIVE_EXTENSIONS = new Set([

@@ -1,6 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { loadConfig, CRANK_DIR, CONFIG_FILE, type CrankConfig } from "../hooks/lib/config.ts";
+import {
+  loadConfig,
+  localConfigProblem,
+  CRANK_DIR,
+  CONFIG_FILE,
+  type CrankConfig,
+} from "../hooks/lib/config.ts";
 import { isInstalled } from "../hooks/lib/owner.ts";
 import { findProjectRoot } from "../hooks/lib/hook-io.ts";
 import type { StoreMigration } from "../hooks/lib/memory.ts";
@@ -38,6 +44,14 @@ export function openNearestProject(): OpenedProject | null {
   }
   const crankDir = path.join(root, CRANK_DIR);
   return { root, crankDir, config: loadConfig(crankDir) };
+}
+
+/** True after printing why a command that rewrites config.local.json must stop: the file in `crankDir` does not parse. */
+export function brokenLocalConfig(crankDir: string): boolean {
+  const problem = localConfigProblem(crankDir);
+  if (problem === null) return false;
+  console.error(`crank-mem: ${problem}.`);
+  return true;
 }
 
 /** Prints a migration's one line: the version step on stdout, a failure on stderr, nothing otherwise. */

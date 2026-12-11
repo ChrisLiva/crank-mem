@@ -130,6 +130,23 @@ describe("graph-job", () => {
     expect(run.status).toBe(0);
     expect(fs.existsSync(path.join(root, ".crank/code.db"))).toBe(false);
   });
+
+  test("a config.local.json that does not parse leaves the project id unwritten and the refresh running", () => {
+    const root = makeCrankProject({ "a.ts": "export const a = 1;\n" });
+    const sharedFile = path.join(root, ".crank/config.json");
+    const shared = JSON.parse(fs.readFileSync(sharedFile, "utf-8"));
+    delete shared.id;
+    fs.writeFileSync(sharedFile, JSON.stringify(shared, null, 2) + "\n");
+    const localFile = path.join(root, ".crank/config.local.json");
+    const broken = '{"digest": true, "clone_root": "/somewhere", ';
+    fs.writeFileSync(localFile, broken);
+    const run = runCli(root, ["graph-job", root]);
+    expect(run.status).toBe(0);
+    expect(run.stderr).toContain("crank-mem: project id not written (");
+    expect(fs.readFileSync(localFile, "utf-8")).toBe(broken);
+    expect(JSON.parse(fs.readFileSync(sharedFile, "utf-8")).id).toBeUndefined();
+    expect(fs.existsSync(path.join(root, ".crank/code.db"))).toBe(true);
+  });
 });
 
 describe("stats", () => {

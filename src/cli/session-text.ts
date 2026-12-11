@@ -12,7 +12,7 @@ import {
 } from "../daemon/text-store.ts";
 import { parseArgs, positive } from "./args.ts";
 import { COMMANDS } from "./commands.ts";
-import { openNearestProject } from "./project.ts";
+import { brokenLocalConfig, openNearestProject } from "./project.ts";
 import { choose } from "./prompt.ts";
 
 type Store = "memory.db" | "sessions.db";
@@ -26,6 +26,7 @@ export async function run(args: string[]): Promise<number> {
   }
   const project = openNearestProject();
   if (!project) return 1;
+  if (sub !== "purge" && brokenLocalConfig(storeDir(project.root))) return 1;
   const busyMs = positive(flags["busy-ms"], TEXT_BUSY_MS);
   if (sub === "off") return turnOff(project.root, busyMs);
   if (sub === "on") return turnOn(project.root, busyMs);

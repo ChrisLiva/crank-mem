@@ -23,7 +23,12 @@ import {
   stopDigests,
   waitFor,
 } from "./helpers.ts";
-import { claudePostWrite } from "./fixtures/payloads.ts";
+import {
+  claudePostWrite,
+  claudeSessionEnd,
+  claudeSessionStart,
+  claudeStop,
+} from "./fixtures/payloads.ts";
 
 function dirWithConfig(json: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crank-config-"));
@@ -202,18 +207,17 @@ describe("session_text", () => {
     expect(readJson(path.join(dir, CONFIG_FILE)).session_text).toBeUndefined();
   });
 
-  test("saving off writes config.local.json beside its other keys, and saving on removes the key", () => {
+  test("saving leaves config.local.json's session_text as the file holds it", () => {
     const dir = dirWithConfig("{}");
     const localFile = path.join(dir, LOCAL_CONFIG_FILE);
     fs.writeFileSync(localFile, JSON.stringify({ digest: true, note: "keep" }));
-    saveConfig(dir, { ...loadConfig(dir), session_text: false });
+    const loaded = loadConfig(dir);
+    setSessionText(dir, false);
+    saveConfig(dir, loaded);
+    expect(readJson(localFile)).toEqual({ digest: true, note: "keep", session_text: false });
+    saveConfig(dir, { ...loadConfig(dir), session_text: true });
     expect(readJson(localFile)).toEqual({ digest: true, note: "keep", session_text: false });
     expect(readJson(path.join(dir, CONFIG_FILE)).session_text).toBeUndefined();
-    saveConfig(dir, { ...loadConfig(dir), session_text: true });
-    expect(readJson(localFile)).toEqual({ digest: true, note: "keep" });
-    fs.writeFileSync(localFile, `{"session_text":false}`);
-    saveConfig(dir, { ...loadConfig(dir), session_text: true });
-    expect(fs.existsSync(localFile)).toBe(false);
   });
 
   test("setSessionText changes only config.local.json's key", () => {
@@ -232,6 +236,62 @@ describe("session_text", () => {
     setSessionText(dir, false);
     expect(readJson(localFile)).toEqual({ session_text: false });
     expect(fs.readFileSync(path.join(dir, CONFIG_FILE), "utf-8")).toBe(shared);
+  });
+});
+
+describe("a config.local.json that does not parse", () => {
+  const BROKEN = '{"digest": true, "clone_root": "/somewhere", ';
+  const LINE = "config.local.json does not parse as a JSON object; fix or delete it.";
+
+  test("no writer rebuilds it", () => {
+    for (const content of [BROKEN, "[1]", "null", ""]) {
+      const dir = dirWithConfig("{}");
+      const localFile = path.join(dir, LOCAL_CONFIG_FILE);
+      fs.writeFileSync(localFile, content);
+      const before = [fs.readFileSync(path.join(dir, CONFIG_FILE)), fs.readFileSync(localFile)];
+      expect(() => setSessionText(dir, true)).toThrow("does not parse as a JSON object");
+      expect(() => saveConfig(dir, loadConfig(dir))).toThrow("does not parse as a JSON object");
+      expect(fs.readFileSync(path.join(dir, CONFIG_FILE)).equals(before[0]!)).toBe(true);
+      expect(fs.readFileSync(localFile).equals(before[1]!)).toBe(true);
+    }
+  });
+
+  test("upgrade refuses the project and changes nothing", () => {
+    const root = makeCrankProject();
+    const crankDir = path.join(root, ".crank");
+    fs.writeFileSync(path.join(crankDir, LOCAL_CONFIG_FILE), BROKEN);
+    const state = () => ({
+      shared: fs.readFileSync(path.join(crankDir, CONFIG_FILE), "utf-8"),
+      local: fs.readFileSync(path.join(crankDir, LOCAL_CONFIG_FILE), "utf-8"),
+      entries: fs.readdirSync(crankDir).sort(),
+    });
+    const before = state();
+    const upgrade = runCli(root, ["upgrade"]);
+    expect(upgrade.status).toBe(1);
+    expect(upgrade.stderr).toContain(LINE);
+    expect(state()).toEqual(before);
+  });
+
+  test("hooks leave it as it is and say nothing about it", () => {
+    const root = makeCrankProject({ "a.ts": "export const a = 1;\n" });
+    const localFile = path.join(root, ".crank", LOCAL_CONFIG_FILE);
+    fs.writeFileSync(localFile, BROKEN);
+    const transcript = path.join(root, "t.jsonl");
+    fs.copyFileSync(path.join(REPO_ROOT, "tests/fixtures/transcript.jsonl"), transcript);
+    const payloads: [string, Record<string, unknown>][] = [
+      ["src/hooks/session-start.ts", claudeSessionStart(root)],
+      ["src/hooks/stop.ts", claudeStop(root)],
+      ["src/hooks/session-end.ts", claudeSessionEnd(root, transcript)],
+      ["src/hooks/post-write.ts", claudePostWrite(root, path.join(root, "a.ts"))],
+    ];
+    for (const [script, payload] of payloads) {
+      const run = runHook(script, JSON.stringify(payload), undefined, {
+        CRANK_HOME: makeCrankHome(),
+      });
+      expect(run.status).toBe(0);
+      expect(run.stdout).not.toContain("config.local.json");
+      expect(fs.readFileSync(localFile, "utf-8")).toBe(BROKEN);
+    }
   });
 });
 
