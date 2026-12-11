@@ -99,6 +99,34 @@ describe("a text write", () => {
     }
   });
 
+  test("keep of a stretch whose end is already stored adds no row, keeps the stored text and moves coverage to it", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    try {
+      expect(store.keep({ sessionId: "s1", from: null, to: pos(29) }, "first", null)).toBe(
+        "written",
+      );
+      expect(store.mark({ sessionId: "s1", from: pos(29), to: pos(28) }, "skipped")).toBe(
+        "written",
+      );
+      const stored = readSessionText(root)?.deltas;
+      expect(
+        store.keep({ sessionId: "s1", from: pos(28), to: pos(29) }, "second", {
+          id: 7,
+          createdAt: 1,
+        }),
+      ).toBe("written");
+      const after = readSessionText(root);
+      expect(after?.deltas).toEqual(stored);
+      expect(after?.deltas.map((d) => d.text)).toEqual(["first"]);
+      expect(after?.coverage).toMatchObject([
+        { session_id: "s1", through_uuid: "u29", outcome: "kept", ahead_of: null },
+      ]);
+    } finally {
+      store.close();
+    }
+  });
+
   test("whose start is not the stored coverage misses", () => {
     const root = storeRoot();
     const store = writer(root);

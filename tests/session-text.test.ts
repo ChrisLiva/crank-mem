@@ -691,6 +691,42 @@ describe("session-text", () => {
     ]);
   });
 
+  test("a stretch whose end is already stored moves coverage and stores nothing, so the back-fill finishes and finds nothing due", () => {
+    const root = digestProject({}, temps);
+    const file = transcriptWith([
+      { uuid: "u28", ts: "2026-01-02T03:04:29.000Z", text: "question" },
+      { uuid: "u29", ts: "2026-01-02T03:04:29.000Z", text: "reply" },
+    ]);
+    digested(root, "s1", at("u29", "29"), file);
+    expect(textJob(root).status).toBe(0);
+    const stored = readSessionText(root)?.deltas;
+    expect(stored?.length).toBe(1);
+    restored(root);
+    digested(root, "s1", at("u28", "29"), file);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    expect(whileUnreadable(file, () => sessionTextCli(root, "on").status)).toBe(0);
+    expect(readSessionText(root)?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "u28", outcome: "skipped" },
+    ]);
+    seedMemory(root, [{ title: "b" }], {
+      session: "s1",
+      next: at("u29", "29"),
+      transcriptPath: file,
+    });
+    const first = textJob(root);
+    expect(first.status).toBe(0);
+    expect(first.stderr).toBe("");
+    const filled = readSessionText(root);
+    expect(filled?.deltas).toEqual(stored);
+    expect(filled?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "u29", outcome: "kept" },
+    ]);
+    const second = textJob(root);
+    expect(second.status).toBe(0);
+    expect(second.stderr).toBe("");
+    expect(readSessionText(root)).toEqual(filled);
+  });
+
   test("on covers a session digested while text was off and its transcript cannot be read", () => {
     const root = digestProject({}, temps);
     const file = digested(root, "s1", pos(19));

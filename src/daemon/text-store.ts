@@ -17,8 +17,8 @@ import { placeOf } from "./transcript.ts";
 
 // A project's session text: `<storeDir>/sessions.db`, the prose of each digested stretch of a session in
 // `deltas` and, in `coverage`, how far each session is accounted for. Every move of a session's coverage is a
-// compare-and-set against the position the writer started from, so a stretch is never stored twice and
-// coverage never skips a gap.
+// compare-and-set against the position the writer started from, so two writers never both move coverage from
+// one position and coverage never skips a gap.
 
 export const SESSION_TEXT_FILE = "sessions.db";
 const SCHEMA_VERSION = 1;
@@ -82,7 +82,8 @@ export type TextWriter = {
   /**
    * Stores the stretch's prose and moves coverage to its end, only while the switch reads on and coverage still
    * stands at the stretch's start. A `link` makes the row a `digest` row, none a `backfill` one; an empty text
-   * stores no row.
+   * stores no row, and neither does a stretch whose end a row of the session already holds: that row stays as it
+   * is and coverage moves.
    */
   keep(stretch: Stretch, text: string, link: DigestLink | null): Written;
   /** Moves coverage over the stretch without storing text, under the same switch read and compare-and-set. */
@@ -207,6 +208,15 @@ function moveCoverage(
   ).run(sessionId, to.uuid, to.timestamp, outcome, now);
 }
 
+/** True when a row for the session already ends at `end`, which the table's UNIQUE constraint would refuse a second of. */
+function stored(db: sqlite.DatabaseSync, sessionId: string, end: Position): boolean {
+  return (
+    db
+      .prepare("SELECT 1 FROM deltas WHERE session_id = ? AND end_uuid = ?")
+      .get(sessionId, end.uuid) !== undefined
+  );
+}
+
 function keep(
   db: sqlite.DatabaseSync,
   { sessionId, from, to }: Stretch,
@@ -215,7 +225,7 @@ function keep(
 ): Written {
   if (!standsAt(db, sessionId, from)) return "missed";
   const now = Date.now();
-  if (text !== "") {
+  if (text !== "" && !stored(db, sessionId, to)) {
     db.prepare(
       `INSERT INTO deltas (session_id, start_uuid, start_ts, end_uuid, end_ts, source, digest_id,
          digest_created_at, created_at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
