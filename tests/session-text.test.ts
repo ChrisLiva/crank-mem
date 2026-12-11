@@ -279,6 +279,20 @@ function holdWriteLock(file: string): { release: () => void } {
   };
 }
 
+/** Deletes the project's memory.db, as a restore of an older snapshot does before its sessions are digested again. */
+function restored(root: string): void {
+  for (const suffix of ["", "-wal", "-shm"])
+    fs.rmSync(path.join(root, CRANK_DIR, `memory.db${suffix}`), { force: true });
+}
+
+/** The record-order fixture: a2 and a3 share a timestamp, so only the transcript tells which comes later. */
+const orderedTranscript = () =>
+  transcriptWith([
+    { uuid: "a1", ts: "2026-01-02T03:04:01.000Z", text: "first" },
+    { uuid: "a2", ts: "2026-01-02T03:04:02.000Z", text: "second" },
+    { uuid: "a3", ts: "2026-01-02T03:04:02.000Z", text: "third" },
+  ]);
+
 describe("session-text", () => {
   const ok = () => ({ lines: okStream(SAMPLE_DIGEST) });
 
@@ -401,6 +415,106 @@ describe("session-text", () => {
     expect(readSessionText(root)).toEqual(before);
   });
 
+  test("on after a restored memory.db never moves coverage back", () => {
+    const root = digestProject({}, temps);
+    const file = orderedTranscript();
+    digested(root, "s1", at("a3", "02"), file);
+    expect(textJob(root).status).toBe(0);
+    const kept = readSessionText(root);
+    expect(kept?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "a3", outcome: "kept" },
+    ]);
+    restored(root);
+    digested(root, "s1", at("a2", "02"), file);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    expect(sessionTextCli(root, "on").status).toBe(0);
+    expect(readSessionText(root)).toEqual(kept);
+  });
+
+  test("on after a restored memory.db whose timestamps run backward never moves coverage back", () => {
+    const root = digestProject({}, temps);
+    const file = transcriptWith([
+      { uuid: "a1", ts: "2026-01-02T03:04:01.000Z", text: "first" },
+      { uuid: "a2", ts: "2026-01-02T03:04:09.000Z", text: "second" },
+      { uuid: "a3", ts: "2026-01-02T03:04:05.000Z", text: "third" },
+    ]);
+    digested(root, "s1", at("a3", "05"), file);
+    expect(textJob(root).status).toBe(0);
+    const kept = readSessionText(root);
+    restored(root);
+    digested(root, "s1", at("a2", "09"), file);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    expect(sessionTextCli(root, "on").status).toBe(0);
+    expect(readSessionText(root)).toEqual(kept);
+  });
+
+  test("on marks a session whose position follows its coverage in the transcript, though their timestamps are equal", () => {
+    const root = digestProject({}, temps);
+    const file = orderedTranscript();
+    digested(root, "s1", at("a2", "02"), file);
+    expect(textJob(root).status).toBe(0);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    seedMemory(root, [{ title: "b" }], {
+      session: "s1",
+      next: at("a3", "02"),
+      transcriptPath: file,
+    });
+    expect(sessionTextCli(root, "on").status).toBe(0);
+    expect(readSessionText(root)?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "a3", outcome: "skipped" },
+    ]);
+  });
+
+  test("on waits for sessions.db without holding memory.db", async () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(textJob(root).status).toBe(0);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    const hold = holdWriteLock(sessionsFile(root));
+    const child = spawn(
+      process.execPath,
+      [path.join(REPO_ROOT, "src/cli/main.ts"), "session-text", "on", "--busy-ms", "5000"],
+      {
+        cwd: root,
+        env: childEnv({ CRANK_HOME: makeCrankHome() }),
+        detached: true,
+        stdio: "ignore",
+      },
+    );
+    children.push(child);
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect(child.exitCode).toBeNull();
+      const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+      const digestWriter = new mod.DatabaseSync(path.join(root, CRANK_DIR, "memory.db"), {
+        timeout: 0,
+      });
+      try {
+        digestWriter.exec("BEGIN IMMEDIATE");
+        digestWriter.exec("ROLLBACK");
+      } finally {
+        digestWriter.close();
+      }
+    } finally {
+      hold.release();
+    }
+    expect(await exited).toBe(0);
+    expect(readLocal(root)).toEqual({ digest: true });
+  }, 20_000);
+
+  test("on with digests off says no text is kept until digests are on", () => {
+    const root = makeCrankProject();
+    temps.push(root);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    expect(sessionTextCli(root, "on")).toMatchObject({
+      status: 0,
+      stdout:
+        "crank-mem: session text on. Digests are off here, so no text is kept until `crank-mem digest on`.\n",
+      stderr: "",
+    });
+  });
+
   test("on waits for a digest append holding memory.db, then marks the position that digest reached", async () => {
     const root = digestProject({}, temps);
     const transcript = path.join(tempDir("crank-text-"), "s1.jsonl");
@@ -480,6 +594,21 @@ describe("session-text", () => {
     const kept = readSessionText(root);
     expect(kept?.deltas.length).toBe(1);
     expect(kept?.deltas[0]).toMatchObject({ source: "digest", start_uuid: "u29" });
+  });
+
+  test("purge after a restored memory.db never moves coverage back", () => {
+    const root = digestProject({}, temps);
+    const file = orderedTranscript();
+    digested(root, "s1", at("a3", "02"), file);
+    expect(textJob(root).status).toBe(0);
+    restored(root);
+    digested(root, "s1", at("a2", "02"), file);
+    expect(sessionTextCli(root, "purge", "--yes").status).toBe(0);
+    const purged = readSessionText(root);
+    expect(purged?.deltas).toEqual([]);
+    expect(purged?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "a3", outcome: "purged" },
+    ]);
   });
 
   test("purge never deletes a store another process holds", () => {

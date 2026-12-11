@@ -151,9 +151,15 @@ function toolPaths(r: Rec): string[] {
   return typeof cwd === "string" ? out.map((p) => path.resolve(cwd, p)) : out;
 }
 
-/** True when the transcript holds a record with `uuid`. */
-export function holdsRecord(file: string, uuid: string): boolean {
-  return readRecords(file).some((r) => r.uuid === uuid);
+/** Where `to` stands against `from` in the transcript, reading `from` as `distill` does; throws when the file cannot be read. */
+export function placeOf(
+  file: string,
+  from: Position | null,
+  to: Position,
+): "after" | "before" | "absent" {
+  const all = readRecords(file);
+  if (afterRecords(all, from).some((r) => r.uuid === to.uuid)) return "after";
+  return all.some((r) => r.uuid === to.uuid) ? "before" : "absent";
 }
 
 function readRecords(file: string): Rec[] {

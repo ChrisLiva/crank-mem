@@ -13,7 +13,7 @@ import {
   type TextWriter,
   type Written,
 } from "./text-store.ts";
-import { distill, holdsRecord } from "./transcript.ts";
+import { distill, placeOf } from "./transcript.ts";
 
 // `crank-mem text-job <root>` fills each digested session's missing session text from its transcript.
 // It makes no model call: the text of a stretch is the prose `distill` reads from the transcript.
@@ -56,15 +56,16 @@ function readable(file: string): boolean {
 }
 
 /**
- * Stores the stretch's prose when its end follows the coverage position in the transcript. `ahead` writes
+ * Stores the stretch's prose when the transcript puts its end after the coverage position. `ahead` writes
  * nothing: the transcript holds the end at or before the coverage position. A transcript without the end
  * marks the stretch unreachable.
  */
 function fill(store: TextWriter, { transcriptPath, stretch }: Item): Written | "ahead" {
+  const place = placeOf(transcriptPath, stretch.from, stretch.to);
+  if (place === "before") return "ahead";
+  if (place === "absent") return store.mark(stretch, "unreachable");
   const d = distill(transcriptPath, stretch.from, Number.MAX_SAFE_INTEGER, stretch.to);
-  if (d.next?.uuid === stretch.to.uuid) return store.keep(stretch, d.prose, null);
-  if (holdsRecord(transcriptPath, stretch.to.uuid)) return "ahead";
-  return store.mark(stretch, "unreachable");
+  return store.keep(stretch, d.prose, null);
 }
 
 /** True when a digested session of the project lacks text its transcript can supply; false when either switch is off or a store will not read. */

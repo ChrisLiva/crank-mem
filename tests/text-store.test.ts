@@ -2,8 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import { openTextForWrite, type TextWriter } from "../src/daemon/text-store.ts";
-import type { Position } from "../src/hooks/lib/memory.ts";
+import {
+  openTextForWrite,
+  sessionTextOn,
+  type TextWriter,
+  type WithSessions,
+} from "../src/daemon/text-store.ts";
+import type { OwnSession, Position } from "../src/hooks/lib/memory.ts";
 import { cleanup, readSessionText, sessionTextBytes, tempDir } from "./helpers.ts";
 
 afterEach(cleanup);
@@ -114,6 +119,12 @@ const session = (id: string, nn: number) => ({
 
 const localConfig = (root: string) => path.join(root, ".crank", "config.local.json");
 
+/** Stands in for `memory.db`'s lock: runs the function over `sessions` with nothing held. */
+const held =
+  (sessions: OwnSession[]): WithSessions =>
+  (fn) =>
+    fn(sessions);
+
 describe("turnOn", () => {
   test("marks possibly-behind sessions skipped and sets the switch in one transaction", () => {
     const root = storeRoot();
@@ -123,7 +134,7 @@ describe("turnOn", () => {
         "written",
       );
       fs.writeFileSync(localConfig(root), JSON.stringify({ digest: true, session_text: false }));
-      expect(store.turnOn([session("s1", 29), session("s2", 29)])).toBe(1);
+      expect(store.turnOn(held([session("s1", 29), session("s2", 29)]))).toBe(1);
       expect(readSessionText(root)?.coverage).toMatchObject([
         { session_id: "s1", through_uuid: "u29", outcome: "skipped" },
         { session_id: "s2", through_uuid: "u29", outcome: "kept" },
@@ -138,20 +149,111 @@ describe("turnOn", () => {
     const root = storeRoot();
     const store = writer(root);
     try {
-      expect(store.turnOn([session("s1", 29)])).toBe(0);
+      expect(store.turnOn(held([session("s1", 29)]))).toBe(0);
       expect(readSessionText(root)?.coverage).toEqual([]);
     } finally {
       store.close();
     }
   });
 
-  test("rolls the marks back when the switch cannot be written", () => {
+  test("keeps the marks and leaves the switch off when the switch cannot be written", () => {
     const root = storeRoot();
     const store = writer(root);
     try {
       fs.mkdirSync(localConfig(root));
-      expect(() => store.turnOn([session("s1", 29)])).toThrow();
+      expect(() => store.turnOn(held([session("s1", 29)]))).toThrow();
+      expect(readSessionText(root)?.coverage).toMatchObject([
+        { session_id: "s1", through_uuid: "u29", outcome: "skipped" },
+      ]);
+      expect(sessionTextOn(root)).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
+
+  test("rolls the marks back when the sessions cannot be read", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    try {
+      fs.writeFileSync(localConfig(root), JSON.stringify({ session_text: false }));
+      expect(() =>
+        store.turnOn(() => {
+          throw new Error("memory.db is locked");
+        }),
+      ).toThrow("memory.db is locked");
       expect(readSessionText(root)?.coverage).toEqual([]);
+      expect(sessionTextOn(root)).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
+
+  test("a digest's text write waits out the marks, then misses and stores nothing for the off period", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    const digestJob = openTextForWrite(root, 0);
+    if (digestJob.status !== "open") throw new Error(digestJob.status);
+    try {
+      fs.writeFileSync(localConfig(root), JSON.stringify({ session_text: false }));
+      const digested = { sessionId: "s1", from: null, to: pos(29) };
+      expect(
+        store.turnOn((fn) => {
+          expect(() => digestJob.store.keep(digested, "off-period text", null)).toThrow();
+          return fn([session("s1", 29)]);
+        }),
+      ).toBe(1);
+      expect(digestJob.store.keep(digested, "off-period text", null)).toBe("missed");
+      expect(readSessionText(root)).toMatchObject({
+        deltas: [],
+        coverage: [{ session_id: "s1", through_uuid: "u29", outcome: "skipped" }],
+      });
+    } finally {
+      digestJob.store.close();
+      store.close();
+    }
+  });
+
+  test("moves a session with coverage only when its transcript puts the position after it", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    const transcript = path.join(root, "t.jsonl");
+    const records = ["a1", "a2", "a3"].map((uuid) =>
+      JSON.stringify({
+        type: "user",
+        uuid,
+        timestamp: "2026-01-02T03:04:02.000Z",
+        message: { content: uuid },
+      }),
+    );
+    fs.writeFileSync(transcript, records.join("\n") + "\n");
+    const at = (uuid: string) => ({ uuid, timestamp: "2026-01-02T03:04:02.000Z" });
+    const covering = (id: string, uuid: string) => {
+      expect(store.keep({ sessionId: id, from: null, to: at(uuid) }, "x", null)).toBe("written");
+    };
+    try {
+      covering("later", "a3");
+      covering("earlier", "a1");
+      covering("unread", "a1");
+      const own = (id: string, uuid: string, transcriptPath: string) => ({
+        id,
+        transcriptPath,
+        position: at(uuid),
+      });
+      fs.writeFileSync(localConfig(root), JSON.stringify({ session_text: false }));
+      expect(
+        store.turnOn(
+          held([
+            own("later", "a2", transcript),
+            own("earlier", "a2", transcript),
+            own("unread", "a2", path.join(root, "gone.jsonl")),
+          ]),
+        ),
+      ).toBe(1);
+      expect(readSessionText(root)?.coverage).toMatchObject([
+        { session_id: "earlier", through_uuid: "a2", outcome: "skipped" },
+        { session_id: "later", through_uuid: "a3", outcome: "kept" },
+        { session_id: "unread", through_uuid: "a1", outcome: "kept" },
+      ]);
     } finally {
       store.close();
     }
@@ -201,7 +303,7 @@ describe("purge", () => {
         "written",
       );
       expect(sessionTextBytes(root).includes(SECRET)).toBe(true);
-      expect(store.purge([session("s1", 19), session("s2", 29), session("s3", 39)])).toBe(2);
+      expect(store.purge(held([session("s1", 19), session("s2", 29), session("s3", 39)]))).toBe(2);
       store.compact();
       expect(readSessionText(root)?.deltas).toEqual([]);
       expect(readSessionText(root)?.coverage).toMatchObject([
@@ -225,7 +327,7 @@ describe("purge", () => {
       store.keep({ sessionId: "s1", from: null, to: pos(19) }, SECRET, null);
       reader.exec("BEGIN");
       reader.prepare("SELECT count(*) FROM deltas").get();
-      store.purge([session("s1", 19)]);
+      store.purge(held([session("s1", 19)]));
       expect(() => store.compact()).toThrow();
     } finally {
       reader.exec("ROLLBACK");

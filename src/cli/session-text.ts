@@ -1,7 +1,14 @@
 import * as fs from "node:fs";
-import { errorMessage, markSessionTextAnnounced, setSessionText } from "../hooks/lib/config.ts";
+import * as path from "node:path";
+import {
+  CRANK_DIR,
+  errorMessage,
+  loadConfig,
+  markSessionTextAnnounced,
+  setSessionText,
+} from "../hooks/lib/config.ts";
 import { UNATTENDED_ENV } from "../hooks/lib/spool.ts";
-import { openStoreForWrite, type Memory, type OwnSession } from "../hooks/lib/memory.ts";
+import { openStoreForWrite, type Memory } from "../hooks/lib/memory.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import {
   TEXT_BUSY_MS,
@@ -10,13 +17,14 @@ import {
   sessionTextOn,
   sessionTextPath,
   type TextWrite,
+  type WithSessions,
 } from "../daemon/text-store.ts";
 import { parseArgs, positive } from "./args.ts";
 import { COMMANDS } from "./commands.ts";
 import { brokenLocalConfig, openNearestProject } from "./project.ts";
 import { choose } from "./prompt.ts";
 
-type Store = "memory.db" | "sessions.db";
+type Store = "memory.db" | "sessions.db" | "config.local.json";
 
 export async function run(args: string[]): Promise<number> {
   const { flags, rest } = parseArgs(args, COMMANDS["session-text"].value);
@@ -35,23 +43,28 @@ export async function run(args: string[]): Promise<number> {
 }
 
 /**
- * `fn` over the own sessions under `memory.db`'s write lock; a throw comes back as the store whose lock it
- * waited on and what that read as, with every write `fn` made rolled back.
+ * `act` with the way to `memory.db`'s write lock, which it takes after `sessions.db`'s; a throw comes back as the
+ * store whose lock it waited on and what that read as, or as the config file when it names no SQLite error.
  */
 function underLocks<T>(
   memory: Memory,
-  fn: (sessions: OwnSession[]) => T,
+  act: (withSessions: WithSessions) => T,
 ): { value: T } | { store: Store; status: string } {
-  let store: Store = "memory.db";
+  let waiting: Store = "sessions.db";
   try {
     return {
-      value: memory.withOwnSessions((sessions) => {
-        store = "sessions.db";
-        return fn(sessions);
+      value: act((fn) => {
+        waiting = "memory.db";
+        return memory.withOwnSessions((sessions) => {
+          waiting = "sessions.db";
+          return fn(sessions);
+        });
       }),
     };
   } catch (err) {
-    return { store, status: failedOpen(err) };
+    if ((err as { errcode?: unknown } | null)?.errcode === undefined)
+      return { store: "config.local.json", status: errorMessage(err) };
+    return { store: waiting, status: failedOpen(err) };
   }
 }
 
@@ -99,7 +112,7 @@ function turnOn(root: string, busyMs: number): number {
     const text = openTextForWrite(root, busyMs);
     if (text.status !== "open") return stayOff("sessions.db", text.status);
     try {
-      const done = underLocks(memory.memory, (sessions) => text.store.turnOn(sessions));
+      const done = underLocks(memory.memory, text.store.turnOn);
       if ("status" in done) return stayOff(done.store, done.status);
     } finally {
       text.store.close();
@@ -108,7 +121,9 @@ function turnOn(root: string, busyMs: number): number {
     memory.memory.close();
   }
   console.log(
-    "crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not.",
+    loadConfig(path.join(root, CRANK_DIR)).digest
+      ? "crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not."
+      : "crank-mem: session text on. Digests are off here, so no text is kept until `crank-mem digest on`.",
   );
   return 0;
 }
@@ -149,7 +164,7 @@ async function purge(root: string, busyMs: number, yes: boolean): Promise<number
     const text = openForPurge(root, busyMs);
     if (text.status !== "open") return nothingDeleted("sessions.db", text.status);
     try {
-      const done = underLocks(memory.memory, (sessions) => text.store.purge(sessions));
+      const done = underLocks(memory.memory, text.store.purge);
       if ("status" in done) return nothingDeleted(done.store, done.status);
       return compacted(root, done.value, () => text.store.compact());
     } finally {

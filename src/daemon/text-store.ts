@@ -13,6 +13,7 @@ import { loadConfig, setSessionText } from "../hooks/lib/config.ts";
 import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
+import { placeOf } from "./transcript.ts";
 
 // A project's session text: `<storeDir>/sessions.db`, the prose of each digested stretch of a session in
 // `deltas` and, in `coverage`, how far each session is accounted for. Every move of a session's coverage is a
@@ -73,6 +74,9 @@ type Outcome = "kept" | "unreachable" | "skipped" | "purged";
 /** What a text write did: `off` when the switch read off inside its transaction, `missed` when coverage no longer stood at the stretch's start. */
 export type Written = "written" | "missed" | "off";
 
+/** Runs a function over the own sessions while the caller holds `memory.db`'s write lock. */
+export type WithSessions = <T>(fn: (sessions: OwnSession[]) => T) => T;
+
 export type TextWriter = {
   /**
    * Stores the stretch's prose and moves coverage to its end, only while the switch reads on and coverage still
@@ -85,16 +89,18 @@ export type TextWriter = {
   /** Writes the switch off inside a write transaction, so a write that holds the lock finishes first and none starts after. */
   turnOff(): void;
   /**
-   * Marks each of `sessions` whose text may lag its position `skipped` through that position, then writes the
-   * switch on, in one transaction; 0 and nothing written when the switch already reads on. The caller holds
-   * `memory.db`'s write lock, so no digest lands between its read of `sessions` and the switch.
+   * Takes `sessions.db`'s write lock, then `withSessions`' lock on `memory.db`, marks each session behind in
+   * record order `skipped` through its position and commits, then writes the switch on before `memory.db`'s lock
+   * is released, so no digest lands between the marks and the switch; returns how many it marked, 0 with nothing
+   * written when the switch already reads on. A switch that cannot be written leaves the marks and the switch off.
    */
-  turnOn(sessions: OwnSession[]): number;
+  turnOn(withSessions: WithSessions): number;
   /**
-   * Deletes every stored row with `secure_delete` on, and moves coverage to each of `sessions`' positions and every
-   * coverage row's outcome to `purged`, in one transaction; returns how many sessions held rows.
+   * Under `sessions.db`'s write lock and then `withSessions`' lock on `memory.db`, deletes every stored row with
+   * `secure_delete` on, moves coverage behind in record order to each session's position and every coverage
+   * row's outcome to `purged`, in one transaction; returns how many sessions held rows.
    */
-  purge(sessions: OwnSession[]): number;
+  purge(withSessions: WithSessions): number;
   /** Rebuilds the file and empties its log, so a purge leaves no text in either. Throws while another connection's read keeps the log from emptying. */
   compact(): void;
   close(): void;
@@ -149,8 +155,8 @@ export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite
         mark: (stretch, outcome) =>
           transaction(open, () => (sessionTextOn(root) ? mark(open, stretch, outcome) : "off")),
         turnOff: () => transaction(open, () => setSessionText(storeDir(root), false)),
-        turnOn: (sessions) => transaction(open, () => turnOn(open, root, sessions)),
-        purge: (sessions) => purge(open, sessions),
+        turnOn: (withSessions) => turnOn(open, root, withSessions),
+        purge: (withSessions) => purge(open, withSessions),
         compact: () => compact(open),
         close: () => open.close(),
       },
@@ -272,7 +278,17 @@ export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
   }
 }
 
-/** Moves coverage over every session that may lag its position, under the caller's transaction and no compare-and-set; the count moved. */
+/** True when coverage may move to the stretch's end: there is none yet, or the transcript puts the end after it. */
+function behindInRecords(file: string, { from, to }: Stretch): boolean {
+  if (from === null) return true;
+  try {
+    return placeOf(file, from, to) === "after";
+  } catch {
+    return false;
+  }
+}
+
+/** Moves coverage over every session behind its position, under the caller's transaction and no compare-and-set; a session with coverage moves only when its transcript puts the position after the coverage. Returns the count moved. */
 function moveBehind(
   db: sqlite.DatabaseSync,
   sessions: OwnSession[],
@@ -283,31 +299,50 @@ function moveBehind(
   let moved = 0;
   for (const session of sessions) {
     const stretch = stretchToFill(session, covered.get(session.id));
-    if (stretch === null) continue;
+    if (stretch === null || !behindInRecords(session.transcriptPath, stretch)) continue;
     moveCoverage(db, session.id, stretch.to, outcome, now);
     moved++;
   }
   return moved;
 }
 
-function turnOn(db: sqlite.DatabaseSync, root: string, sessions: OwnSession[]): number {
-  if (sessionTextOn(root)) return 0;
-  const marked = moveBehind(db, sessions, "skipped");
-  setSessionText(storeDir(root), true);
-  return marked;
+function turnOn(db: sqlite.DatabaseSync, root: string, withSessions: WithSessions): number {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (sessionTextOn(root)) {
+      db.exec("ROLLBACK");
+      return 0;
+    }
+    return withSessions((sessions) => {
+      const marked = moveBehind(db, sessions, "skipped");
+      // The marks commit before the switch moves, and `memory.db`'s lock is held until it has.
+      db.exec("COMMIT");
+      setSessionText(storeDir(root), true);
+      return marked;
+    });
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      /* no open transaction */
+    }
+    throw err;
+  }
 }
 
-function purge(db: sqlite.DatabaseSync, sessions: OwnSession[]): number {
+function purge(db: sqlite.DatabaseSync, withSessions: WithSessions): number {
   db.exec("PRAGMA secure_delete=ON");
-  return transaction(db, () => {
-    const held = db.prepare("SELECT COUNT(DISTINCT session_id) AS n FROM deltas").get() as {
-      n: number;
-    };
-    db.exec("DELETE FROM deltas");
-    moveBehind(db, sessions, "purged");
-    db.prepare("UPDATE coverage SET outcome = 'purged', updated_at = ?").run(Date.now());
-    return Number(held.n);
-  });
+  return transaction(db, () =>
+    withSessions((sessions) => {
+      const held = db.prepare("SELECT COUNT(DISTINCT session_id) AS n FROM deltas").get() as {
+        n: number;
+      };
+      db.exec("DELETE FROM deltas");
+      moveBehind(db, sessions, "purged");
+      db.prepare("UPDATE coverage SET outcome = 'purged', updated_at = ?").run(Date.now());
+      return Number(held.n);
+    }),
+  );
 }
 
 function compact(db: sqlite.DatabaseSync): void {
@@ -316,7 +351,7 @@ function compact(db: sqlite.DatabaseSync): void {
   if (checkpoint.busy !== 0) throw new Error("the log still holds earlier pages");
 }
 
-/** What of a digested session its text may still lack: from its coverage position to its own, null when coverage is at it or later by time; the back-fill confirms by record order. */
+/** What of a digested session its text may still lack: from its coverage position to its own, null when coverage is at it or later by time; the back-fill, `on` and `purge` confirm by record order. */
 export function stretchToFill(
   session: { id: string; position: Position },
   covered: Covered | undefined,
