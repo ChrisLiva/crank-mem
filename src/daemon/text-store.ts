@@ -92,16 +92,16 @@ export type TextWriter = {
   /** Writes the switch off inside a write transaction, so a write that holds the lock finishes first and none starts after. */
   turnOff(): void;
   /**
-   * Takes `sessions.db`'s write lock, then `withSessions`' lock on `memory.db`, marks each session behind in
-   * record order `skipped` through its position and commits, then writes the switch on before `memory.db`'s lock
+   * Takes `sessions.db`'s write lock, then `withSessions`' lock on `memory.db`, marks each session `skipped`
+   * through its position, unless its transcript puts the position before its coverage, and commits, then writes the switch on before `memory.db`'s lock
    * is released, so no digest lands between the marks and the switch; returns how many it marked, 0 with nothing
    * written when the switch already reads on. A switch that cannot be written leaves the marks and the switch off.
    */
   turnOn(withSessions: WithSessions): number;
   /**
    * Under `sessions.db`'s write lock and then `withSessions`' lock on `memory.db`, deletes every stored row with
-   * `secure_delete` on, moves coverage behind in record order to each session's position and every coverage
-   * row's outcome to `purged`, in one transaction; returns how many sessions held rows.
+   * `secure_delete` on, moves each session's coverage to its position, unless its transcript puts
+   * the position before the coverage, and every coverage row's outcome to `purged`, in one transaction; returns how many sessions held rows.
    */
   purge(withSessions: WithSessions): number;
   /** Rebuilds the file and empties its log, so a purge leaves no text in either. Throws while another connection's read keeps the log from emptying. */

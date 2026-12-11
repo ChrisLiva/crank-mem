@@ -198,6 +198,10 @@ _Avoid_: Digest, recap
 One typed, titled record of something a session did or learned, with the files it read and modified.
 _Avoid_: Memory, note, row, entry
 
+**Session text**:
+The conversation of each digested stretch of a session, kept beside the store in `sessions.db`: what the user typed and answered, the assistant's replies, what the agents wrote to the user and to each other, web research, and the paths of files read or changed and the patterns searched for. Shell commands and output, file contents and MCP tool results are left out as blocks of their own, but agents' reports, messages and replies can quote them, and `purge` deletes what is stored.
+_Avoid_: Transcript, raw text, log
+
 **Store**:
 A project's database of digests, observations, proposals and the bullets of its cerebrum.
 _Avoid_: Memory (unqualified), memory database, DB
@@ -231,7 +235,7 @@ The one place where crank-mem asks a model for work, always through the user's o
 _Avoid_: Client, API call
 
 **Redaction**:
-The removal of secrets from transcript text before a model or the store sees it.
+The removal of secrets from transcript text before a model, the store or the session text sees it.
 _Avoid_: Scrubbing, masking
 
 **Stopped**:

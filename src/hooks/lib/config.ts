@@ -202,7 +202,7 @@ function carryUnknown(config: CrankConfig, raw: Record<string, unknown>): void {
   }
 }
 
-/** Writes config.json without the per-checkout keys, which go to config.local.json beside any other keys it holds. */
+/** Writes config.json without the per-checkout keys, which go to config.local.json beside any other keys it holds; throws, writing nothing, when config.local.json does not parse. */
 export function saveConfig(crankDir: string, config: CrankConfig): void {
   const { digest, clone_root: cloneRoot, ...rest } = config;
   const problem = localConfigProblem(crankDir);

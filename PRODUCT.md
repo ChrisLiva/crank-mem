@@ -27,7 +27,7 @@ Because that upkeep happens out of sight, the dashboard (`crank-mem dashboard`) 
 ## Positioning
 
 - Memory keeps itself: no agent writes the cerebrum, and no hook asks an agent to keep memory. Digests read transcripts, and consolidation verifies each proposal and stale flag against the code with read-only tools before it accepts it (ADR 0011).
-- Local and on the user's own account: the store lives in the project as `.crank/memory.db`, embeddings run on the local model in `~/.crank/models`, digests run the unmodified `claude` binary on the user's own login (ADR 0008), and the dashboard serves only on `127.0.0.1`.
+- Local and on the user's own account: the store lives in the project as `.crank/memory.db` and the session text as `.crank/sessions.db`, embeddings run on the local model in `~/.crank/models`, digests run the unmodified `claude` binary on the user's own login (ADR 0008), and the dashboard serves only on `127.0.0.1`.
 - Every curation outcome carries its reason: rejections, stale flags and archived bullets each record why.
 
 ## Operating Context

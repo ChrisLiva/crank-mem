@@ -76,7 +76,7 @@ export function textDue(root: string): boolean {
   return switchesOn(root) && (work(root)?.length ?? 0) > 0;
 }
 
-/** Fills at least one session, then none that would start after the budget. Exit 1, a missed write or a throw, asks the daemon to hold the project. */
+/** Fills at least one session, then none that would start after the budget. Exit 1, a store that will not read or open, a missed write or a throw, asks the daemon to hold the project. */
 export async function run(args: string[]): Promise<number> {
   const root = args[0];
   if (root === undefined) {

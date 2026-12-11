@@ -131,8 +131,9 @@ export async function repairProject(
 }
 
 /**
- * For a project with digests and session text on, says once through the stored marker that session text is
- * kept, and starts the daemon when digested sessions lack their text. A throw costs only this step.
+ * For a project with digests and session text on, prints what session text keeps until a person's run has
+ * recorded the stored marker, and starts the daemon when digested sessions lack their text. A throw costs only
+ * this step.
  */
 function sessionTextStep(root: string, crankDir: string): void {
   try {
