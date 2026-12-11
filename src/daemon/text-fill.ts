@@ -13,7 +13,7 @@ import {
   type TextWriter,
   type Written,
 } from "./text-store.ts";
-import { distill } from "./transcript.ts";
+import { distill, holdsRecord } from "./transcript.ts";
 
 // `crank-mem text-job <root>` fills each digested session's missing session text from its transcript.
 // It makes no model call: the text of a stretch is the prose `distill` reads from the transcript.
@@ -28,7 +28,7 @@ function switchesOn(root: string): boolean {
 
 type Item = { transcriptPath: string; stretch: Stretch };
 
-/** The digested sessions whose transcript remains and whose text lags their digested position, oldest first; null when a store will not read. */
+/** The digested sessions whose transcript remains and whose text may lag their digested position, oldest first; null when a store will not read. */
 function work(root: string): Item[] | null {
   const owned = readStoreSync(root, (m) => m.ownSessions());
   if (owned.status === "missing") return [];
@@ -39,19 +39,32 @@ function work(root: string): Item[] | null {
   const covered = coverage.status === "open" ? coverage.value : new Map();
   const items: Item[] = [];
   for (const session of owned.value) {
-    if (!fs.existsSync(session.transcriptPath)) continue;
     const stretch = stretchToFill(session, covered.get(session.id));
-    if (stretch !== null) items.push({ transcriptPath: session.transcriptPath, stretch });
+    if (stretch !== null && readable(session.transcriptPath))
+      items.push({ transcriptPath: session.transcriptPath, stretch });
   }
   return items;
 }
 
-/** Stores the stretch's prose, or marks it unreachable when the transcript does not reach the end of it. */
-function fill(store: TextWriter, { transcriptPath, stretch }: Item): Written {
+function readable(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stores the stretch's prose when its end follows the coverage position in the transcript. `ahead` writes
+ * nothing: the transcript holds the end at or before the coverage position. A transcript without the end
+ * marks the stretch unreachable.
+ */
+function fill(store: TextWriter, { transcriptPath, stretch }: Item): Written | "ahead" {
   const d = distill(transcriptPath, stretch.from, Number.MAX_SAFE_INTEGER, stretch.to);
-  return d.next?.uuid === stretch.to.uuid
-    ? store.keep(stretch, d.prose, null)
-    : store.mark(stretch, "unreachable");
+  if (d.next?.uuid === stretch.to.uuid) return store.keep(stretch, d.prose, null);
+  if (holdsRecord(transcriptPath, stretch.to.uuid)) return "ahead";
+  return store.mark(stretch, "unreachable");
 }
 
 /** True when a digested session of the project lacks text its transcript can supply; false when either switch is off or a store will not read. */
@@ -96,6 +109,12 @@ function fillWithin(store: TextWriter, items: Item[], budgetMs: number): boolean
         case "missed":
           console.error(
             `crank-mem: session text skipped (${item.stretch.sessionId}: coverage moved)`,
+          );
+          ok = false;
+          break;
+        case "ahead":
+          console.error(
+            `crank-mem: session text skipped (${item.stretch.sessionId}: coverage is past the digested position)`,
           );
           ok = false;
       }

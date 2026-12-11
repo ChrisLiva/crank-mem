@@ -151,6 +151,11 @@ function toolPaths(r: Rec): string[] {
   return typeof cwd === "string" ? out.map((p) => path.resolve(cwd, p)) : out;
 }
 
+/** True when the transcript holds a record with `uuid`. */
+export function holdsRecord(file: string, uuid: string): boolean {
+  return readRecords(file).some((r) => r.uuid === uuid);
+}
+
 function readRecords(file: string): Rec[] {
   const out: Rec[] = [];
   for (const line of fs.readFileSync(file, "utf8").split("\n")) {

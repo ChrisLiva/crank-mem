@@ -244,7 +244,7 @@ export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
   }
 }
 
-/** What of a digested session its text still lacks: from its coverage position to its own, null when coverage is at or past it. */
+/** What of a digested session its text may still lack: from its coverage position to its own, null when coverage is at it or later by time; the back-fill confirms by record order. */
 export function stretchToFill(
   session: { id: string; position: Position },
   covered: Covered | undefined,
@@ -252,7 +252,7 @@ export function stretchToFill(
   const { id: sessionId, position: to } = session;
   if (covered === undefined) return { sessionId, from: null, to };
   const { through } = covered;
-  if (through.uuid === to.uuid || !(Date.parse(through.timestamp) < Date.parse(to.timestamp)))
+  if (through.uuid === to.uuid || Date.parse(through.timestamp) > Date.parse(to.timestamp))
     return null;
   return { sessionId, from: through, to };
 }

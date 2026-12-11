@@ -40,6 +40,27 @@ function digested(root: string, stem: string, next: Position, transcript?: strin
   return file;
 }
 
+/** A transcript of one user record per entry, written to a temp `s1.jsonl`. */
+function transcriptWith(records: { uuid: string; ts: string; text: string }[]): string {
+  const file = path.join(tempDir("crank-text-"), "s1.jsonl");
+  fs.writeFileSync(
+    file,
+    records
+      .map((r) =>
+        JSON.stringify({
+          type: "user",
+          uuid: r.uuid,
+          timestamp: r.ts,
+          message: { role: "user", content: r.text },
+        }),
+      )
+      .join("\n") + "\n",
+  );
+  return file;
+}
+
+const at = (uuid: string, ss: string) => ({ uuid, timestamp: `2026-01-02T03:04:${ss}.000Z` });
+
 const textJob = (root: string, ...flags: string[]) => runCli(root, ["text-job", root, ...flags]);
 
 describe("text-job", () => {
@@ -155,6 +176,62 @@ describe("text-job", () => {
     ]);
     expect(textJob(root).status).toBe(0);
     expect(readSessionText(root)).toEqual(kept);
+  });
+
+  test("a session digested past its covered record at the same timestamp is filled", () => {
+    const root = digestProject({}, temps);
+    const file = transcriptWith([
+      { uuid: "a1", ts: "2026-01-02T03:04:01.000Z", text: "first" },
+      { uuid: "a2", ts: "2026-01-02T03:04:02.000Z", text: "second" },
+      { uuid: "a3", ts: "2026-01-02T03:04:02.000Z", text: "third" },
+    ]);
+    digested(root, "s1", at("a2", "02"), file);
+    expect(textJob(root).status).toBe(0);
+    seedMemory(root, [{ title: "b" }], {
+      session: "s1",
+      next: at("a3", "02"),
+      transcriptPath: file,
+    });
+    expect(textJob(root).status).toBe(0);
+    expect(readSessionText(root)?.deltas[1]).toMatchObject({
+      start_uuid: "a2",
+      end_uuid: "a3",
+      text: "[USER]\nthird",
+    });
+  });
+
+  test("coverage ahead of memory.db in record order is never moved back, even when timestamps run backward", () => {
+    const root = digestProject({}, temps);
+    const file = transcriptWith([
+      { uuid: "a1", ts: "2026-01-02T03:04:01.000Z", text: "first" },
+      { uuid: "a2", ts: "2026-01-02T03:04:09.000Z", text: "second" },
+      { uuid: "a3", ts: "2026-01-02T03:04:05.000Z", text: "third" },
+    ]);
+    digested(root, "s1", at("a3", "05"), file);
+    expect(textJob(root).status).toBe(0);
+    const kept = readSessionText(root);
+    expect(kept?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "a3", outcome: "kept" },
+    ]);
+    for (const suffix of ["", "-wal", "-shm"])
+      fs.rmSync(path.join(root, CRANK_DIR, `memory.db${suffix}`), { force: true });
+    digested(root, "s1", at("a2", "09"), file);
+    const job = textJob(root);
+    expect(job.status).toBe(1);
+    expect(job.stderr).toContain("coverage is past the digested position");
+    expect(readSessionText(root)).toEqual(kept);
+  });
+
+  test("a transcript text-job cannot read is not due", () => {
+    const root = digestProject({}, temps);
+    const file = digested(root, "s1", pos(29));
+    fs.chmodSync(file, 0o000);
+    try {
+      expect(textJob(root).status).toBe(0);
+      expect(readSessionText(root)).toBeNull();
+    } finally {
+      fs.chmodSync(file, 0o644);
+    }
   });
 
   test("it makes no model call", () => {
