@@ -18,6 +18,7 @@ import {
   sessionTextOn,
   sessionTextPath,
   type TextWrite,
+  type TextWriter,
   type WithSessions,
 } from "../daemon/text-store.ts";
 import { parseArgs, positive } from "./args.ts";
@@ -97,6 +98,32 @@ function turnOff(root: string, busyMs: number): number {
   return 0;
 }
 
+/**
+ * Runs `body` with `memory.db` and `sessions.db` open, `memory.db` opened first and closed last; a store that does
+ * not open returns `fail`'s number for it.
+ */
+function withStores(
+  root: string,
+  busyMs: number,
+  openText: (root: string, busyMs: number) => TextWrite,
+  fail: (store: Store, status: string) => number,
+  body: (memory: Memory, text: TextWriter) => number,
+): number {
+  const memory = openStoreForWrite(root);
+  if (memory.status !== "open") return fail("memory.db", memory.status);
+  try {
+    const text = openText(root, busyMs);
+    if (text.status !== "open") return fail("sessions.db", text.status);
+    try {
+      return body(memory.memory, text.store);
+    } finally {
+      text.store.close();
+    }
+  } finally {
+    memory.memory.close();
+  }
+}
+
 function stayOff(store: Store, status: string): number {
   console.error(`crank-mem: session text stays off (${store}: ${status}).`);
   return 1;
@@ -107,20 +134,11 @@ function turnOn(root: string, busyMs: number): number {
     console.log("crank-mem: session text is already on.");
     return 0;
   }
-  const memory = openStoreForWrite(root);
-  if (memory.status !== "open") return stayOff("memory.db", memory.status);
-  try {
-    const text = openTextForWrite(root, busyMs);
-    if (text.status !== "open") return stayOff("sessions.db", text.status);
-    try {
-      const done = underLocks(memory.memory, text.store.turnOn);
-      if ("status" in done) return stayOff(done.store, done.status);
-    } finally {
-      text.store.close();
-    }
-  } finally {
-    memory.memory.close();
-  }
+  const failed = withStores(root, busyMs, openTextForWrite, stayOff, (memory, text) => {
+    const done = underLocks(memory, text.turnOn);
+    return "status" in done ? stayOff(done.store, done.status) : 0;
+  });
+  if (failed !== 0) return failed;
   if (!loadConfig(path.join(root, CRANK_DIR)).digest) {
     console.log(
       "crank-mem: session text on. Digests are off here, so no text is kept until `crank-mem digest on`.",
@@ -164,21 +182,11 @@ async function purge(root: string, busyMs: number, yes: boolean): Promise<number
       return 0;
     }
   }
-  const memory = openStoreForWrite(root);
-  if (memory.status !== "open") return nothingDeleted("memory.db", memory.status);
-  try {
-    const text = openForPurge(root, busyMs);
-    if (text.status !== "open") return nothingDeleted("sessions.db", text.status);
-    try {
-      const done = underLocks(memory.memory, text.store.purge);
-      if ("status" in done) return nothingDeleted(done.store, done.status);
-      return compacted(root, done.value, () => text.store.compact());
-    } finally {
-      text.store.close();
-    }
-  } finally {
-    memory.memory.close();
-  }
+  return withStores(root, busyMs, openForPurge, nothingDeleted, (memory, text) => {
+    const done = underLocks(memory, text.purge);
+    if ("status" in done) return nothingDeleted(done.store, done.status);
+    return compacted(root, done.value, () => text.compact());
+  });
 }
 
 /** Empties the file's log and reports the purge; the rows are already gone, so a log that will not empty is an error to repeat. */

@@ -452,6 +452,54 @@ describe("session-text", () => {
     expect(readSessionText(root)).toEqual(before);
   });
 
+  /** Runs `act` with each file of `memory.db` unreadable, restoring their modes whatever happens. */
+  function whileMemoryUnreadable<T>(root: string, act: () => T): T {
+    const files = ["memory.db", "memory.db-wal", "memory.db-shm"]
+      .map((name) => path.join(root, CRANK_DIR, name))
+      .filter((file) => fs.existsSync(file))
+      .map((file) => ({ file, mode: fs.statSync(file).mode & 0o777 }));
+    for (const { file } of files) fs.chmodSync(file, 0o000);
+    try {
+      return act();
+    } finally {
+      for (const { file, mode } of files) fs.chmodSync(file, mode);
+    }
+  }
+
+  test("on and purge stop, changing nothing, when memory.db cannot be opened", () => {
+    const stays = "crank-mem: session text stays off (memory.db: unreadable).\n";
+    const nothing = "crank-mem: nothing deleted (memory.db: unreadable).\n";
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(textJob(root).status).toBe(0);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    const kept = readSessionText(root);
+    whileMemoryUnreadable(root, () => {
+      expect(sessionTextCli(root, "on")).toMatchObject({ status: 1, stdout: "", stderr: stays });
+      expect(sessionTextCli(root, "purge", "--yes")).toMatchObject({
+        status: 1,
+        stdout: "",
+        stderr: nothing,
+      });
+      expect(readLocal(root)).toEqual({ digest: true, session_text: false });
+    });
+    expect(readSessionText(root)).toEqual(kept);
+
+    const broken = digestProject({}, temps);
+    digested(broken, "s1", pos(29));
+    expect(sessionTextCli(broken, "off").status).toBe(0);
+    fs.writeFileSync(sessionsFile(broken), "not a database");
+    whileMemoryUnreadable(broken, () => {
+      expect(sessionTextCli(broken, "on")).toMatchObject({ status: 1, stdout: "", stderr: stays });
+      expect(sessionTextCli(broken, "purge", "--yes")).toMatchObject({
+        status: 1,
+        stdout: "",
+        stderr: nothing,
+      });
+    });
+    expect(fs.readFileSync(sessionsFile(broken), "utf8")).toBe("not a database");
+  });
+
   test("on after a restored memory.db never moves coverage back", () => {
     const root = digestProject({}, temps);
     const file = orderedTranscript();
