@@ -29,6 +29,7 @@ import {
   sessionTextBytes,
   tempDir,
   temps,
+  userRecord,
 } from "./helpers.ts";
 import { FIXTURE, fakeClaude, journey, laterRecords, rerun, stop } from "./fake-claude.ts";
 import { okStream } from "./fixtures/claude-scenarios.ts";
@@ -166,8 +167,7 @@ describe("text-job", () => {
     const root = digestProject({}, temps);
     digested(root, "s1", pos(29));
     expect(textJob(root).status).toBe(0);
-    for (const suffix of ["", "-wal", "-shm"])
-      fs.rmSync(path.join(root, CRANK_DIR, `memory.db${suffix}`), { force: true });
+    restored(root);
     digested(root, "s1", pos(19));
     expect(textJob(root).status).toBe(0);
     const kept = readSessionText(root);
@@ -194,11 +194,7 @@ describe("text-job", () => {
 
   test("a session digested past its covered record at the same timestamp is filled", () => {
     const root = digestProject({}, temps);
-    const file = transcriptWith([
-      { uuid: "a1", ts: "2026-01-02T03:04:01.000Z", text: "first" },
-      { uuid: "a2", ts: "2026-01-02T03:04:02.000Z", text: "second" },
-      { uuid: "a3", ts: "2026-01-02T03:04:02.000Z", text: "third" },
-    ]);
+    const file = orderedTranscript();
     digested(root, "s1", at("a2", "02"), file);
     expect(textJob(root).status).toBe(0);
     seedMemory(root, [{ title: "b" }], {
@@ -243,15 +239,7 @@ describe("text-job", () => {
     expect(again.stderr).toBe("");
     expect(readSessionText(root)).toEqual(recorded);
 
-    fs.appendFileSync(
-      file,
-      JSON.stringify({
-        type: "user",
-        uuid: "a4",
-        timestamp: "2026-01-02T03:04:10.000Z",
-        message: { role: "user", content: "fourth" },
-      }) + "\n",
-    );
+    fs.appendFileSync(file, userRecord("a4", "2026-01-02T03:04:10.000Z", "fourth") + "\n");
     seedMemory(root, [{ title: "b" }], {
       session: "s1",
       next: at("a4", "10"),
@@ -317,6 +305,23 @@ function holdWriteLock(file: string): { release: () => void } {
       db.close();
     },
   };
+}
+
+/** Starts `session-text on` as a person's detached child, so a test can hold a lock while it waits. */
+function spawnOn(root: string, ...flags: string[]) {
+  const child = spawn(
+    process.execPath,
+    [path.join(REPO_ROOT, "src/cli/main.ts"), "session-text", "on", ...flags],
+    {
+      cwd: root,
+      env: childEnv({ CRANK_HOME: makeCrankHome(), ...PERSON }),
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  children.push(child);
+  const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+  return { child, exited };
 }
 
 /** Deletes the project's memory.db, as a restore of an older snapshot does before its sessions are digested again. */
@@ -556,18 +561,7 @@ describe("session-text", () => {
     expect(textJob(root).status).toBe(0);
     expect(sessionTextCli(root, "off").status).toBe(0);
     const hold = holdWriteLock(sessionsFile(root));
-    const child = spawn(
-      process.execPath,
-      [path.join(REPO_ROOT, "src/cli/main.ts"), "session-text", "on", "--busy-ms", "5000"],
-      {
-        cwd: root,
-        env: childEnv({ CRANK_HOME: makeCrankHome(), ...PERSON }),
-        detached: true,
-        stdio: "ignore",
-      },
-    );
-    children.push(child);
-    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    const { child, exited } = spawnOn(root, "--busy-ms", "5000");
     try {
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       expect(child.exitCode).toBeNull();
@@ -627,18 +621,7 @@ describe("session-text", () => {
       timeout: 0,
     });
     digestWriter.exec("BEGIN IMMEDIATE");
-    const child = spawn(
-      process.execPath,
-      [path.join(REPO_ROOT, "src/cli/main.ts"), "session-text", "on"],
-      {
-        cwd: root,
-        env: childEnv({ CRANK_HOME: makeCrankHome(), ...PERSON }),
-        detached: true,
-        stdio: "ignore",
-      },
-    );
-    children.push(child);
-    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    const { child, exited } = spawnOn(root);
     try {
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       expect(child.exitCode).toBeNull();
@@ -806,15 +789,7 @@ describe("session-text", () => {
       const args = sub === "purge" ? ["purge", "--yes"] : ["on"];
       expect(sessionTextCli(root, ...args).status).toBe(0);
       const stored = readSessionText(root)?.deltas;
-      fs.appendFileSync(
-        file,
-        JSON.stringify({
-          type: "user",
-          uuid: "a4",
-          timestamp: "2026-01-02T03:04:03.000Z",
-          message: { role: "user", content: "fourth" },
-        }) + "\n",
-      );
+      fs.appendFileSync(file, userRecord("a4", "2026-01-02T03:04:03.000Z", "fourth") + "\n");
       expect(textJob(root).status).toBe(0);
       const covered = readSessionText(root);
       expect(covered?.deltas).toEqual(stored);
@@ -1047,9 +1022,7 @@ describe("upgrade", () => {
       expect(run.stdout).not.toContain(ANNOUNCED);
     }
     expect(fs.existsSync(sessionsFile(root))).toBe(false);
-    expect(JSON.parse(fs.readFileSync(localConfig(root), "utf8")).session_text_announced).toBe(
-      undefined,
-    );
+    expect(readLocal(root).session_text_announced).toBe(undefined);
   });
 
   test("says nothing and creates no file with session text off", () => {

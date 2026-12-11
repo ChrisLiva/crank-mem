@@ -44,7 +44,7 @@ import { CONSOLIDATE_EVERY_MS, consolidate } from "./consolidate.ts";
 import { askClaude, RUN_TIMEOUT_MS } from "./gateway.ts";
 import { redact } from "./redact.ts";
 import { openTextForWrite, sessionTextOn } from "./text-store.ts";
-import { distill, type Distilled } from "./transcript.ts";
+import { distill } from "./transcript.ts";
 
 // `crank-mem job <stem>`: digest one spool entry's new transcript records,
 // split across every owning store: a share to each other project's store
@@ -151,7 +151,7 @@ async function digest(
         costUsd: r.costUsd,
       })
     ) {
-      keepText(entry.projectRoot, memory, stem, pos, d);
+      keepText(entry.projectRoot, memory, stem, pos, d.next, d.prose);
       if (!d.truncated) settleEntry(stem, entry.updatedAt, "delete");
       written.push({ root: entry.projectRoot, memory });
     }
@@ -171,10 +171,11 @@ function keepText(
   memory: Memory,
   stem: string,
   from: Position | null,
-  d: Distilled,
+  to: Position,
+  prose: string,
 ): void {
   try {
-    if (d.next === null || !sessionTextOn(root)) return;
+    if (!sessionTextOn(root)) return;
     const link = memory.latestDigest(stem);
     if (link === null) return;
     const opened = openTextForWrite(root);
@@ -184,7 +185,7 @@ function keepText(
       return;
     }
     try {
-      opened.store.keep({ sessionId: stem, from, to: d.next }, d.prose, link);
+      opened.store.keep({ sessionId: stem, from, to }, prose, link);
     } finally {
       opened.store.close();
     }

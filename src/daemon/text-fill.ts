@@ -60,7 +60,10 @@ function readable(file: string): boolean {
  * text: the transcript holds the end at or before the coverage position, and the coverage row records it. A
  * transcript without the end marks the stretch unreachable.
  */
-function fill(store: TextWriter, { transcriptPath, stretch }: Item): Written | "ahead" {
+function fill(
+  store: Pick<TextWriter, "keep" | "mark" | "markAhead">,
+  { transcriptPath, stretch }: Item,
+): Written | "ahead" {
   const place = placeOf(transcriptPath, stretch.from, stretch.to);
   if (place === "before") {
     const w = store.markAhead(stretch);
@@ -99,7 +102,11 @@ export async function run(args: string[]): Promise<number> {
 }
 
 /** Fills at least one item, then none that would start after `budgetMs`; stops when the switch reads off; false when any item threw or missed. A session found past its digested position is recorded and does not fail the run. */
-export function fillWithin(store: TextWriter, items: Item[], budgetMs: number): boolean {
+export function fillWithin(
+  store: Pick<TextWriter, "keep" | "mark" | "markAhead">,
+  items: Item[],
+  budgetMs: number,
+): boolean {
   const start = Date.now();
   let ok = true;
   for (const [done, item] of items.entries()) {

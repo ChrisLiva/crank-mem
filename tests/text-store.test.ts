@@ -342,14 +342,14 @@ describe("fillWithin", () => {
   function stub(results: ("written" | "missed" | "off")[]) {
     const calls = { keep: 0 };
     const store = {
-      keep: () => results[calls.keep++],
+      keep: () => results[calls.keep++]!,
       mark: () => {
         throw new Error("unexpected mark");
       },
       markAhead: () => {
         throw new Error("unexpected markAhead");
       },
-    } as unknown as TextWriter;
+    };
     return { store, calls };
   }
 
