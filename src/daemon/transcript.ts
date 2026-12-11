@@ -6,12 +6,15 @@ import { shellReadPaths } from "../hooks/lib/shell-reads.ts";
 import { redact, stripBlocks } from "./redact.ts";
 
 /**
+ * `prose`: `text` without the blocks `SHELL_TOOLS`, `FILE_TOOLS` and `NOT_PROSE_USER` name, cut at
+ * `maxChars`; a record's prose counts only when its text was kept.
  * `paths`: the paths the delta's tool calls name, each once, in first-seen order; absolute when the call's
  * record carries its `cwd`, else as written. `cwd`: the directory the session started in, or null when no
  * record carries one. `messages`: the covered records that carry a `message`, conversation or not.
  */
 export type Distilled = {
   text: string;
+  prose: string;
   next: Position | null;
   truncated: boolean;
   records: number;
@@ -34,31 +37,51 @@ const SKIPPED_TOOLS = new Set([
   "ScheduleWakeup",
   "TaskStop",
 ]);
+/** Tools whose calls and results are shell commands and their output, which prose leaves out. */
+const SHELL_TOOLS = new Set(["Bash"]);
+/** Tools whose results are file contents or search hits, which prose leaves out. */
+const FILE_TOOLS = new Set(["Read", "Edit", "Write", "NotebookEdit", "Grep", "Glob"]);
+/** Starts of user text that is the user's own shell or a skill's file copy, which prose leaves out. */
+const NOT_PROSE_USER = [
+  "<bash-input>",
+  "<bash-stdout>",
+  "<bash-stderr>",
+  "Base directory for this skill:",
+];
 const SENSITIVE = "[sensitive file omitted]";
 const BLOCK_SEP = "\n\n";
 
 type Rec = Record<string, unknown>;
 type Block = Record<string, unknown>;
 type Call = { name: string; skip: boolean; sensitive: boolean };
+type Rendered = { line: string; prose: boolean };
 
 /**
  * Renders a Claude Code transcript (JSONL) into redacted, capped text for a digest.
- * Covers records after `after` and stops at a record boundary before `maxChars`.
+ * Covers records after `after`, up to and including `until` when given, and stops at a record boundary
+ * before `maxChars`; `prose` is the part of `text` that is not shell or file-tool content.
  * Reads only `file`: subagent transcripts are never followed.
  */
-export function distill(file: string, after: Position | null, maxChars: number): Distilled {
+export function distill(
+  file: string,
+  after: Position | null,
+  maxChars: number,
+  until: Position | null = null,
+): Distilled {
   const all = readRecords(file);
   const calls = indexCalls(all);
-  const covered = coveredRecords(all, after);
+  const covered = coveredRecords(all, after, until);
 
   const kept: Kept = { parts: [], length: 0, truncated: false };
   let next: Position | null = null;
   let records = 0;
+  const proseParts: string[] = [];
   const paths = new Set<string>();
   for (const r of covered) {
     const conversation = isConversation(r);
-    const text = conversation ? renderRecord(r, calls).join(BLOCK_SEP) : "";
+    const { text, prose } = conversation ? renderedText(r, calls) : NO_TEXT;
     if (text && !keep(kept, text, maxChars)) break;
+    proseParts.push(prose);
     if (conversation) {
       records++;
       for (const p of toolPaths(r)) paths.add(p);
@@ -70,6 +93,7 @@ export function distill(file: string, after: Position | null, maxChars: number):
   const cwd = all.find((r) => typeof r.cwd === "string")?.cwd;
   return {
     text: parts.join(BLOCK_SEP),
+    prose: cut(proseParts.filter(Boolean).join(BLOCK_SEP), maxChars),
     next,
     truncated,
     records,
@@ -126,7 +150,14 @@ function positionOf(r: Rec): Position | null {
     : null;
 }
 
-function coveredRecords(all: Rec[], after: Position | null): Rec[] {
+function coveredRecords(all: Rec[], after: Position | null, until: Position | null): Rec[] {
+  const later = afterRecords(all, after);
+  if (!until) return later;
+  const end = later.findIndex((r) => r.uuid === until.uuid);
+  return end >= 0 ? later.slice(0, end + 1) : [];
+}
+
+function afterRecords(all: Rec[], after: Position | null): Rec[] {
   if (!after) return all;
   const i = all.findIndex((r) => r.uuid === after.uuid);
   if (i >= 0) return all.slice(i + 1);
@@ -185,48 +216,64 @@ function cut(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}...[${text.length - max} chars cut]`;
 }
 
-function renderRecord(r: Rec, calls: Map<string, Call>): string[] {
+const NO_TEXT = { text: "", prose: "" };
+
+/** A record's rendered blocks joined, as `text` and as the prose among them. */
+function renderedText(r: Rec, calls: Map<string, Call>): { text: string; prose: string } {
+  const rendered = renderRecord(r, calls);
+  const join = (blocks: Rendered[]) => blocks.map((b) => b.line).join(BLOCK_SEP);
+  return { text: join(rendered), prose: join(rendered.filter((b) => b.prose)) };
+}
+
+function renderRecord(r: Rec, calls: Map<string, Call>): Rendered[] {
   const role = r.type === "user" ? "[USER]" : "[ASSISTANT]";
   const content = contentOf(r);
   const blocks: Block[] =
     typeof content === "string" ? [{ type: "text", text: content }] : blocksOf(r);
-  const out: string[] = [];
+  const out: Rendered[] = [];
   for (const b of blocks) {
-    const line = renderBlock(b, role, calls);
-    if (line !== null) out.push(line);
+    const rendered = renderBlock(b, role, calls);
+    if (rendered !== null) out.push(rendered);
   }
   return out;
 }
 
-/** One block's line, or null when the block is left out. */
-function renderBlock(b: Block, role: string, calls: Map<string, Call>): string | null {
+/** One block's line and whether it is prose, or null when the block is left out. */
+function renderBlock(b: Block, role: string, calls: Map<string, Call>): Rendered | null {
   if (b.type === "text") return renderText(b, role);
   if (b.type === "tool_use") return renderToolUse(b, calls);
   if (b.type === "tool_result") return renderToolResult(b, calls);
   return null; // thinking, top-level image and any other block type are left out
 }
 
-function renderText(b: Block, role: string): string | null {
+function renderText(b: Block, role: string): Rendered | null {
   if (typeof b.text !== "string") return null;
   const text = clean(b.text);
-  return text.trim() ? `${role}\n${text}` : null;
+  if (!text.trim()) return null;
+  const head = text.trimStart();
+  const prose = role !== "[USER]" || !NOT_PROSE_USER.some((p) => head.startsWith(p));
+  return { line: `${role}\n${text}`, prose };
 }
 
-function renderToolUse(b: Block, calls: Map<string, Call>): string | null {
+function renderToolUse(b: Block, calls: Map<string, Call>): Rendered | null {
   const call = typeof b.id === "string" ? calls.get(b.id) : undefined;
   const name = call?.name ?? (typeof b.name === "string" ? b.name : "unknown");
   if (call?.skip) return null;
   const body = call?.sensitive ? SENSITIVE : cut(clean(JSON.stringify(b.input ?? {})), INPUT_CAP);
-  return `[TOOL_USE ${name}] ${body}`;
+  return { line: `[TOOL_USE ${name}] ${body}`, prose: !SHELL_TOOLS.has(name) };
 }
 
-function renderToolResult(b: Block, calls: Map<string, Call>): string | null {
+function renderToolResult(b: Block, calls: Map<string, Call>): Rendered | null {
   const call = typeof b.tool_use_id === "string" ? calls.get(b.tool_use_id) : undefined;
   const name = call?.name ?? "unknown";
   if (call?.skip) return null;
   const cap = LONG_RESULT_TOOLS.has(name) ? LONG_RESULT_CAP : RESULT_CAP;
   const body = call?.sensitive ? SENSITIVE : cut(clean(resultText(b.content)), cap);
-  return `[TOOL_RESULT ${name}] ${body}`;
+  return { line: `[TOOL_RESULT ${name}] ${body}`, prose: isProseResult(call) };
+}
+
+function isProseResult(call: Call | undefined): boolean {
+  return call !== undefined && !SHELL_TOOLS.has(call.name) && !FILE_TOOLS.has(call.name);
 }
 
 function resultText(content: unknown): string {

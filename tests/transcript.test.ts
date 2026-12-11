@@ -8,6 +8,10 @@ import { REPO_ROOT } from "./helpers.ts";
 const FIXTURE = path.join(REPO_ROOT, "tests/fixtures/transcript.jsonl");
 const EXPECTED = path.join(REPO_ROOT, "tests/fixtures/transcript.expected.txt");
 const expectedText = fs.readFileSync(EXPECTED, "utf8");
+const proseText = fs.readFileSync(
+  path.join(REPO_ROOT, "tests/fixtures/transcript.prose.txt"),
+  "utf8",
+);
 
 const pos = (nn: number) => {
   const s = String(nn).padStart(2, "0");
@@ -47,6 +51,10 @@ describe("distill on the fixture transcript", () => {
     expect(d.records).toBe(26);
     expect(d.next).toEqual(pos(29)); // the system record, last whole record
     expect(d.truncated).toBe(false);
+  });
+
+  test("the prose is the golden's blocks minus shell commands, shell output and file-tool results", () => {
+    expect(distill(FIXTURE, null, 400_000).prose).toBe(proseText);
   });
 
   test("a result in a delta keeps its tool name when its call came before after", () => {
@@ -132,6 +140,7 @@ describe("after", () => {
   test("after the last record, or in an empty file, gives nothing", () => {
     const nothing = {
       text: "",
+      prose: "",
       next: null,
       truncated: false,
       records: 0,
@@ -150,8 +159,10 @@ describe("maxChars", () => {
   test("cuts at a record boundary", () => {
     const texts = ["a", "b", "c"].map((c) => c.repeat(300));
     const d = distill(writeTranscript(texts.map(userText)), null, 700);
+    const text = `[USER]\n${texts[0]}\n\n[USER]\n${texts[1]}`;
     expect(d).toEqual({
-      text: `[USER]\n${texts[0]}\n\n[USER]\n${texts[1]}`,
+      text,
+      prose: text,
       next: pos(2),
       truncated: true,
       records: 2,
@@ -214,5 +225,93 @@ describe("subagent transcripts", () => {
     const d = distill(file, null, 400_000);
     expect(d.text).toBe("[USER]\nmain session prompt");
     expect(d.text).not.toContain("ZEBRAQUOKKA");
+  });
+});
+
+describe("prose", () => {
+  const MARK = "PROSE-MARKER";
+  const resultRecord = (content: unknown, id = "t1") => ({
+    type: "user",
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] },
+  });
+  const assistantText = (text: string) => ({
+    type: "assistant",
+    message: { role: "assistant", content: [{ type: "text", text }] },
+  });
+  const callThenResult = (name: string, input: object = {}) => [
+    toolCall(name, input, "t1"),
+    resultRecord(MARK),
+  ];
+
+  const rows: [string, object[], boolean][] = [
+    ["user text of a `!` command", [userText(`<bash-input>echo ${MARK}</bash-input>`)], false],
+    [
+      "user text of a `!` command's stdout",
+      [userText(`<bash-stdout>${MARK}</bash-stdout>`)],
+      false,
+    ],
+    [
+      "user text of a `!` command's stderr",
+      [userText(`<bash-stderr>${MARK}</bash-stderr>`)],
+      false,
+    ],
+    ["a copy of a skill's file", [userText(`Base directory for this skill: /s\n\n${MARK}`)], false],
+    ["a Bash call", [bashCall(`echo ${MARK}`)], false],
+    ...["Bash", "Read", "Edit", "Write", "NotebookEdit", "Grep", "Glob"].map(
+      (name): [string, object[], boolean] => [`the result of ${name}`, callThenResult(name), false],
+    ),
+    ["a result whose call is not in the file", [resultRecord(MARK, "no-call")], false],
+    ["plain user text", [userText(`please ${MARK}`)], true],
+    ["a task notification", [userText(`<task-notification>${MARK}</task-notification>`)], true],
+    ["a slash-command tag", [userText(`<command-name>/x</command-name> ${MARK}`)], true],
+    ["assistant text", [assistantText(MARK)], true],
+    ...["Read", "Edit", "Grep", "Agent"].map((name): [string, object[], boolean] => [
+      `a ${name} call`,
+      [toolCall(name, { prompt: MARK }, "t1")],
+      true,
+    ]),
+    ...["Agent", "Task", "Workflow", "AskUserQuestion", "WebFetch", "mcp__x__y"].map(
+      (name): [string, object[], boolean] => [`the result of ${name}`, callThenResult(name), true],
+    ),
+  ];
+
+  test.each(rows)("%s (in prose: %s)", (_name, records, inProse) => {
+    const d = distill(writeTranscript(records), null, 400_000);
+    expect(d.text).toContain(MARK);
+    expect(d.prose.includes(MARK)).toBe(inProse);
+  });
+
+  test("a record with no prose adds no separator", () => {
+    const d = distill(
+      writeTranscript([userText("first"), bashCall("ls"), userText("second")]),
+      null,
+      400_000,
+    );
+    expect(d.prose).toBe("[USER]\nfirst\n\n[USER]\nsecond");
+  });
+});
+
+describe("until", () => {
+  test("stops after the record it names", () => {
+    const d = distill(FIXTURE, null, 400_000, pos(19));
+    expect(d.next).toEqual(pos(19));
+    expect(d.text).toBe(expectedText.slice(0, 5869));
+    expect(d.prose).toBe(proseText.slice(0, 4613));
+  });
+
+  test("combines with after", () => {
+    const d = distill(FIXTURE, pos(6), 400_000, pos(19));
+    expect(d.text.startsWith("[TOOL_RESULT Read]")).toBe(true);
+    expect(d.prose.startsWith("[TOOL_USE Grep]")).toBe(true);
+    expect(d.text.endsWith("skip apply().")).toBe(true);
+    expect(d.prose.endsWith("skip apply().")).toBe(true);
+  });
+
+  test("a record the transcript does not hold gives nothing", () => {
+    const d = distill(FIXTURE, null, 400_000, { uuid: "nope", timestamp: pos(19).timestamp });
+    expect(d.text).toBe("");
+    expect(d.prose).toBe("");
+    expect(d.next).toBeNull();
+    expect(d.records).toBe(0);
   });
 });
