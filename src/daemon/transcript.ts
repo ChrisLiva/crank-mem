@@ -6,9 +6,8 @@ import { shellReadPaths } from "../hooks/lib/shell-reads.ts";
 import { redact, stripBlocks } from "./redact.ts";
 
 /**
- * `prose`: the allowlisted part of `text` (assistant text, the user's own text, peer agents' messages and
- * reports, the user's answers, web research and file paths), cut at `maxChars`; a record's prose counts
- * only when its text was kept.
+ * `prose`: the part of `text` the `PROSE_INPUTS`, `PROSE_RESULTS` and `PROSE_USER_TAGS` allowlists name, cut
+ * at `maxChars`; a record's prose counts only when its text was kept.
  * `paths`: the paths the delta's tool calls name, each once, in first-seen order; absolute when the call's
  * record carries its `cwd`, else as written. `cwd`: the directory the session started in, or null when no
  * record carries one. `messages`: the covered records that carry a `message`, conversation or not.
@@ -78,8 +77,7 @@ type Rendered = { line: string; prose: string | null };
 /**
  * Renders a Claude Code transcript (JSONL) into redacted, capped text for a digest.
  * Covers records after `after`, up to and including `until` when given, and stops at a record boundary
- * before `maxChars`; `prose` is the allowlisted part of `text`: assistant text, the user's own text, peer
- * agents' messages and reports, the user's answers, web research and file paths.
+ * before `maxChars`.
  * Reads only `file`: subagent transcripts are never followed.
  */
 export function distill(

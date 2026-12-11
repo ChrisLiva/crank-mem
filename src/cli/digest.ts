@@ -38,7 +38,7 @@ export async function run(args: string[]): Promise<number> {
   return 0;
 }
 
-/** After the config says on: say so, queue the sessions that ran before it, and start the daemon for them. */
+/** After the config says on: say so, announce session text, queue the sessions that ran before it, and start the daemon for them. */
 export async function digestsTurnedOn(root: string): Promise<void> {
   console.log("crank-mem: digests on. They run on your Claude login through `claude -p`.");
   announceSessionText(root, "digest");

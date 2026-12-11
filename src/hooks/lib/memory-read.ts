@@ -114,7 +114,6 @@ export function latestSummary(db: sqlite.DatabaseSync, sessionId: string): Diges
   };
 }
 
-/** The session's newest own digest (not a share): its id and when it was written; null when it has none. */
 export function latestDigest(
   db: sqlite.DatabaseSync,
   sessionId: string,
@@ -127,7 +126,6 @@ export function latestDigest(
   return row ? { id: Number(row.id), createdAt: Number(row.created_at) } : null;
 }
 
-/** Each session with an own digest and a stored position: its transcript and position, oldest position first. */
 export function ownSessions(db: sqlite.DatabaseSync): OwnSession[] {
   return all(
     db,

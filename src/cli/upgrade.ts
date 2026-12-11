@@ -40,7 +40,9 @@ import { announceSessionText } from "./session-text.ts";
 // registered project, each under its repair lock. Of config.json it updates
 // only vendored_version, a missing codex and a missing name, and it moves
 // clone_root to config.local.json; it brings code.db's file facts current and
-// deletes the retired anatomy files.
+// deletes the retired anatomy files, announces session text once and starts the
+// daemon for digested sessions that lack their text; a `config.local.json` that
+// does not parse fails the repair.
 // Exits 1 when any repair failed, after every step has run. src/cli/install.ts → ITEMS holds
 // the per-item repair rules.
 
@@ -130,9 +132,8 @@ export async function repairProject(
 }
 
 /**
- * For a project with digests and session text on, prints what session text keeps until a person's run has
- * recorded the stored marker, and starts the daemon when digested sessions lack their text. A throw costs only
- * this step.
+ * For a project with digests on, announces session text until `sessionTextAnnounced` and starts the daemon
+ * when `textDue`. A throw costs only this step.
  */
 function sessionTextStep(root: string, crankDir: string): void {
   try {

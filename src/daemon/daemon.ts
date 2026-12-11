@@ -342,7 +342,7 @@ class Daemon {
     );
   }
 
-  /** Runs `<root>/bin/crank-mem ...argv` as the daemon's one job, with `CRANK_UNATTENDED` set so a command it runs prints and records no announcement; `onEnd` gets its exit code, null when it could not start. */
+  /** Runs `<root>/bin/crank-mem ...argv` as the daemon's one job; `onEnd` gets its exit code, null when it could not start. */
   private startChild(root: string, argv: string[], onEnd: (code: number | null) => void): void {
     const child = spawn(path.join(root, "bin", "crank-mem"), argv, {
       cwd: root,

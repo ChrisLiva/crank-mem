@@ -6,7 +6,7 @@ import { cliVersion } from "./version.ts";
 // Flags kept out of `usage` exist for tests and stay unlisted.
 
 export interface CommandSpec {
-  /** The line in the command list; absent for the internal daemon, job, upkeep-job, graph-job and text-job. */
+  /** The line in the command list; absent for the internal commands (the daemon and the jobs it runs). */
   summary?: string;
   usage: string;
   /** Flags that take the next argument as their value. */

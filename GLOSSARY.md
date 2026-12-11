@@ -199,7 +199,7 @@ One typed, titled record of something a session did or learned, with the files i
 _Avoid_: Memory, note, row, entry
 
 **Session text**:
-The conversation of each digested stretch of a session, kept beside the store in `sessions.db`: what the user typed and answered, the assistant's replies, what the agents wrote to the user and to each other, web research, and the paths of files read or changed and the patterns searched for. Shell commands and output, file contents and MCP tool results are left out as blocks of their own, but agents' reports, messages and replies can quote them, and `purge` deletes what is stored.
+The conversation of each digested stretch of a session, kept beside the store in `sessions.db`: what the user typed and answered, the assistant's replies, what the agents wrote to the user and to each other, web research, and the paths of files read or changed and the patterns searched for. Shell commands and output, file contents and MCP tool results are left out as blocks of their own, but agents' reports, messages and replies can quote them.
 _Avoid_: Transcript, raw text, log
 
 **Store**:

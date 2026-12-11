@@ -235,9 +235,8 @@ function cannotOpen(status: "newer" | "damaged" | "unreadable"): string {
 }
 
 /**
- * Tells the user session text is kept, then records that in config.local.json when a person ran the command: the
- * line when the store opens, a failure line when it cannot. Silent when the daemon runs the command, since nobody
- * reads its output, and when text is off; a throw costs only this step.
+ * Prints what session text keeps, or why `sessions.db` cannot keep it, then `recordAnnounced`. Silent when the
+ * daemon runs the command, since nobody reads its output, and when text is off; a throw costs only this step.
  */
 export function announceSessionText(root: string, kind: keyof typeof ANNOUNCEMENT): void {
   if (process.env[UNATTENDED_ENV]) return;

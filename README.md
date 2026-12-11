@@ -178,8 +178,8 @@ Each job also keeps the conversation it digested, its session text, in
 `.crank/sessions.db`, a file of its own beside `memory.db` that git ignores. It is on whenever digests are on;
 `crank-mem session-text off` turns it off for the project and `crank-mem session-text purge` deletes
 what is stored. Sessions digested before the feature, whose Claude Code transcripts still exist, are
-filled in from those transcripts by a background job that makes no model call. Session text is not searchable
-yet, and no snapshot or age limit applies to it: it grows by 8 to 9 MB a month in a project as busy as this
+filled in from those transcripts by a background job that makes no model call. Session text is not searchable,
+and no snapshot or age limit applies to it: it grows by 8 to 9 MB a month in a project as busy as this
 one, and it outlives the transcripts, which Claude Code deletes after a while.
 
 What it keeps: your typed messages and answers (a pasted block becomes `[pasted content omitted]` and the

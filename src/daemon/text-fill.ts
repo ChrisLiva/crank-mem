@@ -20,7 +20,6 @@ import { distill, placeOf } from "./transcript.ts";
 
 const TEXT_FILL_BUDGET_MS = 30_000;
 
-/** Digests and session text are both on for the project. */
 function switchesOn(root: string): boolean {
   const config = loadConfig(path.join(root, CRANK_DIR));
   return config.digest && sessionTextOn(root);
@@ -79,7 +78,7 @@ export function textDue(root: string): boolean {
   return switchesOn(root) && (work(root)?.length ?? 0) > 0;
 }
 
-/** Fills at least one session, then none that would start after the budget. Exit 1, a store that will not read or open, a missed write or a throw, asks the daemon to hold the project. */
+/** Exit 1 (a store that will not read or open, a missed write or a throw) asks the daemon to hold the project. */
 export async function run(args: string[]): Promise<number> {
   const root = args[0];
   if (root === undefined) {
