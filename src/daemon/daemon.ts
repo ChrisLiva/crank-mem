@@ -264,39 +264,37 @@ class Daemon {
 
   /** Start `graph-job` for the first installed store with no hold whose code.db has pending files, whose project id waits on a new commit or whose renames do. */
   private startGraph(): void {
-    const now = Date.now();
-    for (const { root } of installedStores()) {
-      const key = `graph:${root}`;
-      if (
-        (this.holds.get(key)?.untilMs ?? 0) > now ||
-        !(hasPending(root) || identityDue(root) || renamesDue(root))
-      )
-        continue;
-      this.startChild(REPO_ROOT, ["graph-job", root], (code) => this.settle(key, code));
-      return;
-    }
+    this.startFirstDue("graph", (root) =>
+      hasPending(root) || identityDue(root) || renamesDue(root) ? ["graph-job", root] : null,
+    );
   }
 
   /** Start `upkeep-job` for the first installed store whose consolidation is due and has no hold. */
   private startUpkeep(): void {
-    const now = Date.now();
-    for (const { root } of installedStores()) {
-      const key = `upkeep:${root}`;
-      if ((this.holds.get(key)?.untilMs ?? 0) > now) continue;
-      if (upkeepState(root, this.opts.consolidateEveryMs, now) !== "due") continue;
-      const argv = ["upkeep-job", root, ...this.jobFlags()];
-      this.startChild(REPO_ROOT, argv, (code) => this.settle(key, code));
-      return;
-    }
+    this.startFirstDue("upkeep", (root, now) =>
+      upkeepState(root, this.opts.consolidateEveryMs, now) === "due"
+        ? ["upkeep-job", root, ...this.jobFlags()]
+        : null,
+    );
   }
 
   /** Start `text-job` for the first installed store with no hold whose digested sessions lack their text. */
   private startText(): void {
+    this.startFirstDue("text", (root) => (textDue(root) ? ["text-job", root] : null));
+  }
+
+  /** Starts the job for the first installed store with no hold that `argvIfDue` answers for; it runs only after the hold check, since a due test opens stores. */
+  private startFirstDue(
+    kind: "graph" | "upkeep" | "text",
+    argvIfDue: (root: string, now: number) => string[] | null,
+  ): void {
     const now = Date.now();
     for (const { root } of installedStores()) {
-      const key = `text:${root}`;
-      if ((this.holds.get(key)?.untilMs ?? 0) > now || !textDue(root)) continue;
-      this.startChild(REPO_ROOT, ["text-job", root], (code) => this.settle(key, code));
+      const key = `${kind}:${root}`;
+      if ((this.holds.get(key)?.untilMs ?? 0) > now) continue;
+      const argv = argvIfDue(root, now);
+      if (argv === null) continue;
+      this.startChild(REPO_ROOT, argv, (code) => this.settle(key, code));
       return;
     }
   }
