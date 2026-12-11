@@ -23,9 +23,10 @@ quote both.
 ## Versions
 
 - Claude Code 2.1.266 through 2.1.345 (20 versions) wrote the 357 top-level transcripts under
-  `~/.claude/projects/` in 106 project folders that every count below reads, taken on 2026-12-11.
+  `~/.claude/projects/` that every count below reads, taken on 2026-12-11. The scan covered 106
+  project folders, and 93 of them hold a top-level transcript.
 - bun 1.4.5, node 26.15.0, macOS 27.2.0 (Darwin 27.2.0).
-- The code probed is branch `session-text-capture` at `817348e`.
+- The code probed is branch `session-text-capture`, every count below rerun at `8bdd9a4`.
 
 ## Method
 
@@ -52,6 +53,10 @@ straight after. What each one counts:
   the digest model's input is shown unchanged.
 - **Busy store.** Opens `sessions.db` while a second connection holds its write lock.
 
+The loss eval and the missing-transcript count in Context, and the match ranks in finding 10, were carried
+from the plan and not rerun, since no probe exists for them, and the errcodes in finding 8 were carried
+from an earlier round, since the last run did not print them.
+
 ## Findings
 
 Each reading is from 2026-12-11.
@@ -60,22 +65,25 @@ Each reading is from 2026-12-11.
    - Peer agents' messages are user records with `isMeta: true` and `origin.kind: "peer"` whose
      text starts `Another Claude session sent a message:` (1,505 records, 2.1.322 onward).
    - Skill file copies are `isMeta` texts starting `Base directory for this skill:` (238 records).
-     37 more `isMeta` texts without an `origin` are slash-command prompt copies, `[Image: …]`
-     placeholders and usage-limit notes. 233 `isMeta` records are `<local-command-caveat>`.
+     About 294 `isMeta` records are `<system-reminder>` texts that Claude Code writes after a
+     compaction (241 open with a tools-used list, 53 with "About the …"). The rule drops them, since
+     only a peer's `isMeta` text is prose. 233 `isMeta` records are `<local-command-caveat>`.
    - Task notices are non-meta records with `origin.kind: "task-notification"`: 551 hold a
      `<result>` (523 name an `Agent` call, 8 a `SendMessage` call, 1 a `Workflow` call, and 19 name
      no call), 153 are summary-only (144 from `Bash`), and 6 hold an `<event>`, all from `Monitor`
      on 2.1.328.
    - The user's own `!` shell is `<bash-input>` and `<bash-stdout>` (9 each). `<local-command-stdout>`
-     appears in 66 records. 10 user texts hold `<pasted_content id=…>` blocks, mostly terminal logs,
-     one of them sourcing a `.env` file.
-   - Tool calls: `Bash` 8,170, `Agent` 1,614, `Edit` 1,335, `Read` 962, `Write` 368, `AskUserQuestion`
-     51, `Skill` 50, `SendMessage` 39, `Grep` 20, `WebSearch` 10, `Monitor` 7, `TaskStop` 7,
-     `Workflow` 2, `WebFetch` 1, and MCP tools from claude-in-chrome, playwright, imagegen, Gmail and
-     ccd_session. `Task`, `Glob`, `NotebookEdit`, `TaskOutput`, `BashOutput`, `PowerShell`,
+     appears in 66 records. 12 transcripts hold the `<pasted_content id=…>` tag anywhere, and 10 user
+     texts hold a real pasted block, mostly terminal logs, one of them sourcing a `.env` file.
+   - Tool calls: `Bash` 8,170, `Agent` 1,614, `Edit` 1,335, `Read` 962, `Write` 368, `ToolSearch` 77,
+     `AskUserQuestion` 51, `Skill` 50, `SendMessage` 39, `Grep` 20, `WebSearch` 10, `Monitor` 7,
+     `TaskStop` 7, `Workflow` 2, `WebFetch` 1, a handful each of `ListAgents`, `Artifact`,
+     `ScheduleWakeup`, `EnterWorktree`, `ExitWorktree`, `ReadNotifications`, `SendUserFile` and
+     `SendFeedback`, and MCP tools from claude-in-chrome, playwright, imagegen, Gmail and ccd_session.
+     The allowlist drops every one of them that is not named under Decision. `Task`, `Glob`, `NotebookEdit`, `TaskOutput`, `BashOutput`, `PowerShell`,
      `MultiEdit`, `LS`, `NotebookRead` and `ExitPlanMode` do not appear.
-2. **Order in a transcript is not time.** Of 45,021 consecutive record pairs, 337 run backward in
-   time and 685 share a timestamp, so a timestamp cannot say which of two positions comes first.
+2. **Order in a transcript is not time.** Of 45,441 consecutive record pairs, 339 run backward in
+   time and 686 share a timestamp, so a timestamp cannot say which of two positions comes first.
 3. **What the rule stores.** The audit's `kinds` hold only assistant text, typed text, slash
    commands, agents' finished-task notices, peer messages, calls of `Agent`, `AskUserQuestion`,
    `SendMessage`, `WebFetch`, `Read`, `Edit`, `Write` and `Grep`, and results of `Agent`,
@@ -85,21 +93,21 @@ Each reading is from 2026-12-11.
    notices. 64 of 225 peer messages quoted test-runner output with absolute local paths, and the worst
    was a 28 KB hand-back quoting 8 KB of `old_string` and `new_string` edits to a `.tex` file, text
    that the rule strips from the `Edit` call itself.
-5. **The full scan.** 357 files, 17,733,190 characters of prose. `bashLine` 2, `bashTags` 3 and
+5. **The full scan.** 357 files, 17,748,657 characters of prose. `bashLine` 2, `bashTags` 3 and
    `cookieHeader` 1; `mcpLine`, `fileResult`, `unknownResult`, `writeContent`, `jwt`, `ghToken`,
    `skKey`, `aws`, `pem` and `basicAuthUrl` are 0. The where probe prints 6 hits, 5 inside peer
    messages and 1 inside assistant text, so each is a quote in a reply, report or message the rule
    keeps. The audit finds 15 `[redacted]` marks and no credential shape.
-6. **Pasted blocks and compaction.** In the 12 transcripts with pasted blocks, no `<pasted_content>`
-   tag and no terminal text is left in the prose. 31 transcripts hold a compaction summary, and 0
+6. **Pasted blocks and compaction.** In the 12 transcripts that hold the `<pasted_content>` tag, no
+   tag and no terminal text is left in the prose. 32 transcripts hold a compaction summary, and 0
    summaries reach the prose.
 7. **The model's input is unchanged.** `distill`'s `text` on `main` and on the branch agree on all
    357 transcripts over 2,856 runs at a 400,000-character cap.
 8. **A busy store is not a damaged one.** SQLite reports "file is not a database" as errcode 26 and
    "database is locked" as errcode 5 under bun 1.4.5 and node 26.15.0. With another process holding
-   the write lock, a store at the current version opens in 3 ms.
-9. **Size.** Over this repo's 95 transcripts the prose is 8.26 MB, which is about 9 MB a month as
-   plain text with no index.
+   the write lock, a store at the current version opens in 1 ms.
+9. **Size.** Over this repo's 95 transcripts the prose is 8.52 MB across the 30.7 days they span, which
+   is 8 to 9 MB a month as plain text with no index.
 10. **A stored link by matching after the fact is weak.** Matching an observation to its stretch by
     search held the right chunk at rank 1 for 9 to 12 of 26 checkable questions (35 to 46%).
 
@@ -145,9 +153,11 @@ Each reading is from 2026-12-11.
   position stands against another by the order of records in the file. The back-fill, `on` and `purge`
   move a session's coverage unless the transcript proves it is already past the `memory.db` position;
   a transcript that cannot be read counts as behind, so `purge` and `on` never leave a session open to
-  the back-fill.
-- **Locks.** `on` and `purge` take `sessions.db`'s write lock, then `memory.db`'s. No digest waits on
-  `sessions.db`, and `on` commits its marks before it writes the switch.
+  the back-fill. The first limit under Consequences is what that costs.
+- **Locks.** `on` and `purge` take `sessions.db`'s write lock, then `memory.db`'s, and `on` commits its
+  marks before it writes the switch. A digest never holds both locks at once and its `memory.db` write
+  never waits on `sessions.db`; after that commit it waits up to the text store's busy budget (10 s)
+  for `sessions.db`, and settles its spool entry only afterwards.
 - **`purge`** deletes every row under `secure_delete`, marks every session purged so the back-fill never
   restores it, rebuilds the file and empties its log. It never deletes a store it finds busy, replaces
   a file only when SQLite calls it damaged, and exits 1 asking for a rerun when another process's read
@@ -186,18 +196,33 @@ Each reading is from 2026-12-11.
 - A tool Claude Code adds later stores nothing until named. The rule for peer messages depends on
   `origin.kind: "peer"`, and the rule for notices on the task-notification shape, so a rename stores
   less, never more. No transcript here holds `ExitPlanMode`, so its plan text is not stored.
-- About 9 MB a month on a repo like this one, with no snapshot, size cap or age limit yet.
+- About 8 to 9 MB a month on a repo like this one, with no snapshot, size cap or age limit yet.
+- Known limit: a `restore-memory` can put a session's `memory.db` position before its stored coverage.
+  When the two positions share or reverse their timestamps and the transcript cannot be read when `on`
+  or `purge` runs, that command moves coverage back to the restored position. The next digest of the
+  session then stores nothing if it ends at the stored end, and moves coverage forward again, or stores
+  the overlap a second time if it runs past that end. After `purge`, the next digest can store the
+  overlap, the reply the purge deleted, again. A case needs all four conditions: the restore, the tied
+  or reversed timestamps, the unreadable transcript when the command runs, and a later digest of the
+  session. A transcript Claude Code deleted never becomes readable, so it starts none of them.
+- Known limit: the `<system-reminder>` records Claude Code writes after a compaction are not stored, so
+  what they carry (the tools used, "About the …" notes) is not in the text.
 - A daemon-run `upgrade` never tells anyone, so an installed copy that updates itself says nothing until
-  a person runs `digest on`, `init` or `upgrade`. A damaged `sessions.db` stops capture, and each digest
-  then prints `session text skipped (damaged)` to the daemon; `purge` repairs it.
+  a person runs `digest on`, `init`, `upgrade` or `session-text on`. A damaged `sessions.db` stops
+  capture, and the daemon's children run with their output discarded, so a digest's
+  `session text skipped (damaged)` reaches nobody. The line a person's `init`, `digest on`, `upgrade` or
+  `session-text on` prints says the store cannot be opened, and that run records the marker even then,
+  so the problem is reported once. Capture then stays stopped with no further notice until the store
+  opens again or `purge --yes` replaces a damaged one.
 - `uninstall --delete-crank` deletes `sessions.db`, `-wal` and `-shm`.
 
 ## Re-probe method
 
 1. After a Claude Code release that changes a transcript shape, rerun the record-shape counts under
    Method over `~/.claude/projects/` and compare them with Findings 1 and 2: `isMeta` on skill and
-   command copies, `origin.kind: "peer"`, the `<event>`, `<result>` and `<tool-use-id>` of task
-   notices, `<pasted_content id>` and `isCompactSummary`.
+   command copies and the `<system-reminder>` texts written at compaction, `origin.kind: "peer"`, the
+   `<event>`, `<result>` and `<tool-use-id>` of task notices, `<pasted_content id>` and
+   `isCompactSummary`.
 2. Run the audit and read the `kinds`: every entry must be one the Decision names, with no `other`,
    `Bash`, `Monitor` or `mcp__` entry. Delete the folder it writes.
 3. Run the full scan and read the `where` hits: each must sit inside a kept reply, report or message.
