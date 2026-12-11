@@ -262,17 +262,16 @@ function markAhead(db: sqlite.DatabaseSync, { sessionId, from, to }: Stretch): W
   return "written";
 }
 
-/** Where a session's text is accounted through, what last moved it, and the `memory.db` position the back-fill found it past. */
-export type Covered = { through: Position; outcome: Outcome; aheadOf: string | null };
+/** Where a session's text is accounted through, and the `memory.db` position the back-fill found it past. */
+export type Covered = { through: Position; aheadOf: string | null };
 
 function coverageOf(db: sqlite.DatabaseSync): Map<string, Covered> {
   const rows = db
-    .prepare("SELECT session_id, through_uuid, through_ts, outcome, ahead_of FROM coverage")
+    .prepare("SELECT session_id, through_uuid, through_ts, ahead_of FROM coverage")
     .all() as {
     session_id: string;
     through_uuid: string;
     through_ts: string;
-    outcome: Outcome;
     ahead_of: string | null;
   }[];
   return new Map(
@@ -280,7 +279,6 @@ function coverageOf(db: sqlite.DatabaseSync): Map<string, Covered> {
       r.session_id,
       {
         through: { uuid: r.through_uuid, timestamp: r.through_ts },
-        outcome: r.outcome,
         aheadOf: r.ahead_of,
       },
     ]),
