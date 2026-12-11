@@ -376,11 +376,16 @@ describe("help", () => {
       "--retry-cap-ms",
       "--run-timeout-ms",
       "--once",
+      "--budget-ms",
     ]) {
       expect(out).not.toContain(flag);
     }
     expect(
-      out.split("\n").filter((l) => l.startsWith("  daemon") || l.startsWith("  job")),
+      out
+        .split("\n")
+        .filter(
+          (l) => l.startsWith("  daemon") || l.startsWith("  job") || l.startsWith("  text-job"),
+        ),
     ).toEqual([]);
   });
 });

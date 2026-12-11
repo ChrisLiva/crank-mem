@@ -385,6 +385,8 @@ export function seedMemory(
     next?: Position;
     /** The commit the digest is anchored to (`digests.head`). */
     head?: string;
+    /** The session's transcript; a path no file holds by default. */
+    transcriptPath?: string;
   } = {},
 ): number[] {
   const n = ++seedCount;
@@ -395,7 +397,11 @@ export function seedMemory(
   try {
     const before = memory.stats("seed", 0).observations;
     memory.appendDigest({
-      session: { id: sessionId, agent: "claude", transcriptPath: `/seed/${sessionId}.jsonl` },
+      session: {
+        id: sessionId,
+        agent: "claude",
+        transcriptPath: opts.transcriptPath ?? `/seed/${sessionId}.jsonl`,
+      },
       expected: memory.position(sessionId),
       next: opts.next ?? { uuid: `seed-${n}`, timestamp: new Date().toISOString() },
       model: "seed",

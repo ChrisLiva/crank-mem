@@ -1,7 +1,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import { samePosition, type Position } from "../hooks/lib/memory.ts";
+import {
+  openForRead,
+  samePosition,
+  unreadableOr,
+  type Position,
+  type StoreRead,
+} from "../hooks/lib/memory.ts";
 import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
@@ -43,17 +49,21 @@ CREATE TABLE coverage (
 `;
 
 /** The span of a session a write accounts for: from the coverage position it must find, to the position it moves coverage to. */
-type Stretch = { sessionId: string; from: Position | null; to: Position };
+export type Stretch = { sessionId: string; from: Position | null; to: Position };
 
 /** The `memory.db` digest written from a stretch. */
 type DigestLink = { id: number; createdAt: number };
 
-type TextWriter = {
+type Outcome = "kept" | "unreachable" | "skipped" | "purged";
+
+export type TextWriter = {
   /**
    * Stores the stretch's prose and moves coverage to its end, only while coverage still stands at its start.
    * A `link` makes the row a `digest` row, none a `backfill` one; an empty text stores no row. Returns whether it wrote.
    */
   keep(stretch: Stretch, text: string, link: DigestLink | null): boolean;
+  /** Moves coverage over the stretch without storing text, under the same compare-and-set. Returns whether it wrote. */
+  mark(stretch: Stretch, outcome: "unreachable" | "skipped"): boolean;
   close(): void;
 };
 
@@ -83,6 +93,7 @@ export function openTextForWrite(root: string): TextWrite {
       status: "open",
       store: {
         keep: (stretch, text, link) => transaction(open, () => keep(open, stretch, text, link)),
+        mark: (stretch, outcome) => transaction(open, () => mark(open, stretch, outcome)),
         close: () => open.close(),
       },
     };
@@ -103,17 +114,36 @@ function migrate(db: sqlite.DatabaseSync): "newer" | null {
   });
 }
 
+/** True while the session's coverage stands at `from`: no row when `from` is null. */
+function standsAt(db: sqlite.DatabaseSync, sessionId: string, from: Position | null): boolean {
+  const row = db
+    .prepare("SELECT through_uuid, through_ts FROM coverage WHERE session_id = ?")
+    .get(sessionId) as { through_uuid: string; through_ts: string } | undefined;
+  return samePosition(row ? { uuid: row.through_uuid, timestamp: row.through_ts } : null, from);
+}
+
+function moveCoverage(
+  db: sqlite.DatabaseSync,
+  sessionId: string,
+  to: Position,
+  outcome: Outcome,
+  now: number,
+): void {
+  db.prepare(
+    `INSERT INTO coverage (session_id, through_uuid, through_ts, outcome, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET through_uuid = excluded.through_uuid,
+         through_ts = excluded.through_ts, outcome = excluded.outcome, updated_at = excluded.updated_at`,
+  ).run(sessionId, to.uuid, to.timestamp, outcome, now);
+}
+
 function keep(
   db: sqlite.DatabaseSync,
   { sessionId, from, to }: Stretch,
   text: string,
   link: DigestLink | null,
 ): boolean {
-  const row = db
-    .prepare("SELECT through_uuid, through_ts FROM coverage WHERE session_id = ?")
-    .get(sessionId) as { through_uuid: string; through_ts: string } | undefined;
-  const through = row ? { uuid: row.through_uuid, timestamp: row.through_ts } : null;
-  if (!samePosition(through, from)) return false;
+  if (!standsAt(db, sessionId, from)) return false;
   const now = Date.now();
   if (text !== "") {
     db.prepare(
@@ -132,11 +162,66 @@ function keep(
       text,
     );
   }
-  db.prepare(
-    `INSERT INTO coverage (session_id, through_uuid, through_ts, outcome, updated_at)
-       VALUES (?, ?, ?, 'kept', ?)
-       ON CONFLICT(session_id) DO UPDATE SET through_uuid = excluded.through_uuid,
-         through_ts = excluded.through_ts, outcome = 'kept', updated_at = excluded.updated_at`,
-  ).run(sessionId, to.uuid, to.timestamp, now);
+  moveCoverage(db, sessionId, to, "kept", now);
   return true;
+}
+
+function mark(
+  db: sqlite.DatabaseSync,
+  { sessionId, from, to }: Stretch,
+  outcome: "unreachable" | "skipped",
+): boolean {
+  if (!standsAt(db, sessionId, from)) return false;
+  moveCoverage(db, sessionId, to, outcome, Date.now());
+  return true;
+}
+
+/** Where a session's text is accounted through, and what last moved it. */
+export type Covered = { through: Position; outcome: Outcome };
+
+/** Every session's coverage in the project's `sessions.db`; "missing" when the file is absent or holds no tables yet. */
+export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
+  if (!mod) return { status: "unreadable" };
+  let db: sqlite.DatabaseSync | null = null;
+  try {
+    db = openForRead(mod, path.join(storeDir(root), SESSION_TEXT_FILE));
+    if (db === null) return { status: "missing" };
+    const v = userVersion(db);
+    if (v !== SCHEMA_VERSION) return { status: v === 0 ? "missing" : "newer" };
+    const rows = db
+      .prepare("SELECT session_id, through_uuid, through_ts, outcome FROM coverage")
+      .all() as {
+      session_id: string;
+      through_uuid: string;
+      through_ts: string;
+      outcome: Outcome;
+    }[];
+    return {
+      status: "open",
+      value: new Map(
+        rows.map((r) => [
+          r.session_id,
+          { through: { uuid: r.through_uuid, timestamp: r.through_ts }, outcome: r.outcome },
+        ]),
+      ),
+    };
+  } catch (err) {
+    return db === null ? { status: "unreadable" } : unreadableOr(err);
+  } finally {
+    db?.close();
+  }
+}
+
+/** What of a digested session its text still lacks: from its coverage position to its own, null when coverage is at or past it. */
+export function stretchToFill(
+  session: { id: string; position: Position },
+  covered: Covered | undefined,
+): Stretch | null {
+  const { id: sessionId, position: to } = session;
+  if (covered === undefined) return { sessionId, from: null, to };
+  const { through } = covered;
+  if (through.uuid === to.uuid || !(Date.parse(through.timestamp) < Date.parse(to.timestamp)))
+    return null;
+  return { sessionId, from: through, to };
 }

@@ -21,6 +21,7 @@ const RUNNERS: Record<string, Runner> = {
   job: async (args) => (await import("../daemon/digest-job.ts")).run(args),
   "upkeep-job": async (args) => (await import("../daemon/digest-job.ts")).runUpkeep(args),
   "graph-job": async (args) => (await import("./code-parse.ts")).run(args),
+  "text-job": async (args) => (await import("../daemon/text-fill.ts")).run(args),
   daemon: async (args) => (await import("../daemon/daemon.ts")).run(args),
   setup: async (args) => (await import("./setup.ts")).run(args),
   stats: async (args) => (await import("./stats.ts")).run(args),

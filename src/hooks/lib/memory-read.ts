@@ -126,6 +126,23 @@ export function latestDigest(
   return row ? { id: Number(row.id), createdAt: Number(row.created_at) } : null;
 }
 
+/** Each session with an own digest and a stored position: its transcript and position, oldest position first. */
+export function ownSessions(
+  db: sqlite.DatabaseSync,
+): { id: string; transcriptPath: string; position: Position }[] {
+  return all(
+    db,
+    `SELECT s.id, s.transcript_path, s.position_uuid, s.position_ts FROM sessions s
+       WHERE s.position_uuid IS NOT NULL AND s.position_ts IS NOT NULL
+         AND EXISTS (SELECT 1 FROM digests d WHERE d.session_id = s.id AND d.origin IS NULL)
+       ORDER BY s.position_ts, s.id`,
+  ).map((row) => ({
+    id: String(row.id),
+    transcriptPath: String(row.transcript_path),
+    position: { uuid: String(row.position_uuid), timestamp: String(row.position_ts) },
+  }));
+}
+
 export function unembedded(
   db: sqlite.DatabaseSync,
   model: string,

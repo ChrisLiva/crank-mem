@@ -1,0 +1,85 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { parseArgs, positive } from "../cli/args.ts";
+import { COMMANDS } from "../cli/commands.ts";
+import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
+import { readStoreSync } from "../hooks/lib/memory.ts";
+import {
+  openTextForWrite,
+  readCoverage,
+  stretchToFill,
+  type Stretch,
+  type TextWriter,
+} from "./text-store.ts";
+import { distill } from "./transcript.ts";
+
+// `crank-mem text-job <root>` fills each digested session's missing session text from its transcript.
+// It makes no model call: the text of a stretch is the prose `distill` reads from the transcript.
+
+const TEXT_FILL_BUDGET_MS = 30_000;
+
+type Item = { transcriptPath: string; stretch: Stretch };
+
+/** The digested sessions whose transcript remains and whose text lags their digested position, oldest first; null when a store will not read. */
+function work(root: string): Item[] | null {
+  const owned = readStoreSync(root, (m) => m.ownSessions());
+  if (owned.status === "missing") return [];
+  if (owned.status !== "open") return null;
+  const coverage = readCoverage(root);
+  if (coverage.status === "newer") return [];
+  if (coverage.status !== "open" && coverage.status !== "missing") return null;
+  const covered = coverage.status === "open" ? coverage.value : new Map();
+  const items: Item[] = [];
+  for (const session of owned.value) {
+    if (!fs.existsSync(session.transcriptPath)) continue;
+    const stretch = stretchToFill(session, covered.get(session.id));
+    if (stretch !== null) items.push({ transcriptPath: session.transcriptPath, stretch });
+  }
+  return items;
+}
+
+/** Stores the stretch's prose, or marks it unreachable when the transcript does not reach the end of it. */
+function fill(store: TextWriter, { transcriptPath, stretch }: Item): void {
+  const d = distill(transcriptPath, stretch.from, Number.MAX_SAFE_INTEGER, stretch.to);
+  if (d.next?.uuid === stretch.to.uuid) store.keep(stretch, d.prose, null);
+  else store.mark(stretch, "unreachable");
+}
+
+/** Fills at least one session, then none that would start after the budget. Exit 1 asks the daemon to hold the project. */
+export async function run(args: string[]): Promise<number> {
+  const root = args[0];
+  if (root === undefined) {
+    console.error(COMMANDS["text-job"].usage);
+    return 1;
+  }
+  const config = loadConfig(path.join(root, CRANK_DIR));
+  if (!config.digest || !config.session_text) return 0;
+  const { flags } = parseArgs(args.slice(1), COMMANDS["text-job"].value);
+  const budgetMs = positive(flags["budget-ms"], TEXT_FILL_BUDGET_MS);
+  const items = work(root);
+  if (items === null) return 1;
+  if (items.length === 0) return 0;
+  const opened = openTextForWrite(root);
+  if (opened.status !== "open") return opened.status === "newer" ? 0 : 1;
+  try {
+    return fillWithin(opened.store, items, budgetMs) ? 0 : 1;
+  } finally {
+    opened.store.close();
+  }
+}
+
+/** Fills at least one item, then none that would start after `budgetMs`; false when any item threw. */
+function fillWithin(store: TextWriter, items: Item[], budgetMs: number): boolean {
+  const start = Date.now();
+  let ok = true;
+  for (const [done, item] of items.entries()) {
+    if (done > 0 && Date.now() - start >= budgetMs) break;
+    try {
+      fill(store, item);
+    } catch (err) {
+      console.error(`crank-mem: session text skipped (${errorMessage(err)})`);
+      ok = false;
+    }
+  }
+  return ok;
+}

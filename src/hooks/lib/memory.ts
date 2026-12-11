@@ -205,6 +205,8 @@ export interface Memory {
   latestSummary(sessionId: string): DigestSummary | null;
   /** The session's newest own digest (not a share): its id and when it was written; null when it has none. */
   latestDigest(sessionId: string): { id: number; createdAt: number } | null;
+  /** Each session with an own digest and a stored position: its transcript and position, oldest position first. */
+  ownSessions(): { id: string; transcriptPath: string; position: Position }[];
   appendDigest(input: DigestInput): "appended" | "stale";
   recordRejection(session: SessionKey): number;
   unembedded(model: string, limit: number): { id: number; text: string }[];
@@ -661,6 +663,7 @@ function createMemory(db: sqlite.DatabaseSync, file: string, renames: RenameGrou
     position: (sessionId) => queries.position(db, sessionId),
     latestSummary: (sessionId) => queries.latestSummary(db, sessionId),
     latestDigest: (sessionId) => queries.latestDigest(db, sessionId),
+    ownSessions: () => queries.ownSessions(db),
     appendDigest: (input) => writes.appendDigest(db, input),
     recordRejection: (session) => writes.recordRejection(db, session),
     unembedded: (model, limit) => queries.unembedded(db, model, limit),

@@ -1237,6 +1237,17 @@ describe("consolidation work", () => {
 });
 
 describe("read methods", () => {
+  test("ownSessions lists sessions with an own digest and a position, oldest position first, and leaves out share-only sessions", () => {
+    const memory = writable();
+    memory.appendDigest(digest("a", null, P2));
+    memory.appendDigest(digest("b", null, P1));
+    memory.appendDigest(digest("c", null, P1, { origin: "other", originId: null }));
+    expect(memory.ownSessions()).toEqual([
+      { id: "b", transcriptPath: "/t/b.jsonl", position: P1 },
+      { id: "a", transcriptPath: "/t/a.jsonl", position: P2 },
+    ]);
+  });
+
   test("return the seeded rows", async () => {
     const memory = writable();
     expect(memory.latestNextSteps()).toBeNull();
