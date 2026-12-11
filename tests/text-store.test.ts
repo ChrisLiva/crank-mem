@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import { openTextForWrite } from "../src/daemon/text-store.ts";
-import { cleanup, tempDir } from "./helpers.ts";
+import { openTextForWrite, type TextWriter } from "../src/daemon/text-store.ts";
+import type { Position } from "../src/hooks/lib/memory.ts";
+import { cleanup, readSessionText, tempDir } from "./helpers.ts";
 
 afterEach(cleanup);
 
@@ -59,5 +60,48 @@ describe("openTextForWrite", () => {
     fs.writeFileSync(file(root), "not a database");
     expect(openTextForWrite(root, 100).status).toBe("damaged");
     expect(fs.readFileSync(file(root), "utf8")).toBe("not a database");
+  });
+});
+
+const pos = (nn: number): Position => {
+  const s = String(nn).padStart(2, "0");
+  return { uuid: `u${s}`, timestamp: `2026-01-02T03:04:${s}.000Z` };
+};
+
+function writer(root: string): TextWriter {
+  const opened = openTextForWrite(root);
+  if (opened.status !== "open") throw new Error(`expected open, got ${opened.status}`);
+  return opened.store;
+}
+
+describe("a text write", () => {
+  test("reads the switch inside its lock", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    try {
+      fs.writeFileSync(
+        path.join(root, ".crank", "config.local.json"),
+        JSON.stringify({ session_text: false }),
+      );
+      const stretch = { sessionId: "s1", from: null, to: pos(29) };
+      expect(store.keep(stretch, "x", null)).toBe("off");
+      expect(store.mark(stretch, "skipped")).toBe("off");
+      expect(readSessionText(root)).toEqual({ deltas: [], coverage: [] });
+    } finally {
+      store.close();
+    }
+  });
+
+  test("whose start is not the stored coverage misses", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    try {
+      expect(store.keep({ sessionId: "s1", from: null, to: pos(19) }, "a", null)).toBe("written");
+      expect(store.keep({ sessionId: "s1", from: null, to: pos(29) }, "b", null)).toBe("missed");
+      expect(store.mark({ sessionId: "s1", from: null, to: pos(29) }, "skipped")).toBe("missed");
+      expect(readSessionText(root)?.deltas.length).toBe(1);
+    } finally {
+      store.close();
+    }
   });
 });

@@ -140,6 +140,23 @@ describe("text-job", () => {
     expect(kept?.coverage).toMatchObject([{ session_id: "s1", through_uuid: "u29" }]);
   });
 
+  test("a back-fill continues from a stored coverage row", () => {
+    const root = digestProject({}, temps);
+    const file = digested(root, "s1", pos(19));
+    expect(textJob(root).status).toBe(0);
+    seedMemory(root, [{ title: "b" }], { session: "s1", next: pos(29), transcriptPath: file });
+    expect(textJob(root).status).toBe(0);
+    const kept = readSessionText(root);
+    expect(
+      kept?.deltas.map((d) => [d.source, d.start_uuid, d.end_uuid, String(d.text).length]),
+    ).toEqual([
+      ["backfill", null, "u19", 4613],
+      ["backfill", "u19", "u29", 108],
+    ]);
+    expect(textJob(root).status).toBe(0);
+    expect(readSessionText(root)).toEqual(kept);
+  });
+
   test("it makes no model call", () => {
     const root = digestProject({}, temps);
     digested(root, "s1", pos(29));

@@ -11,6 +11,7 @@ import {
   stretchToFill,
   type Stretch,
   type TextWriter,
+  type Written,
 } from "./text-store.ts";
 import { distill } from "./transcript.ts";
 
@@ -46,10 +47,11 @@ function work(root: string): Item[] | null {
 }
 
 /** Stores the stretch's prose, or marks it unreachable when the transcript does not reach the end of it. */
-function fill(store: TextWriter, { transcriptPath, stretch }: Item): void {
+function fill(store: TextWriter, { transcriptPath, stretch }: Item): Written {
   const d = distill(transcriptPath, stretch.from, Number.MAX_SAFE_INTEGER, stretch.to);
-  if (d.next?.uuid === stretch.to.uuid) store.keep(stretch, d.prose, null);
-  else store.mark(stretch, "unreachable");
+  return d.next?.uuid === stretch.to.uuid
+    ? store.keep(stretch, d.prose, null)
+    : store.mark(stretch, "unreachable");
 }
 
 /** True when a digested session of the project lacks text its transcript can supply; false when either switch is off or a store will not read. */
@@ -79,14 +81,24 @@ export async function run(args: string[]): Promise<number> {
   }
 }
 
-/** Fills at least one item, then none that would start after `budgetMs`; false when any item threw. */
+/** Fills at least one item, then none that would start after `budgetMs`; stops when the switch reads off; false when any item threw or missed. */
 function fillWithin(store: TextWriter, items: Item[], budgetMs: number): boolean {
   const start = Date.now();
   let ok = true;
   for (const [done, item] of items.entries()) {
     if (done > 0 && Date.now() - start >= budgetMs) break;
     try {
-      fill(store, item);
+      switch (fill(store, item)) {
+        case "written":
+          break;
+        case "off":
+          return ok;
+        case "missed":
+          console.error(
+            `crank-mem: session text skipped (${item.stretch.sessionId}: coverage moved)`,
+          );
+          ok = false;
+      }
     } catch (err) {
       console.error(`crank-mem: session text skipped (${errorMessage(err)})`);
       ok = false;

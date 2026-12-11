@@ -62,14 +62,18 @@ type DigestLink = { id: number; createdAt: number };
 
 type Outcome = "kept" | "unreachable" | "skipped" | "purged";
 
+/** What a text write did: `off` when the switch read off inside its transaction, `missed` when coverage no longer stood at the stretch's start. */
+export type Written = "written" | "missed" | "off";
+
 export type TextWriter = {
   /**
-   * Stores the stretch's prose and moves coverage to its end, only while coverage still stands at its start.
-   * A `link` makes the row a `digest` row, none a `backfill` one; an empty text stores no row. Returns whether it wrote.
+   * Stores the stretch's prose and moves coverage to its end, only while the switch reads on and coverage still
+   * stands at the stretch's start. A `link` makes the row a `digest` row, none a `backfill` one; an empty text
+   * stores no row.
    */
-  keep(stretch: Stretch, text: string, link: DigestLink | null): boolean;
-  /** Moves coverage over the stretch without storing text, under the same compare-and-set. Returns whether it wrote. */
-  mark(stretch: Stretch, outcome: "unreachable" | "skipped"): boolean;
+  keep(stretch: Stretch, text: string, link: DigestLink | null): Written;
+  /** Moves coverage over the stretch without storing text, under the same switch read and compare-and-set. */
+  mark(stretch: Stretch, outcome: "unreachable" | "skipped"): Written;
   close(): void;
 };
 
@@ -117,8 +121,10 @@ export function openTextForWrite(root: string, busyMs = 10_000): TextWrite {
     return {
       status: "open",
       store: {
-        keep: (stretch, text, link) => transaction(open, () => keep(open, stretch, text, link)),
-        mark: (stretch, outcome) => transaction(open, () => mark(open, stretch, outcome)),
+        keep: (stretch, text, link) =>
+          transaction(open, () => (sessionTextOn(root) ? keep(open, stretch, text, link) : "off")),
+        mark: (stretch, outcome) =>
+          transaction(open, () => (sessionTextOn(root) ? mark(open, stretch, outcome) : "off")),
         close: () => open.close(),
       },
     };
@@ -167,8 +173,8 @@ function keep(
   { sessionId, from, to }: Stretch,
   text: string,
   link: DigestLink | null,
-): boolean {
-  if (!standsAt(db, sessionId, from)) return false;
+): Written {
+  if (!standsAt(db, sessionId, from)) return "missed";
   const now = Date.now();
   if (text !== "") {
     db.prepare(
@@ -188,17 +194,17 @@ function keep(
     );
   }
   moveCoverage(db, sessionId, to, "kept", now);
-  return true;
+  return "written";
 }
 
 function mark(
   db: sqlite.DatabaseSync,
   { sessionId, from, to }: Stretch,
   outcome: "unreachable" | "skipped",
-): boolean {
-  if (!standsAt(db, sessionId, from)) return false;
+): Written {
+  if (!standsAt(db, sessionId, from)) return "missed";
   moveCoverage(db, sessionId, to, outcome, Date.now());
-  return true;
+  return "written";
 }
 
 /** Where a session's text is accounted through, and what last moved it. */
