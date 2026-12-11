@@ -25,6 +25,7 @@ import {
 import { LOG_FILE } from "../hooks/lib/debug.ts";
 import { isInstalled } from "../hooks/lib/owner.ts";
 import { MEMORY_FILE } from "../hooks/lib/memory.ts";
+import { SESSION_TEXT_FILE } from "../daemon/text-store.ts";
 import { SNAPSHOT_DIR } from "../hooks/lib/store-upkeep.ts";
 import { USAGE_FILE, USAGE_LOCK_FILE, USAGE_ROTATED_FILE } from "../hooks/lib/usage.ts";
 import { IMPORTED_DIR } from "./import-cerebrum.ts";
@@ -237,6 +238,9 @@ function deleteOwnedFiles(crankDir: string): string[] {
     MEMORY_FILE,
     `${MEMORY_FILE}-wal`,
     `${MEMORY_FILE}-shm`,
+    SESSION_TEXT_FILE,
+    `${SESSION_TEXT_FILE}-wal`,
+    `${SESSION_TEXT_FILE}-shm`,
     USAGE_FILE,
     USAGE_ROTATED_FILE,
     USAGE_LOCK_FILE,

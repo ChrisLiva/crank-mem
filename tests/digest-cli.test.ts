@@ -43,7 +43,10 @@ function localConfig(root: string): Record<string, unknown> {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")) : {};
 }
 
-const ON = "crank-mem: digests on. They run on your Claude login through `claude -p`.\n";
+const ON_LINE = "crank-mem: digests on. They run on your Claude login through `claude -p`.\n";
+const ON =
+  ON_LINE +
+  "crank-mem: each digested session's text is kept in .crank/sessions.db, without shell commands or output, file contents, or MCP tool results; `crank-mem session-text off` stops that.\n";
 const OFF = "crank-mem: digests off. Stored memory stays readable.\n";
 const NOT_READY = "crank-mem: warning: search by meaning is not ready; run `crank-mem setup`.\n";
 const USAGE = "Usage: crank-mem digest on|off|resume\n";
@@ -80,6 +83,15 @@ describe("digest on|off", () => {
     expect(localConfig(root)).toEqual(local);
     expect(fs.readFileSync(path.join(root, ".crank/config.json")).equals(shared)).toBe(true);
     expect(fs.readFileSync(db).equals(bytes)).toBe(true);
+  });
+
+  test("digest on with session text off says nothing about it", () => {
+    const root = initedCopy();
+    fs.writeFileSync(path.join(root, ".crank/config.local.json"), '{"session_text": false}');
+    const on = runCli(root, ["digest", "on"], { CRANK_HOME: makeCrankHome() });
+    expect(on.status).toBe(0);
+    expect(on.stdout).toBe(ON_LINE);
+    expect(localConfig(root)).toMatchObject({ digest: true, session_text: false });
   });
 
   test("any other subcommand, or none, prints usage and exits 1 without touching config", () => {

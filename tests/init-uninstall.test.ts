@@ -25,7 +25,14 @@ function plantSnapshot(root: string): string {
   return file;
 }
 
-const STORE_FILES = ["memory.db", "memory.db-wal", "memory.db-shm"];
+const STORE_FILES = [
+  "memory.db",
+  "memory.db-wal",
+  "memory.db-shm",
+  "sessions.db",
+  "sessions.db-wal",
+  "sessions.db-shm",
+];
 
 /** True when git ignores `rel` in `root`. */
 function ignored(root: string, rel: string): boolean {
@@ -150,7 +157,7 @@ describe("init → uninstall round-trip", () => {
     expect(un.stdout).not.toContain(".gitignore");
     for (const name of STORE_FILES)
       expect(fs.existsSync(path.join(bare.root, ".crank", name))).toBe(true);
-    for (const rel of [".crank/debug.log", ".crank/cerebrum-nudge.json"])
+    for (const rel of [".crank/debug.log", ".crank/cerebrum-nudge.json", ".crank/sessions.db"])
       expect(ignored(bare.root, rel)).toBe(true);
   });
 

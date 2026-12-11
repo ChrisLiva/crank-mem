@@ -16,6 +16,7 @@ import {
   git,
   gitCommit,
   makeCrankHome,
+  makeCrankProject,
   readSessionText,
   runCli,
   seedMemory,
@@ -549,5 +550,43 @@ describe("session-text", () => {
       expect(run.status).toBe(1);
       expect(run.stderr).toContain("Usage: crank-mem session-text on|off|purge [--yes]");
     }
+  });
+});
+
+describe("upgrade", () => {
+  const ANNOUNCED = "crank-mem: session text on:";
+
+  test("announces session text once for a project with digests on", () => {
+    const root = digestProject({}, temps);
+    const first = runCli(root, ["upgrade"]);
+    expect(first.status).toBe(0);
+    expect(first.stdout).toContain(
+      `${ANNOUNCED} the text of digested sessions is now kept in .crank/sessions.db, starting with those whose transcripts remain; \`crank-mem session-text off\` stops that.\n`,
+    );
+    expect(fs.existsSync(sessionsFile(root))).toBe(true);
+    expect(readSessionText(root)).toEqual({ deltas: [], coverage: [] });
+    expect(runCli(root, ["upgrade"]).stdout).not.toContain(ANNOUNCED);
+  });
+
+  test("says nothing and creates no file with digests off", () => {
+    const root = makeCrankProject();
+    temps.push(root);
+    for (let i = 0; i < 2; i++) {
+      const run = runCli(root, ["upgrade"]);
+      expect(run.status).toBe(0);
+      expect(run.stdout).not.toContain(ANNOUNCED);
+    }
+    expect(fs.existsSync(sessionsFile(root))).toBe(false);
+  });
+
+  test("says nothing and creates no file with session text off", () => {
+    const root = digestProject({}, temps);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    for (let i = 0; i < 2; i++) {
+      const run = runCli(root, ["upgrade"]);
+      expect(run.status).toBe(0);
+      expect(run.stdout).not.toContain(ANNOUNCED);
+    }
+    expect(fs.existsSync(sessionsFile(root))).toBe(false);
   });
 });

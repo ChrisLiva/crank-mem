@@ -19,7 +19,7 @@ import { transaction } from "../hooks/lib/transaction.ts";
 // compare-and-set against the position the writer started from, so a stretch is never stored twice and
 // coverage never skips a gap.
 
-const SESSION_TEXT_FILE = "sessions.db";
+export const SESSION_TEXT_FILE = "sessions.db";
 const SCHEMA_VERSION = 1;
 /** How long a write waits on another process holding `sessions.db`. */
 export const TEXT_BUSY_MS = 10_000;

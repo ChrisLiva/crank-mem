@@ -29,6 +29,10 @@ import { migrateStore } from "../hooks/lib/memory.ts";
 import { projectName } from "../hooks/lib/owner.ts";
 import { registeredRoots } from "../hooks/lib/registry.ts";
 import { scanCompleteLine, startParsing, writeFileFacts } from "./scan.ts";
+import { ensureDaemon } from "../hooks/lib/spool.ts";
+import { readStopState } from "../hooks/lib/user-state.ts";
+import { textDue } from "../daemon/text-fill.ts";
+import { openTextForWrite, sessionTextOn, sessionTextPath } from "../daemon/text-store.ts";
 
 // Non-interactive. Once per run it installs the tool's packages and, in a
 // clone, rebuilds a dashboard not built for this version. `--all` repairs every
@@ -119,7 +123,30 @@ export async function repairProject(
   if (result === null) return "busy";
   refreshCodeFacts(root, crankDir);
   removeRetiredFiles(crankDir);
+  sessionTextStep(root, crankDir);
   return result;
+}
+
+/**
+ * For a project with digests and session text on, says once that session text is kept, by creating the
+ * empty `sessions.db` the line is printed for, and starts the daemon when digested sessions lack their
+ * text. A throw costs only this step.
+ */
+function sessionTextStep(root: string, crankDir: string): void {
+  try {
+    const config = loadConfig(crankDir);
+    if (!config.digest || !sessionTextOn(root)) return;
+    if (!fs.existsSync(sessionTextPath(root))) {
+      console.log(
+        "crank-mem: session text on: the text of digested sessions is now kept in .crank/sessions.db, starting with those whose transcripts remain; `crank-mem session-text off` stops that.",
+      );
+      const opened = openTextForWrite(root);
+      if (opened.status === "open") opened.store.close();
+    }
+    if (readStopState() === null && textDue(root)) ensureDaemon(config);
+  } catch (err) {
+    console.error(`crank-mem: session text check skipped (${errorMessage(err)})`);
+  }
 }
 
 /**
