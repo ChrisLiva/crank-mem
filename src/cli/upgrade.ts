@@ -33,7 +33,6 @@ import { scanCompleteLine, startParsing, writeFileFacts } from "./scan.ts";
 import { ensureDaemon } from "../hooks/lib/spool.ts";
 import { readStopState } from "../hooks/lib/user-state.ts";
 import { textDue } from "../daemon/text-fill.ts";
-import { sessionTextOn } from "../daemon/text-store.ts";
 import { announceSessionText } from "./session-text.ts";
 
 // Non-interactive. Once per run it installs the tool's packages and, in a
@@ -138,7 +137,7 @@ export async function repairProject(
 function sessionTextStep(root: string, crankDir: string): void {
   try {
     const config = loadConfig(crankDir);
-    if (!config.digest || !sessionTextOn(root)) return;
+    if (!config.digest) return;
     if (!sessionTextAnnounced(storeDir(root))) announceSessionText(root, "upgrade");
     if (readStopState() === null && textDue(root)) ensureDaemon(config);
   } catch (err) {

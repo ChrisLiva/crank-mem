@@ -135,7 +135,8 @@ export function loadConfig(crankDir: string): CrankConfig {
   const localFile = path.join(crankDir, LOCAL_CONFIG_FILE);
   const local = readJsonObject(localFile);
   config.digest = local?.digest === true;
-  config.session_text = local === null ? !fs.existsSync(localFile) : local.session_text !== false;
+  config.session_text =
+    local === null ? localConfigProblem(crankDir) === null : local.session_text !== false;
   const raw = readJsonObject(path.join(crankDir, CONFIG_FILE));
   if (raw !== null) loadShared(config, raw);
   if (typeof local?.clone_root === "string") config.clone_root = local.clone_root;
