@@ -28,6 +28,7 @@ import { readStoreSync } from "../hooks/lib/memory.ts";
 import { installedStores } from "../hooks/lib/registry.ts";
 import {
   DAEMON_FILE,
+  UNATTENDED_ENV,
   daemonAlive,
   deleteEntry,
   deleteParked,
@@ -345,7 +346,11 @@ class Daemon {
 
   /** Runs `<root>/bin/crank-mem ...argv` as the daemon's one job; `onEnd` gets its exit code, null when it could not start. */
   private startChild(root: string, argv: string[], onEnd: (code: number | null) => void): void {
-    const child = spawn(path.join(root, "bin", "crank-mem"), argv, { cwd: root, stdio: "ignore" });
+    const child = spawn(path.join(root, "bin", "crank-mem"), argv, {
+      cwd: root,
+      stdio: "ignore",
+      env: { ...process.env, [UNATTENDED_ENV]: "1" },
+    });
     this.job = new Promise<void>((resolve) => {
       let ended = false;
       const done = (code: number | null) => {

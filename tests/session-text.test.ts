@@ -570,17 +570,79 @@ describe("session-text", () => {
 
 describe("upgrade", () => {
   const ANNOUNCED = "crank-mem: session text on:";
+  const KEPT =
+    "It keeps your messages and answers, the agents' replies and web research, the paths of files they read or change, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
+  const LINE = `${ANNOUNCED} each digested session's conversation is kept in .crank/sessions.db, and sessions digested earlier are added from their transcripts while those remain. ${KEPT}\n`;
+  const CANNOT_OPEN = (status: string) =>
+    `crank-mem: session text on, but .crank/sessions.db cannot be opened (${status}), so no session text is kept until it can; \`crank-mem session-text purge --yes\` replaces a damaged file. ${KEPT}\n`;
+
+  const ok = () => ({ lines: okStream(SAMPLE_DIGEST) });
+
+  /** Runs `upgrade` twice: the announcement and its marker the first time, no announcement the second. */
+  function announcesOnce(root: string): void {
+    const first = runCli(root, ["upgrade"]);
+    expect(first.status).toBe(0);
+    expect(first.stdout).toContain(LINE);
+    expect(readLocal(root).session_text_announced).toBe(true);
+    const second = runCli(root, ["upgrade"]);
+    expect(second.status).toBe(0);
+    expect(second.stdout).not.toContain(ANNOUNCED);
+  }
 
   test("announces session text once for a project with digests on", () => {
     const root = digestProject({}, temps);
+    announcesOnce(root);
+    expect(fs.existsSync(sessionsFile(root))).toBe(true);
+  });
+
+  test("announces once even after a digest has stored text", () => {
+    const root = digestProject({}, temps);
+    journey(root, [ok()]);
+    expect(readSessionText(root)?.deltas.length).toBe(1);
+    announcesOnce(root);
+  });
+
+  test("announces once even after a back-fill has stored text", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(textJob(root).status).toBe(0);
+    expect(readSessionText(root)?.deltas.length).toBe(1);
+    announcesOnce(root);
+  });
+
+  test("says nothing once the marker is set", () => {
+    const root = digestProject({}, temps);
+    fs.writeFileSync(
+      localConfig(root),
+      JSON.stringify({ ...readLocal(root), session_text_announced: true }),
+    );
+    const run = runCli(root, ["upgrade"]);
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toContain(ANNOUNCED);
+    expect(run.stderr).not.toContain("session text");
+  });
+
+  test("a sessions.db that cannot be opened is reported once and never called kept", () => {
+    const root = digestProject({}, temps);
+    fs.symlinkSync(path.join(tempDir("crank-text-"), "gone", "sessions.db"), sessionsFile(root));
     const first = runCli(root, ["upgrade"]);
     expect(first.status).toBe(0);
-    expect(first.stdout).toContain(
-      `${ANNOUNCED} the text of digested sessions is now kept in .crank/sessions.db, starting with those whose transcripts remain; \`crank-mem session-text off\` stops that.\n`,
-    );
-    expect(fs.existsSync(sessionsFile(root))).toBe(true);
-    expect(readSessionText(root)).toEqual({ deltas: [], coverage: [] });
-    expect(runCli(root, ["upgrade"]).stdout).not.toContain(ANNOUNCED);
+    expect(first.stdout).not.toContain(ANNOUNCED);
+    expect(first.stderr).toContain(CANNOT_OPEN("unreadable"));
+    expect(readLocal(root).session_text_announced).toBe(true);
+    const second = runCli(root, ["upgrade"]);
+    expect(second.status).toBe(0);
+    expect(second.stdout).not.toContain(ANNOUNCED);
+    expect(second.stderr).not.toContain("cannot be opened");
+  });
+
+  test("an upgrade the daemon runs does not count as telling the user", () => {
+    const root = digestProject({}, temps);
+    const unattended = runCli(root, ["upgrade"], { CRANK_UNATTENDED: "1" });
+    expect(unattended.status).toBe(0);
+    expect(unattended.stdout).not.toContain(ANNOUNCED);
+    expect(readLocal(root).session_text_announced).toBeUndefined();
+    expect(runCli(root, ["upgrade"]).stdout).toContain(LINE);
   });
 
   test("says nothing and creates no file with digests off", () => {
@@ -592,6 +654,9 @@ describe("upgrade", () => {
       expect(run.stdout).not.toContain(ANNOUNCED);
     }
     expect(fs.existsSync(sessionsFile(root))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(localConfig(root), "utf8")).session_text_announced).toBe(
+      undefined,
+    );
   });
 
   test("says nothing and creates no file with session text off", () => {
@@ -603,5 +668,6 @@ describe("upgrade", () => {
       expect(run.stdout).not.toContain(ANNOUNCED);
     }
     expect(fs.existsSync(sessionsFile(root))).toBe(false);
+    expect(readLocal(root).session_text_announced).toBeUndefined();
   });
 });

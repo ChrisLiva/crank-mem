@@ -44,9 +44,11 @@ function localConfig(root: string): Record<string, unknown> {
 }
 
 const ON_LINE = "crank-mem: digests on. They run on your Claude login through `claude -p`.\n";
+const KEPT =
+  "It keeps your messages and answers, the agents' replies and web research, the paths of files they read or change, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
 const ON =
   ON_LINE +
-  "crank-mem: each digested session's text is kept in .crank/sessions.db, without shell commands or output, file contents, or MCP tool results; `crank-mem session-text off` stops that.\n";
+  `crank-mem: each digested session's conversation is kept in .crank/sessions.db. ${KEPT}\n`;
 const OFF = "crank-mem: digests off. Stored memory stays readable.\n";
 const NOT_READY = "crank-mem: warning: search by meaning is not ready; run `crank-mem setup`.\n";
 const BROKEN = '{"digest": true, "clone_root": "/somewhere", ';
@@ -63,12 +65,12 @@ describe("digest on|off", () => {
     expect(on.status).toBe(0);
     expect(on.stdout).toBe(ON);
     expect(on.stderr).toBe(NOT_READY);
-    expect(localConfig(root)).toEqual({ ...local, digest: true });
+    expect(localConfig(root)).toEqual({ ...local, digest: true, session_text_announced: true });
     expect(fs.readFileSync(path.join(root, ".crank/config.json")).equals(shared)).toBe(true);
     const off = runCli(root, ["digest", "off"]);
     expect(off.status).toBe(0);
     expect(off.stdout).toBe(OFF);
-    expect(localConfig(root)).toEqual(local);
+    expect(localConfig(root)).toEqual({ ...local, session_text_announced: true });
     expect(fs.readFileSync(path.join(root, ".crank/config.json")).equals(shared)).toBe(true);
 
     // From a subdirectory the same flip lands at the project root and leaves the store alone.
@@ -78,10 +80,10 @@ describe("digest on|off", () => {
     const bytes = Buffer.from([0, 1, 2, 0xff, 0xfe, 0x53, 0x51, 0x4c]);
     fs.writeFileSync(db, bytes);
     expect(runCli(sub, ["digest", "on"]).stdout).toBe(ON);
-    expect(localConfig(root)).toEqual({ ...local, digest: true });
+    expect(localConfig(root)).toEqual({ ...local, digest: true, session_text_announced: true });
     expect(fs.existsSync(path.join(sub, ".crank"))).toBe(false);
     expect(runCli(sub, ["digest", "off"]).stdout).toBe(OFF);
-    expect(localConfig(root)).toEqual(local);
+    expect(localConfig(root)).toEqual({ ...local, session_text_announced: true });
     expect(fs.readFileSync(path.join(root, ".crank/config.json")).equals(shared)).toBe(true);
     expect(fs.readFileSync(db).equals(bytes)).toBe(true);
   });
@@ -93,6 +95,17 @@ describe("digest on|off", () => {
     expect(on.status).toBe(0);
     expect(on.stdout).toBe(ON_LINE);
     expect(localConfig(root)).toMatchObject({ digest: true, session_text: false });
+    expect(localConfig(root).session_text_announced).toBeUndefined();
+    expect(fs.existsSync(path.join(root, ".crank/sessions.db"))).toBe(false);
+  });
+
+  test("digest on records the announcement, so a later upgrade does not repeat it", () => {
+    const root = initedCopy();
+    const env = { CRANK_HOME: makeCrankHome() };
+    expect(runCli(root, ["digest", "on"], env).stdout).toContain("conversation is kept in");
+    const upgrade = runCli(root, ["upgrade"], env);
+    expect(upgrade.status).toBe(0);
+    expect(upgrade.stdout).not.toContain("crank-mem: session text on:");
   });
 
   test("digest on and off refuse a config.local.json that does not parse, and change nothing", () => {

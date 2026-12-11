@@ -29,6 +29,9 @@ export type SpoolEntry = {
 };
 export type SpoolItem = { stem: string; entry: SpoolEntry };
 
+/** Set by the daemon in every child it starts, whose output nobody reads. */
+export const UNATTENDED_ENV = "CRANK_UNATTENDED";
+
 export const DAEMON_FILE = "daemon.json";
 /** A heartbeat older than this means the daemon is gone; it heartbeats once a sweep. */
 const HEARTBEAT_MAX_MS = 90_000;

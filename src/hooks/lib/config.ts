@@ -243,6 +243,21 @@ function writeLocal(crankDir: string, edit: (local: Obj) => void): void {
   else fs.rmSync(localFile, { force: true });
 }
 
+const ANNOUNCED_KEY = "session_text_announced";
+
+/** The user was told session text is kept: config.local.json's `session_text_announced` is true. */
+export function sessionTextAnnounced(crankDir: string): boolean {
+  return readJsonObject(path.join(crankDir, LOCAL_CONFIG_FILE))?.[ANNOUNCED_KEY] === true;
+}
+
+/** Records in config.local.json alone that the user was told; writes nothing when it is already recorded. */
+export function markSessionTextAnnounced(crankDir: string): void {
+  if (sessionTextAnnounced(crankDir)) return;
+  writeLocal(crankDir, (local) => {
+    local[ANNOUNCED_KEY] = true;
+  });
+}
+
 /** Sets session text's switch in config.local.json alone, leaving config.json and the file's other keys as they are. */
 export function setSessionText(crankDir: string, on: boolean): void {
   writeLocal(crankDir, (local) => {

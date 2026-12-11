@@ -22,17 +22,19 @@ import {
   loadConfig,
   readJsonObject,
   saveConfig,
+  sessionTextAnnounced,
 } from "../hooks/lib/config.ts";
 import { CLI_LOCK_BUDGET_MS, withLock } from "../hooks/lib/lock.ts";
 import { computeProjectId } from "../hooks/lib/identity.ts";
 import { migrateStore } from "../hooks/lib/memory.ts";
-import { projectName } from "../hooks/lib/owner.ts";
+import { projectName, storeDir } from "../hooks/lib/owner.ts";
 import { registeredRoots } from "../hooks/lib/registry.ts";
 import { scanCompleteLine, startParsing, writeFileFacts } from "./scan.ts";
 import { ensureDaemon } from "../hooks/lib/spool.ts";
 import { readStopState } from "../hooks/lib/user-state.ts";
 import { textDue } from "../daemon/text-fill.ts";
-import { openTextForWrite, sessionTextOn, sessionTextPath } from "../daemon/text-store.ts";
+import { sessionTextOn } from "../daemon/text-store.ts";
+import { announceSessionText } from "./session-text.ts";
 
 // Non-interactive. Once per run it installs the tool's packages and, in a
 // clone, rebuilds a dashboard not built for this version. `--all` repairs every
@@ -129,21 +131,14 @@ export async function repairProject(
 }
 
 /**
- * For a project with digests and session text on, says once that session text is kept, by creating the
- * empty `sessions.db` the line is printed for, and starts the daemon when digested sessions lack their
- * text. A throw costs only this step.
+ * For a project with digests and session text on, says once through the stored marker that session text is
+ * kept, and starts the daemon when digested sessions lack their text. A throw costs only this step.
  */
 function sessionTextStep(root: string, crankDir: string): void {
   try {
     const config = loadConfig(crankDir);
     if (!config.digest || !sessionTextOn(root)) return;
-    if (!fs.existsSync(sessionTextPath(root))) {
-      console.log(
-        "crank-mem: session text on: the text of digested sessions is now kept in .crank/sessions.db, starting with those whose transcripts remain; `crank-mem session-text off` stops that.",
-      );
-      const opened = openTextForWrite(root);
-      if (opened.status === "open") opened.store.close();
-    }
+    if (!sessionTextAnnounced(storeDir(root))) announceSessionText(root, "upgrade");
     if (readStopState() === null && textDue(root)) ensureDaemon(config);
   } catch (err) {
     console.error(`crank-mem: session text check skipped (${errorMessage(err)})`);

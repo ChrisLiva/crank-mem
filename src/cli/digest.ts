@@ -7,10 +7,10 @@ import { ensureDaemon, queueTranscript, transcriptStem } from "../hooks/lib/spoo
 import { clearStopState, readStopState } from "../hooks/lib/user-state.ts";
 import { COMMANDS } from "./commands.ts";
 import { brokenLocalConfig, openNearestProject } from "./project.ts";
+import { announceSessionText } from "./session-text.ts";
 import { toolRoot } from "./version.ts";
 import { printUpdateNotice } from "./updates.ts";
 import { embedderReady } from "../daemon/embedder.ts";
-import { sessionTextOn } from "../daemon/text-store.ts";
 
 /** How far back `digest on` looks for sessions that ran before it. */
 const EARLIER_DAYS = 7;
@@ -41,11 +41,7 @@ export async function run(args: string[]): Promise<number> {
 /** After the config says on: say so, queue the sessions that ran before it, and start the daemon for them. */
 export async function digestsTurnedOn(root: string): Promise<void> {
   console.log("crank-mem: digests on. They run on your Claude login through `claude -p`.");
-  if (sessionTextOn(root)) {
-    console.log(
-      "crank-mem: each digested session's text is kept in .crank/sessions.db, without shell commands or output, file contents, or MCP tool results; `crank-mem session-text off` stops that.",
-    );
-  }
+  announceSessionText(root, "digest");
   const queued = queueEarlierSessions(root);
   if (queued > 0) {
     const sessions = queued === 1 ? "session" : "sessions";

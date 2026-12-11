@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
-import { setSessionText } from "../hooks/lib/config.ts";
+import { errorMessage, markSessionTextAnnounced, setSessionText } from "../hooks/lib/config.ts";
+import { UNATTENDED_ENV } from "../hooks/lib/spool.ts";
 import { openStoreForWrite, type Memory, type OwnSession } from "../hooks/lib/memory.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import {
@@ -176,4 +177,34 @@ function compacted(root: string, sessions: number, compact: () => void): number 
       "crank-mem: sessions digested from now on keep their text; `crank-mem session-text off` stops that.",
     );
   return 0;
+}
+
+const KEPT =
+  "It keeps your messages and answers, the agents' replies and web research, the paths of files they read or change, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
+
+const ANNOUNCEMENT = {
+  digest: `crank-mem: each digested session's conversation is kept in .crank/sessions.db. ${KEPT}`,
+  upgrade: `crank-mem: session text on: each digested session's conversation is kept in .crank/sessions.db, and sessions digested earlier are added from their transcripts while those remain. ${KEPT}`,
+};
+
+/**
+ * Tells the user session text is kept, then records that in config.local.json: the line when the store opens,
+ * a failure line when it cannot. Silent when the daemon runs the command, since nobody reads its output, and
+ * when text is off; a throw costs only this step.
+ */
+export function announceSessionText(root: string, kind: keyof typeof ANNOUNCEMENT): void {
+  if (process.env[UNATTENDED_ENV]) return;
+  try {
+    if (!sessionTextOn(root)) return;
+    const opened = openTextForWrite(root);
+    if (opened.status === "open") opened.store.close();
+    if (opened.status === "open" || opened.status === "busy") console.log(ANNOUNCEMENT[kind]);
+    else
+      console.error(
+        `crank-mem: session text on, but .crank/sessions.db cannot be opened (${opened.status}), so no session text is kept until it can; \`crank-mem session-text purge --yes\` replaces a damaged file. ${KEPT}`,
+      );
+    markSessionTextAnnounced(storeDir(root));
+  } catch (err) {
+    console.error(`crank-mem: session text check skipped (${errorMessage(err)})`);
+  }
 }

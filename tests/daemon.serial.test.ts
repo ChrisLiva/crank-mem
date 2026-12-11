@@ -824,9 +824,15 @@ describe("daemon auto-update", () => {
       file,
       JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), vendored_version: "0.9.0" }),
     );
+    const localFile = path.join(a.P, ".crank/config.local.json");
+    const local = JSON.parse(fs.readFileSync(localFile, "utf8"));
+    expect(local.session_text_announced).toBe(true);
+    delete local.session_text_announced;
+    fs.writeFileSync(localFile, JSON.stringify(local));
     const d = daemon(["--sweep-ms", "50", "--idle-ms", "500"], a, path.join(a.home, "current"));
     expect(await within(d.exited, 20_000)).toBe(0);
     expect(vendored(a.P)).toBe("1.0.0");
+    expect(JSON.parse(fs.readFileSync(localFile, "utf8")).session_text_announced).toBeUndefined();
   }, 30_000);
 
   test("a registered root without .crank/config.json never counts as lagging", async () => {
