@@ -644,6 +644,81 @@ describe("session-text", () => {
     ]);
   });
 
+  /** Runs `act` with the transcript unreadable, restoring its mode whatever happens. */
+  function whileUnreadable<T>(file: string, act: () => T): T {
+    const mode = fs.statSync(file).mode & 0o777;
+    fs.chmodSync(file, 0o000);
+    try {
+      return act();
+    } finally {
+      fs.chmodSync(file, mode);
+    }
+  }
+
+  test("purge covers a session whose transcript cannot be read, so the back-fill never stores what it purged", () => {
+    const root = digestProject({}, temps);
+    const file = digested(root, "s1", pos(19));
+    expect(textJob(root).status).toBe(0);
+    seedMemory(root, [{ title: "b" }], { session: "s1", next: pos(29), transcriptPath: file });
+    expect(whileUnreadable(file, () => sessionTextCli(root, "purge", "--yes").status)).toBe(0);
+    expect(textJob(root).status).toBe(0);
+    const purged = readSessionText(root);
+    expect(purged?.deltas).toEqual([]);
+    expect(purged?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "u29", outcome: "purged" },
+    ]);
+  });
+
+  test("on covers a session digested while text was off and its transcript cannot be read", () => {
+    const root = digestProject({}, temps);
+    const file = digested(root, "s1", pos(19));
+    expect(textJob(root).status).toBe(0);
+    const stored = readSessionText(root)?.deltas;
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    seedMemory(root, [{ title: "b" }], { session: "s1", next: pos(29), transcriptPath: file });
+    expect(whileUnreadable(file, () => sessionTextCli(root, "on").status)).toBe(0);
+    expect(textJob(root).status).toBe(0);
+    const marked = readSessionText(root);
+    expect(marked?.deltas).toEqual(stored);
+    expect(marked?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "u29", outcome: "skipped" },
+    ]);
+  });
+
+  for (const [sub, outcome] of [
+    ["purge", "purged"],
+    ["on", "skipped"],
+  ] as const) {
+    test(`${sub} covers a session whose transcript lacks the digested position, which the transcript holds later`, () => {
+      const root = digestProject({}, temps);
+      const file = orderedTranscript();
+      digested(root, "s1", at("a2", "02"), file);
+      expect(textJob(root).status).toBe(0);
+      if (sub === "on") expect(sessionTextCli(root, "off").status).toBe(0);
+      seedMemory(root, [{ title: "b" }], {
+        session: "s1",
+        next: at("a4", "03"),
+        transcriptPath: file,
+      });
+      const args = sub === "purge" ? ["purge", "--yes"] : ["on"];
+      expect(sessionTextCli(root, ...args).status).toBe(0);
+      const stored = readSessionText(root)?.deltas;
+      fs.appendFileSync(
+        file,
+        JSON.stringify({
+          type: "user",
+          uuid: "a4",
+          timestamp: "2026-01-02T03:04:03.000Z",
+          message: { role: "user", content: "fourth" },
+        }) + "\n",
+      );
+      expect(textJob(root).status).toBe(0);
+      const covered = readSessionText(root);
+      expect(covered?.deltas).toEqual(stored);
+      expect(covered?.coverage).toMatchObject([{ session_id: "s1", through_uuid: "a4", outcome }]);
+    });
+  }
+
   test("purge never deletes a store another process holds", () => {
     const root = digestProject({}, temps);
     digested(root, "s1", pos(29));

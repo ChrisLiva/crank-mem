@@ -215,7 +215,7 @@ describe("turnOn", () => {
     }
   });
 
-  test("moves a session with coverage only when its transcript puts the position after it", () => {
+  test("moves a session with coverage unless its transcript puts the position before it", () => {
     const root = storeRoot();
     const store = writer(root);
     const transcript = path.join(root, "t.jsonl");
@@ -250,11 +250,11 @@ describe("turnOn", () => {
             own("unread", "a2", path.join(root, "gone.jsonl")),
           ]),
         ),
-      ).toBe(1);
+      ).toBe(2);
       expect(readSessionText(root)?.coverage).toMatchObject([
         { session_id: "earlier", through_uuid: "a2", outcome: "skipped" },
         { session_id: "later", through_uuid: "a3", outcome: "kept" },
-        { session_id: "unread", through_uuid: "a1", outcome: "kept" },
+        { session_id: "unread", through_uuid: "a2", outcome: "skipped" },
       ]);
     } finally {
       store.close();

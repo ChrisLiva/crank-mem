@@ -299,17 +299,17 @@ export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
   }
 }
 
-/** True when coverage may move to the stretch's end: there is none yet, or the transcript puts the end after it. */
+/** True when coverage may move to the stretch's end: there is none yet, or the transcript does not put the end before it; a transcript that cannot be read or lacks the end counts as behind. */
 function behindInRecords(file: string, { from, to }: Stretch): boolean {
   if (from === null) return true;
   try {
-    return placeOf(file, from, to) === "after";
+    return placeOf(file, from, to) !== "before";
   } catch {
-    return false;
+    return true;
   }
 }
 
-/** Moves coverage over every session behind its position, under the caller's transaction and no compare-and-set; a session with coverage moves only when its transcript puts the position after the coverage. Returns the count moved. */
+/** Moves coverage over every session behind its position, under the caller's transaction and no compare-and-set; a session with coverage moves unless its transcript puts the position before the coverage. Returns the count moved. */
 function moveBehind(
   db: sqlite.DatabaseSync,
   sessions: OwnSession[],
