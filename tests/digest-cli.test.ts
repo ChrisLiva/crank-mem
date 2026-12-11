@@ -45,7 +45,7 @@ function localConfig(root: string): Record<string, unknown> {
 
 const ON_LINE = "crank-mem: digests on. They run on your Claude login through `claude -p`.\n";
 const KEPT =
-  "It keeps your messages and answers, the agents' replies and web research, the paths of files they read or change, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
+  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
 const ON =
   ON_LINE +
   `crank-mem: each digested session's conversation is kept in .crank/sessions.db. ${KEPT}\n`;

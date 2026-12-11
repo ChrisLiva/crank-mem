@@ -289,11 +289,12 @@ describe("text-job", () => {
   });
 });
 
+const KEPT =
+  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
 const MARKER = "The planner already returns a change list";
 const OFF_LINE =
   "crank-mem: session text off. Stored text stays until `crank-mem session-text purge` deletes it.\n";
-const ON_LINE =
-  "crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not.\n";
+const ON_LINE = `crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not. ${KEPT}\n`;
 
 const sessionTextCli = (root: string, ...args: string[]) => runCli(root, ["session-text", ...args]);
 const sessionsFile = (root: string) => path.join(root, CRANK_DIR, "sessions.db");
@@ -395,7 +396,7 @@ describe("session-text", () => {
     expect(sessionTextCli(root, "off").status).toBe(0);
     const on = sessionTextCli(root, "on");
     expect(on).toMatchObject({ status: 0, stdout: ON_LINE });
-    expect(readLocal(root)).toEqual({ digest: true });
+    expect(readLocal(root)).toEqual({ digest: true, session_text_announced: true });
     const marked = readSessionText(root);
     expect(marked?.deltas).toEqual([]);
     expect(marked?.coverage).toMatchObject([
@@ -533,7 +534,7 @@ describe("session-text", () => {
       hold.release();
     }
     expect(await exited).toBe(0);
-    expect(readLocal(root)).toEqual({ digest: true });
+    expect(readLocal(root)).toEqual({ digest: true, session_text_announced: true });
   }, 20_000);
 
   test("on with digests off says no text is kept until digests are on", () => {
@@ -546,6 +547,21 @@ describe("session-text", () => {
         "crank-mem: session text on. Digests are off here, so no text is kept until `crank-mem digest on`.\n",
       stderr: "",
     });
+  });
+
+  test("on after off says what is kept and records it, so the next upgrade is silent", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    const early = runCli(root, ["upgrade"]);
+    expect(early.status).toBe(0);
+    expect(early.stdout).not.toContain("crank-mem: session text on:");
+    expect(sessionTextCli(root, "on")).toMatchObject({ status: 0, stdout: ON_LINE, stderr: "" });
+    expect(readLocal(root).session_text_announced).toBe(true);
+    const later = runCli(root, ["upgrade"]);
+    expect(later.status).toBe(0);
+    expect(later.stdout).not.toContain("session text");
+    expect(later.stderr).not.toContain("session text");
   });
 
   test("on waits for a digest append holding memory.db, then marks the position that digest reached", async () => {
@@ -584,7 +600,7 @@ describe("session-text", () => {
       digestWriter.close();
     }
     expect(await exited).toBe(0);
-    expect(readLocal(root)).toEqual({ digest: true });
+    expect(readLocal(root)).toEqual({ digest: true, session_text_announced: true });
     expect(readSessionText(root)?.coverage).toMatchObject([
       { session_id: "s1", through_uuid: "u29", outcome: "skipped" },
     ]);
@@ -807,11 +823,11 @@ describe("session-text", () => {
 
 describe("upgrade", () => {
   const ANNOUNCED = "crank-mem: session text on:";
-  const KEPT =
-    "It keeps your messages and answers, the agents' replies and web research, the paths of files they read or change, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
   const LINE = `${ANNOUNCED} each digested session's conversation is kept in .crank/sessions.db, and sessions digested earlier are added from their transcripts while those remain. ${KEPT}\n`;
-  const CANNOT_OPEN = (status: string) =>
-    `crank-mem: session text on, but .crank/sessions.db cannot be opened (${status}), so no session text is kept until it can; \`crank-mem session-text purge --yes\` replaces a damaged file. ${KEPT}\n`;
+  const CANNOT_OPEN = (status: "damaged" | "unreadable" | "newer") =>
+    status === "damaged"
+      ? `crank-mem: session text on, but .crank/sessions.db cannot be opened (damaged), so no session text is kept until it can; \`crank-mem session-text purge --yes\` replaces it. ${KEPT}\n`
+      : `crank-mem: session text on, but .crank/sessions.db cannot be opened (${status}), so no session text is kept until it can. ${KEPT}\n`;
 
   const ok = () => ({ lines: okStream(SAMPLE_DIGEST) });
 
@@ -872,6 +888,24 @@ describe("upgrade", () => {
     expect(second.stdout).not.toContain(ANNOUNCED);
     expect(second.stderr).not.toContain("cannot be opened");
   });
+
+  for (const status of ["damaged", "newer"] as const) {
+    test(`a ${status} sessions.db is reported with its status, and purge advice only when damaged`, () => {
+      const root = digestProject({}, temps);
+      if (status === "damaged") fs.writeFileSync(sessionsFile(root), "not a database".repeat(100));
+      else {
+        const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+        const db = new mod.DatabaseSync(sessionsFile(root));
+        db.exec("PRAGMA user_version = 99");
+        db.close();
+      }
+      const run = runCli(root, ["upgrade"]);
+      expect(run.status).toBe(0);
+      expect(run.stdout).not.toContain(ANNOUNCED);
+      expect(run.stderr).toContain(CANNOT_OPEN(status));
+      expect(run.stderr.includes("purge --yes")).toBe(status === "damaged");
+    });
+  }
 
   test("an upgrade the daemon runs does not count as telling the user", () => {
     const root = digestProject({}, temps);

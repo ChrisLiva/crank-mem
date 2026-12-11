@@ -120,11 +120,16 @@ function turnOn(root: string, busyMs: number): number {
   } finally {
     memory.memory.close();
   }
+  if (!loadConfig(path.join(root, CRANK_DIR)).digest) {
+    console.log(
+      "crank-mem: session text on. Digests are off here, so no text is kept until `crank-mem digest on`.",
+    );
+    return 0;
+  }
   console.log(
-    loadConfig(path.join(root, CRANK_DIR)).digest
-      ? "crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not."
-      : "crank-mem: session text on. Digests are off here, so no text is kept until `crank-mem digest on`.",
+    `crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not. ${KEPT}`,
   );
+  recordAnnounced(root);
   return 0;
 }
 
@@ -195,12 +200,29 @@ function compacted(root: string, sessions: number, compact: () => void): number 
 }
 
 const KEPT =
-  "It keeps your messages and answers, the agents' replies and web research, the paths of files they read or change, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
+  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
 
 const ANNOUNCEMENT = {
   digest: `crank-mem: each digested session's conversation is kept in .crank/sessions.db. ${KEPT}`,
   upgrade: `crank-mem: session text on: each digested session's conversation is kept in .crank/sessions.db, and sessions digested earlier are added from their transcripts while those remain. ${KEPT}`,
 };
+
+/** Records in config.local.json that the user was told; a throw costs only this step. */
+function recordAnnounced(root: string): void {
+  try {
+    markSessionTextAnnounced(storeDir(root));
+  } catch (err) {
+    console.error(`crank-mem: session text check skipped (${errorMessage(err)})`);
+  }
+}
+
+/** What to say when `sessions.db` cannot be opened; only a damaged file is one `purge` replaces. */
+function cannotOpen(status: "newer" | "damaged" | "unreadable"): string {
+  const stem = `crank-mem: session text on, but .crank/sessions.db cannot be opened (${status}), so no session text is kept until it can`;
+  return status === "damaged"
+    ? `${stem}; \`crank-mem session-text purge --yes\` replaces it. ${KEPT}`
+    : `${stem}. ${KEPT}`;
+}
 
 /**
  * Tells the user session text is kept, then records that in config.local.json: the line when the store opens,
@@ -214,10 +236,7 @@ export function announceSessionText(root: string, kind: keyof typeof ANNOUNCEMEN
     const opened = openTextForWrite(root);
     if (opened.status === "open") opened.store.close();
     if (opened.status === "open" || opened.status === "busy") console.log(ANNOUNCEMENT[kind]);
-    else
-      console.error(
-        `crank-mem: session text on, but .crank/sessions.db cannot be opened (${opened.status}), so no session text is kept until it can; \`crank-mem session-text purge --yes\` replaces a damaged file. ${KEPT}`,
-      );
+    else console.error(cannotOpen(opened.status));
     markSessionTextAnnounced(storeDir(root));
   } catch (err) {
     console.error(`crank-mem: session text check skipped (${errorMessage(err)})`);
