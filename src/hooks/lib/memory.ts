@@ -203,6 +203,8 @@ type ConsolidationRecord =
 export interface Memory {
   position(sessionId: string): Position | null;
   latestSummary(sessionId: string): DigestSummary | null;
+  /** The session's newest own digest (not a share): its id and when it was written; null when it has none. */
+  latestDigest(sessionId: string): { id: number; createdAt: number } | null;
   appendDigest(input: DigestInput): "appended" | "stale";
   recordRejection(session: SessionKey): number;
   unembedded(model: string, limit: number): { id: number; text: string }[];
@@ -658,6 +660,7 @@ function createMemory(db: sqlite.DatabaseSync, file: string, renames: RenameGrou
   return {
     position: (sessionId) => queries.position(db, sessionId),
     latestSummary: (sessionId) => queries.latestSummary(db, sessionId),
+    latestDigest: (sessionId) => queries.latestDigest(db, sessionId),
     appendDigest: (input) => writes.appendDigest(db, input),
     recordRejection: (session) => writes.recordRejection(db, session),
     unembedded: (model, limit) => queries.unembedded(db, model, limit),

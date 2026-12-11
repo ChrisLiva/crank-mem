@@ -558,6 +558,41 @@ export function plantMemory(root: string, state: "newer" | "unreadable" | "broke
   db.close();
 }
 
+/** The rows `sql` returns from the SQLite file at `file`; a read-only open fails on a closed WAL file under bun, so this opens it query-only. */
+export function queryFile<T>(file: string, sql: string, ...params: sqlite.SQLInputValue[]): T[] {
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(file);
+  try {
+    db.exec("PRAGMA query_only=ON");
+    return db.prepare(sql).all(...params) as T[];
+  } finally {
+    db.close();
+  }
+}
+
+/** The project's `sessions.db` rows, or null when the file is absent. */
+export function readSessionText(root: string): {
+  deltas: Record<string, string | number | null>[];
+  coverage: Record<string, string | number | null>[];
+} | null {
+  const file = path.join(root, ".crank", "sessions.db");
+  if (!fs.existsSync(file)) return null;
+  return {
+    deltas: queryFile(file, "SELECT * FROM deltas ORDER BY id"),
+    coverage: queryFile(file, "SELECT * FROM coverage ORDER BY session_id"),
+  };
+}
+
+/** The bytes of `sessions.db`, its `-wal` and its `-shm`, whichever exist, concatenated. */
+export function sessionTextBytes(root: string): Buffer {
+  const file = path.join(root, ".crank", "sessions.db");
+  return Buffer.concat(
+    ["", "-wal", "-shm"].map((suffix) =>
+      fs.existsSync(file + suffix) ? fs.readFileSync(file + suffix) : Buffer.alloc(0),
+    ),
+  );
+}
+
 const writables: Memory[] = [];
 
 /** Opens the store at `file` for writing; `closeWritables` closes it. */

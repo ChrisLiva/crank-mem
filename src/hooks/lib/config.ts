@@ -79,7 +79,7 @@ export interface CrankConfig {
    */
   digest: boolean;
   /**
-   * Keep each digested stretch's prose in `.crank/sessions.db` (on by default).
+   * Keep each digested stretch's prose in the project's session-text store (on by default).
    * Read only from config.local.json, where only `false` turns it off.
    */
   session_text: boolean;

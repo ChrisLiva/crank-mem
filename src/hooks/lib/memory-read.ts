@@ -113,6 +113,19 @@ export function latestSummary(db: sqlite.DatabaseSync, sessionId: string): Diges
   };
 }
 
+/** The session's newest own digest (not a share): its id and when it was written; null when it has none. */
+export function latestDigest(
+  db: sqlite.DatabaseSync,
+  sessionId: string,
+): { id: number; createdAt: number } | null {
+  const row = one(
+    db,
+    "SELECT id, created_at FROM digests WHERE session_id = ? AND origin IS NULL ORDER BY id DESC LIMIT 1",
+    sessionId,
+  );
+  return row ? { id: Number(row.id), createdAt: Number(row.created_at) } : null;
+}
+
 export function unembedded(
   db: sqlite.DatabaseSync,
   model: string,

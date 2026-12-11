@@ -8,6 +8,7 @@ import { redact } from "../src/daemon/redact.ts";
 import { CRANK_DIR, defaultConfig, loadConfig, saveConfig } from "../src/hooks/lib/config.ts";
 import { openCodeDb, refreshFileFacts } from "../src/hooks/lib/code-db.ts";
 import { parseHandle, readStoreSync, type Position } from "../src/hooks/lib/memory.ts";
+import type * as sqlite from "node:sqlite";
 import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import {
   REPO_ROOT,
@@ -22,12 +23,15 @@ import {
   makeCrankHome,
   makeCrankProject,
   plantMemory,
+  queryFile,
   readRecord,
+  readSessionText,
   runCli,
   runHook,
   seedBullets,
   seedMemory,
   seedPreferences,
+  sessionTextBytes,
   spoolFiles,
   tempDir,
   temps,
@@ -35,6 +39,7 @@ import {
   waitFor,
 } from "./helpers.ts";
 import {
+  TOKEN,
   expectStopped,
   getOne,
   journey,
@@ -65,6 +70,8 @@ const EXPECTED = fs.readFileSync(
   path.join(REPO_ROOT, "tests/fixtures/transcript.expected.txt"),
   "utf8",
 );
+
+const PROSE = fs.readFileSync(path.join(REPO_ROOT, "tests/fixtures/transcript.prose.txt"), "utf8");
 
 afterEach(cleanup);
 
@@ -963,6 +970,193 @@ describe("digest context across projects", () => {
       "[EXISTING OBSERVATIONS]\n" + expected.join("\n") + "\n\n[TRANSCRIPT]\n",
     );
   }, 30_000);
+});
+
+describe("session text", () => {
+  const ok = () => ({ lines: okStream(SAMPLE_DIGEST) });
+  const sessionsDb = (root: string) => path.join(root, CRANK_DIR, "sessions.db");
+  const localConfig = (root: string) => path.join(root, CRANK_DIR, "config.local.json");
+
+  /** One record of a hand-built transcript, numbered `a1`... one second apart. */
+  function transcriptOf(records: object[]): string {
+    return records
+      .map((r, i) =>
+        JSON.stringify({
+          uuid: `a${i + 1}`,
+          timestamp: `2026-01-02T03:04:${String(i + 1).padStart(2, "0")}.000Z`,
+          ...r,
+        }),
+      )
+      .join("\n");
+  }
+  const user = (content: string | object[]) => ({
+    type: "user",
+    message: { role: "user", content },
+  });
+  const assistant = (content: object[]) => ({
+    type: "assistant",
+    message: { role: "assistant", content },
+  });
+  const call = (id: string, name: string, input: object) =>
+    assistant([{ type: "tool_use", id, name, input }]);
+  const result = (id: string, content: string) =>
+    user([{ type: "tool_result", tool_use_id: id, content }]);
+
+  /** A session holding a planted secret and one block of each kind that is, or is not, prose. */
+  function mixedTranscript(): string {
+    return transcriptOf([
+      user("Deploy with the token " + TOKEN + ". " + "Context for the deploy. ".repeat(100)),
+      assistant([{ type: "text", text: "PROSE-KEPT-MARKER: the plan is ready." }]),
+      call("t1", "Bash", { command: "echo SHELL-COMMAND-MARKER" }),
+      result("t1", "SHELL-OUTPUT-MARKER"),
+      user("<bash-input>echo BANG-INPUT-MARKER</bash-input>"),
+      user("<bash-stdout>BANG-OUTPUT-MARKER</bash-stdout><bash-stderr></bash-stderr>"),
+      call("t2", "Read", { file_path: "src/a.ts" }),
+      result("t2", "FILE-CONTENT-MARKER"),
+      call("t3", "Agent", { prompt: "Survey" }),
+      result("t3", "SUBAGENT-REPORT-MARKER"),
+      user("Base directory for this skill: /s\n\nSKILL-FILE-MARKER"),
+    ]);
+  }
+
+  test("a digested delta's prose is kept, linked to its digest", () => {
+    const { root } = journey(digestProject({}, temps), [ok()]);
+    const kept = readSessionText(root);
+    expect(kept?.deltas.length).toBe(1);
+    expect(kept?.deltas[0]).toMatchObject({
+      session_id: "s1",
+      start_uuid: null,
+      end_uuid: "u29",
+      source: "digest",
+      text: PROSE,
+    });
+    const [digest] = queryFile<{ id: number; created_at: number }>(
+      path.join(root, CRANK_DIR, "memory.db"),
+      "SELECT id, created_at FROM digests WHERE session_id = 's1' AND origin IS NULL",
+    );
+    expect(kept?.deltas[0]).toMatchObject({
+      digest_id: digest!.id,
+      digest_created_at: digest!.created_at,
+    });
+    expect(kept?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "u29", outcome: "kept" },
+    ]);
+  });
+
+  test("a second digest of the session adds its own row, chained", () => {
+    const j = journey(digestProject({}, temps), [ok(), ok()]);
+    const later = laterRecords();
+    appendRecords(j.transcript, later.records);
+    stop(j);
+    expect(rerun(j).status).toBe(0);
+    const kept = readSessionText(j.root);
+    const ids = queryFile<{ id: number }>(
+      path.join(j.root, CRANK_DIR, "memory.db"),
+      "SELECT id FROM digests WHERE session_id = 's1' AND origin IS NULL ORDER BY id",
+    );
+    expect(ids.length).toBe(2);
+    expect(kept?.deltas.length).toBe(2);
+    expect(kept?.deltas[1]).toMatchObject({
+      start_uuid: "u29",
+      end_uuid: "later-2",
+      text: later.text,
+      source: "digest",
+      digest_id: ids[1]!.id,
+    });
+    expect(kept?.coverage).toMatchObject([{ session_id: "s1", through_uuid: "later-2" }]);
+  });
+
+  test("a planted secret is stored redacted", () => {
+    const { root } = journey(digestProject({}, temps), [ok()], { transcript: mixedTranscript() });
+    const text = String(readSessionText(root)?.deltas[0]?.text);
+    expect(text).toContain("[redacted]");
+    expect(text).toContain("PROSE-KEPT-MARKER");
+    expect(text).toContain("SUBAGENT-REPORT-MARKER");
+    expect(text).not.toContain("ghp_");
+    expect(sessionTextBytes(root).includes("ghp_")).toBe(false);
+  });
+
+  test("a Bash call and its output, the user's ! shell, file-tool results and skill copies are not stored", () => {
+    const { root, fake } = journey(digestProject({}, temps), [ok()], {
+      transcript: mixedTranscript(),
+    });
+    const text = String(readSessionText(root)?.deltas[0]?.text);
+    const markers = [
+      "SHELL-COMMAND-MARKER",
+      "SHELL-OUTPUT-MARKER",
+      "BANG-INPUT-MARKER",
+      "BANG-OUTPUT-MARKER",
+      "FILE-CONTENT-MARKER",
+      "SKILL-FILE-MARKER",
+    ];
+    const bytes = sessionTextBytes(root);
+    for (const marker of markers) {
+      expect(text).not.toContain(marker);
+      expect(bytes.includes(marker)).toBe(false);
+    }
+    expect(text).toContain('[TOOL_USE Read] {"file_path":"src/a.ts"}');
+    const stdin = fake.calls()[0]!.stdin;
+    expect(stdin).toContain("SHELL-OUTPUT-MARKER");
+    expect(stdin).toContain("FILE-CONTENT-MARKER");
+  });
+
+  test("with session_text false the job writes no text and creates no sessions.db", () => {
+    const root = digestProject({}, temps);
+    fs.writeFileSync(localConfig(root), JSON.stringify({ digest: true, session_text: false }));
+    const { job } = journey(root, [ok()]);
+    expect(job.status).toBe(0);
+    expect(search(root, "EEXIST")).toMatch(/ bugfix Lock file writes retry on EEXIST\n$/);
+    expect(readSessionText(root)).toBeNull();
+  });
+
+  test.each([
+    ["a refusal", [{ lines: refusalStream() }]],
+    ["an API error", [{ lines: status500Stream(), exit: 1 }]],
+  ])("%s keeps no text", (_, scenarios) => {
+    const { root, job } = journey(digestProject({}, temps), scenarios);
+    expect(job.status).toBe(1);
+    expect(readSessionText(root)).toBeNull();
+  });
+
+  test("a sessions.db that is not a database leaves the digest stored and the exit 0, with one stderr line", () => {
+    const root = digestProject({}, temps);
+    fs.writeFileSync(sessionsDb(root), "not a database");
+    const { job, spool } = journey(root, [ok()]);
+    expect(job.status).toBe(0);
+    expect(job.stderr).toContain("crank-mem: session text skipped (");
+    expect(spool).toEqual([]);
+    expect(search(root, "EEXIST")).toMatch(/ bugfix Lock file writes retry on EEXIST\n$/);
+    expect(fs.readFileSync(sessionsDb(root), "utf8")).toBe("not a database");
+  });
+
+  test("a newer sessions.db is left alone silently", () => {
+    const root = digestProject({}, temps);
+    const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+    const planted = new mod.DatabaseSync(sessionsDb(root));
+    planted.exec("PRAGMA journal_mode=WAL");
+    planted.exec("PRAGMA user_version = 99");
+    planted.close();
+    const { job } = journey(root, [ok()]);
+    expect(job.status).toBe(0);
+    expect(job.stderr).not.toContain("session text");
+    expect(queryFile(sessionsDb(root), "PRAGMA user_version")).toEqual([{ user_version: 99 }]);
+    expect(
+      queryFile(sessionsDb(root), "SELECT name FROM sqlite_master WHERE name = 'deltas'"),
+    ).toEqual([]);
+  });
+
+  test("a delta whose start is not the stored coverage writes no text", () => {
+    const root = digestProject({}, temps);
+    fs.writeFileSync(localConfig(root), JSON.stringify({ digest: true, session_text: false }));
+    const j = journey(root, [ok(), ok()]);
+    expect(readSessionText(root)).toBeNull();
+    fs.writeFileSync(localConfig(root), JSON.stringify({ digest: true }));
+    appendRecords(j.transcript, laterRecords().records);
+    stop(j);
+    expect(rerun(j).status).toBe(0);
+    expect(readSessionText(root)?.deltas ?? []).toEqual([]);
+    expect(readSessionText(root)?.coverage.filter((c) => c.session_id === "s1") ?? []).toEqual([]);
+  });
 });
 
 describe("parseHandle", () => {

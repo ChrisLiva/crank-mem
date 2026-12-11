@@ -17,6 +17,7 @@ import {
   type DigestInput,
   type Memory,
   type MemoryReader,
+  type Position,
   type SessionKey,
 } from "../hooks/lib/memory.ts";
 import { deleteEntry, readSpool, settleEntry, type SpoolEntry } from "../hooks/lib/spool.ts";
@@ -42,11 +43,12 @@ import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { CONSOLIDATE_EVERY_MS, consolidate } from "./consolidate.ts";
 import { askClaude, RUN_TIMEOUT_MS } from "./gateway.ts";
 import { redact } from "./redact.ts";
-import { distill } from "./transcript.ts";
+import { openTextForWrite } from "./text-store.ts";
+import { distill, type Distilled } from "./transcript.ts";
 
 // `crank-mem job <stem>`: digest one spool entry's new transcript records,
 // split across every owning store: a share to each other project's store
-// first, the entry project's digest last. Exit 0 settles the entry for this sweep; exit 1 asks
+// first, the entry project's digest next, then its session text. Exit 0 settles the entry for this sweep; exit 1 asks
 // for a retry after the daemon's backoff, and a rejection short of the limit
 // takes that path too.
 
@@ -149,6 +151,7 @@ async function digest(
         costUsd: r.costUsd,
       })
     ) {
+      keepText(entry.projectRoot, memory, stem, pos, d);
       if (!d.truncated) settleEntry(stem, entry.updatedAt, "delete");
       written.push({ root: entry.projectRoot, memory });
     }
@@ -157,6 +160,37 @@ async function digest(
     for (const store of written) if (store.memory !== memory) store.memory.close();
   }
   return 0;
+}
+
+/**
+ * The delta's prose in the project's `sessions.db`, linked to the digest just written. A store that cannot be
+ * written or a failed write prints one line and never changes the exit code; a newer store is left alone silently.
+ */
+function keepText(
+  root: string,
+  memory: Memory,
+  stem: string,
+  from: Position | null,
+  d: Distilled,
+): void {
+  if (!loadConfig(path.join(root, CRANK_DIR)).session_text || d.next === null) return;
+  const link = memory.latestDigest(stem);
+  if (link === null) return;
+  try {
+    const opened = openTextForWrite(root);
+    if (opened.status !== "open") {
+      if (opened.status === "unreadable")
+        console.error("crank-mem: session text skipped (unreadable)");
+      return;
+    }
+    try {
+      opened.store.keep({ sessionId: stem, from, to: d.next }, d.prose, link);
+    } finally {
+      opened.store.close();
+    }
+  } catch (err) {
+    console.error(`crank-mem: session text skipped (${errorMessage(err)})`);
+  }
 }
 
 /** The routed shares with each share's symbols reduced to the ones its project's `code.db` resolves. */
