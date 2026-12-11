@@ -634,7 +634,14 @@ describe("where the commands run", () => {
 
   test("outside any project each command prints the init hint and exits 1", () => {
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), "crank-recall-bare-"));
-    for (const args of [...COMMANDS, ["restore-memory"], ["digest", "on"], ["digest", "off"]]) {
+    for (const args of [
+      ...COMMANDS,
+      ["restore-memory"],
+      ["digest", "on"],
+      ["digest", "off"],
+      ["session-text", "off"],
+      ["session-text", "purge", "--yes"],
+    ]) {
       const run = runCli(bare, args);
       expect(run.status, args[0]).toBe(1);
       expect(run.stderr).toContain("not initialized here");

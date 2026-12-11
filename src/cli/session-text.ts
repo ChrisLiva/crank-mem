@@ -1,0 +1,178 @@
+import * as fs from "node:fs";
+import { setSessionText } from "../hooks/lib/config.ts";
+import { openStoreForWrite, type Memory, type OwnSession } from "../hooks/lib/memory.ts";
+import { storeDir } from "../hooks/lib/owner.ts";
+import {
+  TEXT_BUSY_MS,
+  failedOpen,
+  openTextForWrite,
+  sessionTextOn,
+  sessionTextPath,
+  type TextWrite,
+} from "../daemon/text-store.ts";
+import { parseArgs, positive } from "./args.ts";
+import { COMMANDS } from "./commands.ts";
+import { openNearestProject } from "./project.ts";
+import { choose } from "./prompt.ts";
+
+type Store = "memory.db" | "sessions.db";
+
+export async function run(args: string[]): Promise<number> {
+  const { flags, rest } = parseArgs(args, COMMANDS["session-text"].value);
+  const sub = rest[0];
+  if ((sub !== "on" && sub !== "off" && sub !== "purge") || rest.length > 1) {
+    console.error(COMMANDS["session-text"].usage);
+    return 1;
+  }
+  const project = openNearestProject();
+  if (!project) return 1;
+  const busyMs = positive(flags["busy-ms"], TEXT_BUSY_MS);
+  if (sub === "off") return turnOff(project.root, busyMs);
+  if (sub === "on") return turnOn(project.root, busyMs);
+  return purge(project.root, busyMs, flags.yes === true);
+}
+
+/**
+ * `fn` over the own sessions under `memory.db`'s write lock; a throw comes back as the store whose lock it
+ * waited on and what that read as, with every write `fn` made rolled back.
+ */
+function underLocks<T>(
+  memory: Memory,
+  fn: (sessions: OwnSession[]) => T,
+): { value: T } | { store: Store; status: string } {
+  let store: Store = "memory.db";
+  try {
+    return {
+      value: memory.withOwnSessions((sessions) => {
+        store = "sessions.db";
+        return fn(sessions);
+      }),
+    };
+  } catch (err) {
+    return { store, status: failedOpen(err) };
+  }
+}
+
+/** Writes the switch inside a `sessions.db` write transaction when the file opens; false when it does not, or the write fails. */
+function switchedInStore(root: string, busyMs: number): boolean {
+  if (!fs.existsSync(sessionTextPath(root))) return false;
+  const opened = openTextForWrite(root, busyMs);
+  if (opened.status !== "open") return false;
+  try {
+    opened.store.turnOff();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    opened.store.close();
+  }
+}
+
+function turnOff(root: string, busyMs: number): number {
+  if (!sessionTextOn(root)) {
+    console.log("crank-mem: session text is already off.");
+    return 0;
+  }
+  // Every writer re-reads the switch under its own lock, so a direct write also stops each write that starts after it.
+  if (!switchedInStore(root, busyMs)) setSessionText(storeDir(root), false);
+  console.log(
+    "crank-mem: session text off. Stored text stays until `crank-mem session-text purge` deletes it.",
+  );
+  return 0;
+}
+
+function stayOff(store: Store, status: string): number {
+  console.error(`crank-mem: session text stays off (${store}: ${status}).`);
+  return 1;
+}
+
+function turnOn(root: string, busyMs: number): number {
+  if (sessionTextOn(root)) {
+    console.log("crank-mem: session text is already on.");
+    return 0;
+  }
+  const memory = openStoreForWrite(root);
+  if (memory.status !== "open") return stayOff("memory.db", memory.status);
+  try {
+    const text = openTextForWrite(root, busyMs);
+    if (text.status !== "open") return stayOff("sessions.db", text.status);
+    try {
+      const done = underLocks(memory.memory, (sessions) => text.store.turnOn(sessions));
+      if ("status" in done) return stayOff(done.store, done.status);
+    } finally {
+      text.store.close();
+    }
+  } finally {
+    memory.memory.close();
+  }
+  console.log(
+    "crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not.",
+  );
+  return 0;
+}
+
+function nothingDeleted(store: Store, status: string): number {
+  console.error(
+    status === "busy"
+      ? `crank-mem: ${store} is busy; nothing deleted. Try again.`
+      : `crank-mem: nothing deleted (${store}: ${status}).`,
+  );
+  return 1;
+}
+
+/** The project's `sessions.db` opened to write; a file that is not a database is deleted with its log and replaced, a busy one never. */
+function openForPurge(root: string, busyMs: number): TextWrite {
+  const opened = openTextForWrite(root, busyMs);
+  if (opened.status !== "damaged") return opened;
+  for (const suffix of ["", "-wal", "-shm"])
+    fs.rmSync(sessionTextPath(root) + suffix, { force: true });
+  return openTextForWrite(root, busyMs);
+}
+
+async function purge(root: string, busyMs: number, yes: boolean): Promise<number> {
+  if (!yes) {
+    if (!process.stdin.isTTY || !process.stderr.isTTY) {
+      console.error("crank-mem: nothing deleted; pass --yes to delete without a prompt.");
+      return 1;
+    }
+    const question = "Delete all session text stored for this project? Nothing can bring it back.";
+    if ((await choose(question, ["delete", "keep"], "keep")) !== "delete") {
+      console.log("crank-mem: nothing deleted.");
+      return 0;
+    }
+  }
+  const memory = openStoreForWrite(root);
+  if (memory.status !== "open") return nothingDeleted("memory.db", memory.status);
+  try {
+    const text = openForPurge(root, busyMs);
+    if (text.status !== "open") return nothingDeleted("sessions.db", text.status);
+    try {
+      const done = underLocks(memory.memory, (sessions) => text.store.purge(sessions));
+      if ("status" in done) return nothingDeleted(done.store, done.status);
+      return compacted(root, done.value, () => text.store.compact());
+    } finally {
+      text.store.close();
+    }
+  } finally {
+    memory.memory.close();
+  }
+}
+
+/** Empties the file's log and reports the purge; the rows are already gone, so a log that will not empty is an error to repeat. */
+function compacted(root: string, sessions: number, compact: () => void): number {
+  const deleted = `deleted the stored text of ${sessions} ${sessions === 1 ? "session" : "sessions"}`;
+  try {
+    compact();
+  } catch {
+    console.error(
+      `crank-mem: ${deleted}, but sessions.db's log could not be emptied while another process reads it; run \`crank-mem session-text purge\` again.`,
+    );
+    return 1;
+  }
+  console.log(`crank-mem: ${deleted}.`);
+  if (sessionTextOn(root))
+    console.log(
+      "crank-mem: sessions digested from now on keep their text; `crank-mem session-text off` stops that.",
+    );
+  return 0;
+}

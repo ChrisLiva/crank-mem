@@ -5,10 +5,11 @@ import {
   openForRead,
   samePosition,
   unreadableOr,
+  type OwnSession,
   type Position,
   type StoreRead,
 } from "../hooks/lib/memory.ts";
-import { loadConfig } from "../hooks/lib/config.ts";
+import { loadConfig, setSessionText } from "../hooks/lib/config.ts";
 import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
@@ -20,6 +21,8 @@ import { transaction } from "../hooks/lib/transaction.ts";
 
 const SESSION_TEXT_FILE = "sessions.db";
 const SCHEMA_VERSION = 1;
+/** How long a write waits on another process holding `sessions.db`. */
+export const TEXT_BUSY_MS = 10_000;
 
 const DDL = `
 CREATE TABLE deltas (
@@ -49,6 +52,11 @@ CREATE TABLE coverage (
 ) WITHOUT ROWID;
 `;
 
+/** The project's `sessions.db`, beside its store. */
+export function sessionTextPath(root: string): string {
+  return path.join(storeDir(root), SESSION_TEXT_FILE);
+}
+
 /** Session text's switch, read from the config beside the project's store: a linked worktree reads its main checkout's. */
 export function sessionTextOn(root: string): boolean {
   return loadConfig(storeDir(root)).session_text;
@@ -74,6 +82,21 @@ export type TextWriter = {
   keep(stretch: Stretch, text: string, link: DigestLink | null): Written;
   /** Moves coverage over the stretch without storing text, under the same switch read and compare-and-set. */
   mark(stretch: Stretch, outcome: "unreachable" | "skipped"): Written;
+  /** Writes the switch off inside a write transaction, so a write that holds the lock finishes first and none starts after. */
+  turnOff(): void;
+  /**
+   * Marks each of `sessions` whose text may lag its position `skipped` through that position, then writes the
+   * switch on, in one transaction; 0 and nothing written when the switch already reads on. The caller holds
+   * `memory.db`'s write lock, so no digest lands between its read of `sessions` and the switch.
+   */
+  turnOn(sessions: OwnSession[]): number;
+  /**
+   * Deletes every stored row with `secure_delete` on, and moves coverage to each of `sessions`' positions and every
+   * coverage row's outcome to `purged`, in one transaction; returns how many sessions held rows.
+   */
+  purge(sessions: OwnSession[]): number;
+  /** Rebuilds the file and empties its log, so a purge leaves no text in either. Throws while another connection's read keeps the log from emptying. */
+  compact(): void;
   close(): void;
 };
 
@@ -87,7 +110,7 @@ const SQLITE_NOTADB = 26;
 const SQLITE_CORRUPT = 11;
 
 /** What a failed open says about the file: another process holds the lock, the file is damaged, or neither is known. */
-function failedOpen(err: unknown): "busy" | "damaged" | "unreadable" {
+export function failedOpen(err: unknown): "busy" | "damaged" | "unreadable" {
   const code = (err as { errcode?: unknown } | null)?.errcode;
   if (code === SQLITE_BUSY || code === SQLITE_LOCKED) return "busy";
   if (code === SQLITE_NOTADB || code === SQLITE_CORRUPT) return "damaged";
@@ -99,14 +122,14 @@ function failedOpen(err: unknown): "busy" | "damaged" | "unreadable" {
  * version opens with no write transaction, so a store another process is writing still opens; `busy` means
  * another process held the lock for `busyMs`, and nothing is deleted.
  */
-export function openTextForWrite(root: string, busyMs = 10_000): TextWrite {
+export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
   if (!mod) return { status: "unreadable" };
   let db: sqlite.DatabaseSync | undefined;
   try {
     const dir = storeDir(root);
     fs.mkdirSync(dir, { recursive: true });
-    db = new mod.DatabaseSync(path.join(dir, SESSION_TEXT_FILE), { timeout: busyMs });
+    db = new mod.DatabaseSync(sessionTextPath(root), { timeout: busyMs });
     const v = userVersion(db);
     if (v > SCHEMA_VERSION) {
       db.close();
@@ -125,6 +148,10 @@ export function openTextForWrite(root: string, busyMs = 10_000): TextWrite {
           transaction(open, () => (sessionTextOn(root) ? keep(open, stretch, text, link) : "off")),
         mark: (stretch, outcome) =>
           transaction(open, () => (sessionTextOn(root) ? mark(open, stretch, outcome) : "off")),
+        turnOff: () => transaction(open, () => setSessionText(storeDir(root), false)),
+        turnOn: (sessions) => transaction(open, () => turnOn(open, root, sessions)),
+        purge: (sessions) => purge(open, sessions),
+        compact: () => compact(open),
         close: () => open.close(),
       },
     };
@@ -210,38 +237,83 @@ function mark(
 /** Where a session's text is accounted through, and what last moved it. */
 export type Covered = { through: Position; outcome: Outcome };
 
+function coverageOf(db: sqlite.DatabaseSync): Map<string, Covered> {
+  const rows = db
+    .prepare("SELECT session_id, through_uuid, through_ts, outcome FROM coverage")
+    .all() as {
+    session_id: string;
+    through_uuid: string;
+    through_ts: string;
+    outcome: Outcome;
+  }[];
+  return new Map(
+    rows.map((r) => [
+      r.session_id,
+      { through: { uuid: r.through_uuid, timestamp: r.through_ts }, outcome: r.outcome },
+    ]),
+  );
+}
+
 /** Every session's coverage in the project's `sessions.db`; "missing" when the file is absent or holds no tables yet. */
 export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
   if (!mod) return { status: "unreadable" };
   let db: sqlite.DatabaseSync | null = null;
   try {
-    db = openForRead(mod, path.join(storeDir(root), SESSION_TEXT_FILE));
+    db = openForRead(mod, sessionTextPath(root));
     if (db === null) return { status: "missing" };
     const v = userVersion(db);
     if (v !== SCHEMA_VERSION) return { status: v === 0 ? "missing" : "newer" };
-    const rows = db
-      .prepare("SELECT session_id, through_uuid, through_ts, outcome FROM coverage")
-      .all() as {
-      session_id: string;
-      through_uuid: string;
-      through_ts: string;
-      outcome: Outcome;
-    }[];
-    return {
-      status: "open",
-      value: new Map(
-        rows.map((r) => [
-          r.session_id,
-          { through: { uuid: r.through_uuid, timestamp: r.through_ts }, outcome: r.outcome },
-        ]),
-      ),
-    };
+    return { status: "open", value: coverageOf(db) };
   } catch (err) {
     return db === null ? { status: "unreadable" } : unreadableOr(err);
   } finally {
     db?.close();
   }
+}
+
+/** Moves coverage over every session that may lag its position, under the caller's transaction and no compare-and-set; the count moved. */
+function moveBehind(
+  db: sqlite.DatabaseSync,
+  sessions: OwnSession[],
+  outcome: "skipped" | "purged",
+): number {
+  const covered = coverageOf(db);
+  const now = Date.now();
+  let moved = 0;
+  for (const session of sessions) {
+    const stretch = stretchToFill(session, covered.get(session.id));
+    if (stretch === null) continue;
+    moveCoverage(db, session.id, stretch.to, outcome, now);
+    moved++;
+  }
+  return moved;
+}
+
+function turnOn(db: sqlite.DatabaseSync, root: string, sessions: OwnSession[]): number {
+  if (sessionTextOn(root)) return 0;
+  const marked = moveBehind(db, sessions, "skipped");
+  setSessionText(storeDir(root), true);
+  return marked;
+}
+
+function purge(db: sqlite.DatabaseSync, sessions: OwnSession[]): number {
+  db.exec("PRAGMA secure_delete=ON");
+  return transaction(db, () => {
+    const held = db.prepare("SELECT COUNT(DISTINCT session_id) AS n FROM deltas").get() as {
+      n: number;
+    };
+    db.exec("DELETE FROM deltas");
+    moveBehind(db, sessions, "purged");
+    db.prepare("UPDATE coverage SET outcome = 'purged', updated_at = ?").run(Date.now());
+    return Number(held.n);
+  });
+}
+
+function compact(db: sqlite.DatabaseSync): void {
+  db.exec("VACUUM");
+  const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number };
+  if (checkpoint.busy !== 0) throw new Error("the log still holds earlier pages");
 }
 
 /** What of a digested session its text may still lack: from its coverage position to its own, null when coverage is at it or later by time; the back-fill confirms by record order. */

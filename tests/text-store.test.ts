@@ -4,7 +4,7 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { openTextForWrite, type TextWriter } from "../src/daemon/text-store.ts";
 import type { Position } from "../src/hooks/lib/memory.ts";
-import { cleanup, readSessionText, tempDir } from "./helpers.ts";
+import { cleanup, readSessionText, sessionTextBytes, tempDir } from "./helpers.ts";
 
 afterEach(cleanup);
 
@@ -101,6 +101,135 @@ describe("a text write", () => {
       expect(store.mark({ sessionId: "s1", from: null, to: pos(29) }, "skipped")).toBe("missed");
       expect(readSessionText(root)?.deltas.length).toBe(1);
     } finally {
+      store.close();
+    }
+  });
+});
+
+const session = (id: string, nn: number) => ({
+  id,
+  transcriptPath: `/t/${id}.jsonl`,
+  position: pos(nn),
+});
+
+const localConfig = (root: string) => path.join(root, ".crank", "config.local.json");
+
+describe("turnOn", () => {
+  test("marks possibly-behind sessions skipped and sets the switch in one transaction", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    try {
+      expect(store.keep({ sessionId: "s2", from: null, to: pos(29) }, "kept", null)).toBe(
+        "written",
+      );
+      fs.writeFileSync(localConfig(root), JSON.stringify({ digest: true, session_text: false }));
+      expect(store.turnOn([session("s1", 29), session("s2", 29)])).toBe(1);
+      expect(readSessionText(root)?.coverage).toMatchObject([
+        { session_id: "s1", through_uuid: "u29", outcome: "skipped" },
+        { session_id: "s2", through_uuid: "u29", outcome: "kept" },
+      ]);
+      expect(JSON.parse(fs.readFileSync(localConfig(root), "utf8"))).toEqual({ digest: true });
+    } finally {
+      store.close();
+    }
+  });
+
+  test("marks nothing and writes nothing when the switch already reads on", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    try {
+      expect(store.turnOn([session("s1", 29)])).toBe(0);
+      expect(readSessionText(root)?.coverage).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  test("rolls the marks back when the switch cannot be written", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    try {
+      fs.mkdirSync(localConfig(root));
+      expect(() => store.turnOn([session("s1", 29)])).toThrow();
+      expect(readSessionText(root)?.coverage).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe("turnOff", () => {
+  test("writes the switch inside a write transaction, so it waits for another writer", () => {
+    const root = storeRoot();
+    const opened = openTextForWrite(root, 100);
+    if (opened.status !== "open") throw new Error(opened.status);
+    const other = holder(root);
+    other.exec("BEGIN IMMEDIATE");
+    try {
+      expect(() => opened.store.turnOff()).toThrow();
+      expect(fs.existsSync(localConfig(root))).toBe(false);
+    } finally {
+      other.exec("ROLLBACK");
+      other.close();
+    }
+    try {
+      opened.store.turnOff();
+      expect(JSON.parse(fs.readFileSync(localConfig(root), "utf8"))).toEqual({
+        session_text: false,
+      });
+    } finally {
+      opened.store.close();
+    }
+  });
+});
+
+describe("purge", () => {
+  const SECRET = "needle-text-that-must-not-survive";
+
+  test("deletes every row, moves coverage, and compact leaves the text in none of the file's bytes", () => {
+    const root = storeRoot();
+    const store = writer(root);
+    try {
+      expect(
+        store.keep(
+          { sessionId: "s1", from: null, to: pos(19) },
+          `${SECRET} ${"x".repeat(9000)}`,
+          null,
+        ),
+      ).toBe("written");
+      expect(store.keep({ sessionId: "s2", from: null, to: pos(29) }, SECRET, null)).toBe(
+        "written",
+      );
+      expect(sessionTextBytes(root).includes(SECRET)).toBe(true);
+      expect(store.purge([session("s1", 19), session("s2", 29), session("s3", 39)])).toBe(2);
+      store.compact();
+      expect(readSessionText(root)?.deltas).toEqual([]);
+      expect(readSessionText(root)?.coverage).toMatchObject([
+        { session_id: "s1", through_uuid: "u19", outcome: "purged" },
+        { session_id: "s2", through_uuid: "u29", outcome: "purged" },
+        { session_id: "s3", through_uuid: "u39", outcome: "purged" },
+      ]);
+      expect(sessionTextBytes(root).includes(SECRET)).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
+
+  test("compact fails while another connection holds a read open, since the log still holds the text", () => {
+    const root = storeRoot();
+    const opened = openTextForWrite(root, 100);
+    if (opened.status !== "open") throw new Error(opened.status);
+    const store = opened.store;
+    const reader = holder(root);
+    try {
+      store.keep({ sessionId: "s1", from: null, to: pos(19) }, SECRET, null);
+      reader.exec("BEGIN");
+      reader.prepare("SELECT count(*) FROM deltas").get();
+      store.purge([session("s1", 19)]);
+      expect(() => store.compact()).toThrow();
+    } finally {
+      reader.exec("ROLLBACK");
+      reader.close();
       store.close();
     }
   });

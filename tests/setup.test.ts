@@ -367,6 +367,7 @@ describe("help", () => {
   test("lists setup and none of the hidden commands or flags", () => {
     const out = runCli(tempDir("crank-setup-help-"), ["--help"]).stdout;
     expect(out).toMatch(/^ {2}setup /m);
+    expect(out).toMatch(/^ {2}session-text /m);
     for (const flag of [
       "--model-host",
       "--fetch-timeout-ms",
@@ -377,6 +378,7 @@ describe("help", () => {
       "--run-timeout-ms",
       "--once",
       "--budget-ms",
+      "--busy-ms",
     ]) {
       expect(out).not.toContain(flag);
     }

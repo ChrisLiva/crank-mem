@@ -66,6 +66,7 @@ export type MemoryReader = Omit<
   | "maintain"
   | "importBullets"
   | "addLinks"
+  | "withOwnSessions"
 >;
 export type MemoryRead =
   | { status: "open"; memory: MemoryReader }
@@ -88,6 +89,8 @@ export type StoreMigration =
 /** A project as a store names it: its name when written, and its id when it had one. */
 export type ProjectRef = { name: string; id: string | null };
 export type Position = { uuid: string; timestamp: string };
+/** A session with an own digest and a stored position, with the transcript it was digested from. */
+export type OwnSession = { id: string; transcriptPath: string; position: Position };
 export type SessionKey = { id: string; agent: "claude"; transcriptPath: string };
 export type DigestSummary = {
   request: string;
@@ -206,7 +209,9 @@ export interface Memory {
   /** The session's newest own digest (not a share): its id and when it was written; null when it has none. */
   latestDigest(sessionId: string): { id: number; createdAt: number } | null;
   /** Each session with an own digest and a stored position: its transcript and position, oldest position first. */
-  ownSessions(): { id: string; transcriptPath: string; position: Position }[];
+  ownSessions(): OwnSession[];
+  /** Runs `fn` over `ownSessions()` while holding the store's write lock, so no digest is appended until it returns. */
+  withOwnSessions<T>(fn: (sessions: OwnSession[]) => T): T;
   appendDigest(input: DigestInput): "appended" | "stale";
   recordRejection(session: SessionKey): number;
   unembedded(model: string, limit: number): { id: number; text: string }[];
@@ -664,6 +669,7 @@ function createMemory(db: sqlite.DatabaseSync, file: string, renames: RenameGrou
     latestSummary: (sessionId) => queries.latestSummary(db, sessionId),
     latestDigest: (sessionId) => queries.latestDigest(db, sessionId),
     ownSessions: () => queries.ownSessions(db),
+    withOwnSessions: (fn) => transaction(db, () => fn(queries.ownSessions(db))),
     appendDigest: (input) => writes.appendDigest(db, input),
     recordRejection: (session) => writes.recordRejection(db, session),
     unembedded: (model, limit) => queries.unembedded(db, model, limit),

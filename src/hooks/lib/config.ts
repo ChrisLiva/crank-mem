@@ -211,17 +211,33 @@ export function saveConfig(crankDir: string, config: CrankConfig): void {
   if (shared.id === "") delete shared.id;
   if (shared.local_only === false) delete shared.local_only;
   fs.writeFileSync(path.join(crankDir, CONFIG_FILE), JSON.stringify(shared, null, 2) + "\n");
+  writeLocal(crankDir, (local) => {
+    if (digest) local.digest = true;
+    else delete local.digest;
+    setSessionTextKey(local, sessionText);
+    if (cloneRoot !== "") local.clone_root = cloneRoot;
+    else delete local.clone_root;
+  });
+}
+
+/** Applies `edit` to config.local.json's object and writes it back, or removes the file when nothing is left in it. */
+function writeLocal(crankDir: string, edit: (local: Obj) => void): void {
   const localFile = path.join(crankDir, LOCAL_CONFIG_FILE);
   const local = readJsonObject(localFile) ?? {};
-  if (digest) local.digest = true;
-  else delete local.digest;
-  if (sessionText) delete local.session_text;
-  else local.session_text = false;
-  if (cloneRoot !== "") local.clone_root = cloneRoot;
-  else delete local.clone_root;
+  edit(local);
   if (Object.keys(local).length > 0)
     fs.writeFileSync(localFile, JSON.stringify(local, null, 2) + "\n");
   else fs.rmSync(localFile, { force: true });
+}
+
+function setSessionTextKey(local: Obj, on: boolean): void {
+  if (on) delete local.session_text;
+  else local.session_text = false;
+}
+
+/** Sets session text's switch in config.local.json alone, leaving config.json and the file's other keys as they are. */
+export function setSessionText(crankDir: string, on: boolean): void {
+  writeLocal(crankDir, (local) => setSessionTextKey(local, on));
 }
 
 const SENSITIVE_EXTENSIONS = new Set([

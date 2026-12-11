@@ -7,6 +7,7 @@ import {
   isSensitiveFile,
   loadConfig,
   saveConfig,
+  setSessionText,
   defaultConfig,
   DEFAULT_EXCLUDES,
   CONFIG_FILE,
@@ -213,6 +214,24 @@ describe("session_text", () => {
     fs.writeFileSync(localFile, `{"session_text":false}`);
     saveConfig(dir, { ...loadConfig(dir), session_text: true });
     expect(fs.existsSync(localFile)).toBe(false);
+  });
+
+  test("setSessionText changes only config.local.json's key", () => {
+    const shared = `{  "version":1,\n "adr_path" :   "docs/adr"  }\n`;
+    const dir = dirWithConfig(shared);
+    const localFile = path.join(dir, LOCAL_CONFIG_FILE);
+    fs.writeFileSync(localFile, `{"digest":true,"clone_root":"/x"}`);
+    setSessionText(dir, false);
+    expect(fs.readFileSync(path.join(dir, CONFIG_FILE), "utf-8")).toBe(shared);
+    expect(readJson(localFile)).toEqual({ digest: true, clone_root: "/x", session_text: false });
+    setSessionText(dir, true);
+    expect(readJson(localFile)).toEqual({ digest: true, clone_root: "/x" });
+    fs.writeFileSync(localFile, `{"session_text":false}`);
+    setSessionText(dir, true);
+    expect(fs.existsSync(localFile)).toBe(false);
+    setSessionText(dir, false);
+    expect(readJson(localFile)).toEqual({ session_text: false });
+    expect(fs.readFileSync(path.join(dir, CONFIG_FILE), "utf-8")).toBe(shared);
   });
 });
 

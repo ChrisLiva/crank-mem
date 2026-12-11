@@ -3,6 +3,7 @@ import type {
   ActivityEvents,
   DigestSummary,
   Memory,
+  OwnSession,
   PendingWork,
   Position,
   SearchQuery,
@@ -127,9 +128,7 @@ export function latestDigest(
 }
 
 /** Each session with an own digest and a stored position: its transcript and position, oldest position first. */
-export function ownSessions(
-  db: sqlite.DatabaseSync,
-): { id: string; transcriptPath: string; position: Position }[] {
+export function ownSessions(db: sqlite.DatabaseSync): OwnSession[] {
   return all(
     db,
     `SELECT s.id, s.transcript_path, s.position_uuid, s.position_ts FROM sessions s

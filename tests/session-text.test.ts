@@ -1,16 +1,25 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type * as sqlite from "node:sqlite";
 import { CRANK_DIR } from "../src/hooks/lib/config.ts";
-import type { Position } from "../src/hooks/lib/memory.ts";
+import { readStoreSync, type Position } from "../src/hooks/lib/memory.ts";
+import { openTextForWrite } from "../src/daemon/text-store.ts";
 import {
   REPO_ROOT,
   appendRecords,
+  childEnv,
+  children,
   cleanup,
   digestProject,
+  git,
+  gitCommit,
+  makeCrankHome,
   readSessionText,
   runCli,
   seedMemory,
+  sessionTextBytes,
   tempDir,
   temps,
 } from "./helpers.ts";
@@ -243,5 +252,302 @@ describe("text-job", () => {
     expect(runCli(root, ["text-job", root], fake.env).status).toBe(0);
     expect(readSessionText(root)?.deltas.length).toBe(1);
     expect(fake.calls()).toEqual([]);
+  });
+});
+
+const MARKER = "The planner already returns a change list";
+const OFF_LINE =
+  "crank-mem: session text off. Stored text stays until `crank-mem session-text purge` deletes it.\n";
+const ON_LINE =
+  "crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not.\n";
+
+const sessionTextCli = (root: string, ...args: string[]) => runCli(root, ["session-text", ...args]);
+const sessionsFile = (root: string) => path.join(root, CRANK_DIR, "sessions.db");
+const readLocal = (root: string) => JSON.parse(fs.readFileSync(localConfig(root), "utf8"));
+
+/** A second connection to `file` that holds its write lock until `release`. */
+function holdWriteLock(file: string): { release: () => void } {
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(file, { timeout: 0 });
+  db.exec("BEGIN IMMEDIATE");
+  return {
+    release: () => {
+      db.exec("ROLLBACK");
+      db.close();
+    },
+  };
+}
+
+describe("session-text", () => {
+  const ok = () => ({ lines: okStream(SAMPLE_DIGEST) });
+
+  test("off writes the switch and the next digest keeps no text", () => {
+    const root = digestProject({}, temps);
+    const off = sessionTextCli(root, "off");
+    expect(off).toMatchObject({ status: 0, stdout: OFF_LINE, stderr: "" });
+    expect(readLocal(root)).toEqual({ digest: true, session_text: false });
+    expect(sessionTextCli(root, "off").stdout).toBe("crank-mem: session text is already off.\n");
+    const { job } = journey(root, [ok()]);
+    expect(job.status).toBe(0);
+    expect(readStoreSync(root, (m) => m.position("s1"))).toMatchObject({
+      status: "open",
+      value: { uuid: expect.any(String) },
+    });
+    expect(readSessionText(root)).toBeNull();
+  });
+
+  test("off from a linked worktree turns text off for the whole project", () => {
+    const main = digestProject({}, temps);
+    git(main, "init", "-q", "-b", "main");
+    git(main, "add", "-f", ".crank/config.json");
+    gitCommit(main, "install");
+    const tree = path.join(tempDir("crank-tree-"), "wt");
+    git(main, "worktree", "add", "-q", tree);
+    fs.writeFileSync(localConfig(tree), JSON.stringify({ digest: true }));
+    const off = sessionTextCli(tree, "off");
+    expect(off.status).toBe(0);
+    expect(readLocal(main)).toEqual({ digest: true, session_text: false });
+    expect(fs.readFileSync(localConfig(tree), "utf8")).toBe(`{"digest":true}`);
+    expect(fs.existsSync(sessionsFile(main))).toBe(false);
+  });
+
+  test("off while another process holds sessions.db still turns the switch off", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(textJob(root).status).toBe(0);
+    const hold = holdWriteLock(sessionsFile(root));
+    try {
+      const off = sessionTextCli(root, "off", "--busy-ms", "200");
+      expect(off).toMatchObject({ status: 0, stdout: OFF_LINE });
+    } finally {
+      hold.release();
+    }
+    expect(readLocal(root)).toEqual({ digest: true, session_text: false });
+  });
+
+  test("on after off marks the sessions digested meanwhile, which the back-fill then leaves alone", () => {
+    const root = digestProject({}, temps);
+    const j = journey(root, [ok()], { skipJob: true });
+    digested(root, "s1", pos(29), j.transcript);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    const on = sessionTextCli(root, "on");
+    expect(on).toMatchObject({ status: 0, stdout: ON_LINE });
+    expect(readLocal(root)).toEqual({ digest: true });
+    const marked = readSessionText(root);
+    expect(marked?.deltas).toEqual([]);
+    expect(marked?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "u29", outcome: "skipped" },
+    ]);
+    expect(textJob(root).status).toBe(0);
+    expect(readSessionText(root)).toEqual(marked);
+
+    appendRecords(j.transcript, laterRecords().records);
+    stop(j);
+    expect(rerun(j).status).toBe(0);
+    const kept = readSessionText(root);
+    expect(kept?.deltas.length).toBe(1);
+    expect(kept?.deltas[0]).toMatchObject({ source: "digest", start_uuid: "u29" });
+    expect(String(kept?.deltas[0]?.text)).not.toContain(MARKER);
+  });
+
+  test("on when already on writes nothing, and the back-fill still runs", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(sessionTextCli(root, "on")).toMatchObject({
+      status: 0,
+      stdout: "crank-mem: session text is already on.\n",
+    });
+    expect(fs.existsSync(sessionsFile(root))).toBe(false);
+    expect(textJob(root).status).toBe(0);
+    expect(readSessionText(root)?.deltas.length).toBe(1);
+  });
+
+  test("on while another process holds sessions.db leaves text off", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(textJob(root).status).toBe(0);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    seedMemory(root, [{ title: "b" }], {
+      session: "s1",
+      next: pos(39),
+      transcriptPath: path.join(tempDir("crank-text-"), "s1.jsonl"),
+    });
+    const before = readSessionText(root);
+    const hold = holdWriteLock(sessionsFile(root));
+    try {
+      const on = sessionTextCli(root, "on", "--busy-ms", "200");
+      expect(on.status).toBe(1);
+      expect(on.stderr).toContain("session text stays off (sessions.db: busy)");
+    } finally {
+      hold.release();
+    }
+    expect(readLocal(root)).toEqual({ digest: true, session_text: false });
+    expect(readSessionText(root)).toEqual(before);
+  });
+
+  test("on waits for a digest append holding memory.db, then marks the position that digest reached", async () => {
+    const root = digestProject({}, temps);
+    const transcript = path.join(tempDir("crank-text-"), "s1.jsonl");
+    fs.copyFileSync(FIXTURE, transcript);
+    digested(root, "s1", pos(19), transcript);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+
+    const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+    const digestWriter = new mod.DatabaseSync(path.join(root, CRANK_DIR, "memory.db"), {
+      timeout: 0,
+    });
+    digestWriter.exec("BEGIN IMMEDIATE");
+    const child = spawn(
+      process.execPath,
+      [path.join(REPO_ROOT, "src/cli/main.ts"), "session-text", "on"],
+      {
+        cwd: root,
+        env: childEnv({ CRANK_HOME: makeCrankHome() }),
+        detached: true,
+        stdio: "ignore",
+      },
+    );
+    children.push(child);
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect(child.exitCode).toBeNull();
+      expect(readLocal(root)).toEqual({ digest: true, session_text: false });
+      digestWriter.exec(
+        "UPDATE sessions SET position_uuid = 'u29', position_ts = '2026-01-02T03:04:29.000Z' WHERE id = 's1'",
+      );
+      digestWriter.exec("COMMIT");
+    } finally {
+      digestWriter.close();
+    }
+    expect(await exited).toBe(0);
+    expect(readLocal(root)).toEqual({ digest: true });
+    expect(readSessionText(root)?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "u29", outcome: "skipped" },
+    ]);
+  }, 20_000);
+
+  test("purge --yes deletes the text from the file and its WAL, and the back-fill never restores it", () => {
+    const root = digestProject({}, temps);
+    const j = journey(root, [ok()], { skipJob: true });
+    digested(root, "s1", pos(29), j.transcript);
+    // An open connection keeps SQLite from folding the log into the file when the back-fill exits.
+    const opened = openTextForWrite(root);
+    if (opened.status !== "open") throw new Error(opened.status);
+    try {
+      expect(textJob(root).status).toBe(0);
+      expect(fs.readFileSync(`${sessionsFile(root)}-wal`).includes(MARKER)).toBe(true);
+      expect(sessionTextBytes(root).includes(MARKER)).toBe(true);
+
+      const purge = sessionTextCli(root, "purge", "--yes");
+      expect(purge.status).toBe(0);
+      expect(purge.stdout).toBe(
+        "crank-mem: deleted the stored text of 1 session.\n" +
+          "crank-mem: sessions digested from now on keep their text; `crank-mem session-text off` stops that.\n",
+      );
+      const purged = readSessionText(root);
+      expect(purged?.deltas).toEqual([]);
+      expect(purged?.coverage).toMatchObject([
+        { session_id: "s1", through_uuid: "u29", outcome: "purged" },
+      ]);
+      expect(sessionTextBytes(root).includes(MARKER)).toBe(false);
+    } finally {
+      opened.store.close();
+    }
+    expect(textJob(root).status).toBe(0);
+    expect(readSessionText(root)?.deltas).toEqual([]);
+    expect(sessionTextBytes(root).includes(MARKER)).toBe(false);
+
+    appendRecords(j.transcript, laterRecords().records);
+    stop(j);
+    expect(rerun(j).status).toBe(0);
+    const kept = readSessionText(root);
+    expect(kept?.deltas.length).toBe(1);
+    expect(kept?.deltas[0]).toMatchObject({ source: "digest", start_uuid: "u29" });
+  });
+
+  test("purge never deletes a store another process holds", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(textJob(root).status).toBe(0);
+    const inode = fs.statSync(sessionsFile(root)).ino;
+    const before = readSessionText(root);
+    const hold = holdWriteLock(sessionsFile(root));
+    try {
+      const purge = sessionTextCli(root, "purge", "--yes", "--busy-ms", "200");
+      expect(purge.status).toBe(1);
+      expect(purge.stderr).toContain("sessions.db is busy; nothing deleted");
+    } finally {
+      hold.release();
+    }
+    expect(readSessionText(root)).toEqual(before);
+    expect(fs.statSync(sessionsFile(root)).ino).toBe(inode);
+  });
+
+  test("purge never replaces a store whose creation another process is holding", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+    const creator = new mod.DatabaseSync(sessionsFile(root), { timeout: 0 });
+    creator.exec("PRAGMA journal_mode=WAL");
+    creator.exec("BEGIN IMMEDIATE");
+    const inode = fs.statSync(sessionsFile(root)).ino;
+    try {
+      const purge = sessionTextCli(root, "purge", "--yes", "--busy-ms", "200");
+      expect(purge.status).toBe(1);
+      expect(purge.stderr).toContain("sessions.db is busy; nothing deleted");
+    } finally {
+      creator.exec("ROLLBACK");
+      creator.close();
+    }
+    expect(fs.statSync(sessionsFile(root)).ino).toBe(inode);
+  });
+
+  test("purge with no sessions.db marks every digested session", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(fs.existsSync(sessionsFile(root))).toBe(false);
+    const purge = sessionTextCli(root, "purge", "--yes");
+    expect(purge.status).toBe(0);
+    expect(purge.stdout).toStartWith("crank-mem: deleted the stored text of 0 sessions.\n");
+    expect(readSessionText(root)?.deltas).toEqual([]);
+    expect(readSessionText(root)?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "u29", outcome: "purged" },
+    ]);
+    expect(textJob(root).status).toBe(0);
+    expect(readSessionText(root)?.deltas).toEqual([]);
+  });
+
+  test("purge without --yes and without a terminal deletes nothing and exits 1", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    expect(textJob(root).status).toBe(0);
+    const before = readSessionText(root);
+    const purge = sessionTextCli(root, "purge");
+    expect(purge.status).toBe(1);
+    expect(purge.stderr).toContain(
+      "crank-mem: nothing deleted; pass --yes to delete without a prompt.",
+    );
+    expect(readSessionText(root)).toEqual(before);
+  });
+
+  test("purge replaces a sessions.db that is not a database", () => {
+    const root = digestProject({}, temps);
+    digested(root, "s1", pos(29));
+    fs.writeFileSync(sessionsFile(root), "not a database");
+    const purge = sessionTextCli(root, "purge", "--yes");
+    expect(purge.status).toBe(0);
+    expect(readSessionText(root)?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "u29", outcome: "purged" },
+    ]);
+  });
+
+  test("any other argument prints the usage and exits 1", () => {
+    const root = digestProject({}, temps);
+    for (const args of [[], ["maybe"], ["on", "off"]]) {
+      const run = sessionTextCli(root, ...args);
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain("Usage: crank-mem session-text on|off|purge [--yes]");
+    }
   });
 });

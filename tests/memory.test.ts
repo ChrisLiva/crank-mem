@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type * as sqlite from "node:sqlite";
 import {
   MEMORY_FILE,
   memoryPath,
@@ -1246,6 +1247,50 @@ describe("read methods", () => {
       { id: "b", transcriptPath: "/t/b.jsonl", position: P1 },
       { id: "a", transcriptPath: "/t/a.jsonl", position: P2 },
     ]);
+  });
+
+  test("withOwnSessions holds the store's write lock while its function runs", () => {
+    const file = tmpFile();
+    const memory = writable(file);
+    memory.appendDigest(digest("a", null, P2));
+    memory.appendDigest(digest("b", null, P1));
+    const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+    const other = new mod.DatabaseSync(file, { timeout: 0 });
+    try {
+      const seen = memory.withOwnSessions((sessions) => {
+        let code: unknown = null;
+        try {
+          other.exec("BEGIN IMMEDIATE");
+        } catch (err) {
+          code = (err as { errcode?: unknown }).errcode;
+        }
+        return { sessions, code };
+      });
+      expect(seen.code).toBe(5);
+      expect(seen.sessions).toEqual(memory.ownSessions());
+      other.exec("BEGIN IMMEDIATE");
+      other.exec("ROLLBACK");
+    } finally {
+      other.close();
+    }
+  });
+
+  test("withOwnSessions releases the lock when its function throws", () => {
+    const file = tmpFile();
+    const memory = writable(file);
+    expect(() =>
+      memory.withOwnSessions(() => {
+        throw new Error("boom");
+      }),
+    ).toThrow("boom");
+    const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+    const other = new mod.DatabaseSync(file, { timeout: 0 });
+    try {
+      other.exec("BEGIN IMMEDIATE");
+      other.exec("ROLLBACK");
+    } finally {
+      other.close();
+    }
   });
 
   test("return the seeded rows", async () => {

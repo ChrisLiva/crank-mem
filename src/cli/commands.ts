@@ -34,6 +34,12 @@ export const COMMANDS = {
     value: [],
     bool: [],
   },
+  "session-text": {
+    summary: "Keep digested sessions' text, stop keeping it, or delete what is kept",
+    usage: "Usage: crank-mem session-text on|off|purge [--yes]",
+    value: ["busy-ms"],
+    bool: ["yes"],
+  },
   search: {
     summary: "Search stored memory by meaning or keyword",
     usage:
