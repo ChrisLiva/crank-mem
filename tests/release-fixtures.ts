@@ -7,7 +7,6 @@ import { spawn, spawnSync } from "node:child_process";
 import { EMBED_MODEL, MODEL_FILES } from "../src/daemon/embedder.ts";
 import { cliVersion } from "../src/cli/version.ts";
 import { registerProject } from "../src/hooks/lib/registry.ts";
-import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import {
   REPO_ROOT,
   children,
@@ -18,6 +17,7 @@ import {
   stopDigests,
   tempDir,
   withEnv,
+  withoutDaemon,
   writeFiles,
   type CliRun,
 } from "./helpers.ts";
@@ -97,14 +97,8 @@ export function runInstalled(
 ): CliRun {
   // `init` and `upgrade` start a daemon on files that await a parse; a stop state for the run keeps
   // that daemon out of tests that assert on release checks, pruning and daemon files.
-  const quiet =
-    (args[0] === "init" || args[0] === "upgrade") && !fs.existsSync(path.join(home, STOP_FILE));
-  if (quiet) stopDigests(home);
-  try {
-    return spawnInstalled(home, cwd, args, env);
-  } finally {
-    if (quiet) fs.rmSync(path.join(home, STOP_FILE), { force: true });
-  }
+  const spawn = () => spawnInstalled(home, cwd, args, env);
+  return args[0] === "init" || args[0] === "upgrade" ? withoutDaemon(home, spawn) : spawn();
 }
 
 function spawnInstalled(

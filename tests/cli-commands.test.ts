@@ -102,7 +102,7 @@ describe("init and upgrade start the parse", () => {
       CRANK_HOME: home,
     };
     try {
-      const init = runCli(root, ["init", "--yes", "--codex", "skip"], env);
+      const init = runCli(root, ["init", "--yes", "--codex", "skip"], env, { daemon: true });
       expect(init.status).toBe(0);
       expect(init.stdout).toContain("  indexed 1 files → .crank/code.db\n");
       expect(init.stdout).not.toContain("audit");
@@ -112,7 +112,7 @@ describe("init and upgrade start the parse", () => {
       fs.rmSync(path.join(home, "daemon.json"), { force: true });
       for (const name of ["code.db", "code.db-wal", "code.db-shm"])
         fs.rmSync(path.join(root, ".crank", name), { force: true });
-      const upgrade = runCli(root, ["upgrade"], env);
+      const upgrade = runCli(root, ["upgrade"], env, { daemon: true });
       expect(upgrade.status).toBe(0);
       expect(upgrade.stdout).toMatch(SCAN_LINE);
       expect(await daemonUp(home)).toBe(true);

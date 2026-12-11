@@ -248,25 +248,49 @@ export function withEnv<T>(vars: Record<string, string>, fn: () => T): T {
 }
 
 /**
- * Run the crank-mem CLI as a child process, with fresh temp CODEX_HOME and CRANK_HOME and a
- * current dashboard fixture as CRANK_DASHBOARD_DIR unless `env` overrides them.
+ * Runs `fn` with a stop state in `home`, so the daemon that `init` and `upgrade` start never runs
+ * under the test, and puts the home back as it was. A home that already holds a stop state, or is
+ * not a directory, runs `fn` as it is.
  */
-export function runCli(cwd: string, args: string[], env?: Record<string, string>): CliRun {
-  const home = makeCrankHome();
-  // `init` and `upgrade` start a parsing daemon; in a throwaway home nothing ever stops it, and it
-  // rewrites code.db under the test (an uninstall then keeps code.db as "what other tools wrote").
-  if (args[0] === "init" || args[0] === "upgrade") stopDigests(home);
-  const result = spawnSync(process.execPath, [path.join(REPO_ROOT, "src/cli/main.ts"), ...args], {
-    cwd,
-    encoding: "utf-8",
-    timeout: 30_000,
-    env: childEnv({
-      CODEX_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "crank-codexhome-")),
-      CRANK_HOME: home,
-      CRANK_DASHBOARD_DIR: sharedDashboardDir(),
-      ...env,
-    }),
-  });
+export function withoutDaemon<T>(home: string, fn: () => T): T {
+  const quiet =
+    fs.statSync(home, { throwIfNoEntry: false })?.isDirectory() === true &&
+    !fs.existsSync(path.join(home, STOP_FILE));
+  if (quiet) stopDigests(home);
+  try {
+    return fn();
+  } finally {
+    if (quiet) fs.rmSync(path.join(home, STOP_FILE), { force: true });
+  }
+}
+
+/**
+ * Run the crank-mem CLI as a child process, with fresh temp CODEX_HOME and CRANK_HOME and a
+ * current dashboard fixture as CRANK_DASHBOARD_DIR unless `env` overrides them. `init` and
+ * `upgrade` run under `withoutDaemon`, unless `opts.daemon` lets the daemon start: that daemon
+ * rewrites `code.db`, and `config.json`'s id once a first commit exists, under the test.
+ */
+export function runCli(
+  cwd: string,
+  args: string[],
+  env?: Record<string, string>,
+  opts: { daemon?: boolean } = {},
+): CliRun {
+  const home = env?.CRANK_HOME ?? makeCrankHome();
+  const run = () =>
+    spawnSync(process.execPath, [path.join(REPO_ROOT, "src/cli/main.ts"), ...args], {
+      cwd,
+      encoding: "utf-8",
+      timeout: 30_000,
+      env: childEnv({
+        CODEX_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "crank-codexhome-")),
+        CRANK_HOME: home,
+        CRANK_DASHBOARD_DIR: sharedDashboardDir(),
+        ...env,
+      }),
+    });
+  const startsDaemon = (args[0] === "init" || args[0] === "upgrade") && !opts.daemon;
+  const result = startsDaemon ? withoutDaemon(home, run) : run();
   return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -846,12 +870,10 @@ export function secondClone(
   return { root: clone, home };
 }
 
-/** Runs `upgrade` in `clone` under `home` so the registry lists it, then clears the stop state that kept its daemon from starting. */
+/** Runs `upgrade` in `clone` under `home`, so the registry lists it. */
 export function registerClone(clone: string, home: string): void {
-  stopDigests(home);
   const run = runCli(clone, ["upgrade"], { CRANK_HOME: home });
   if (run.status !== 0) throw new Error(`upgrade in ${clone}: ${run.stderr}${run.stdout}`);
-  fs.rmSync(path.join(home, STOP_FILE), { force: true });
 }
 
 /** Copies a store file after a TRUNCATE checkpoint folds its WAL in, so the copy needs no `-wal`. */
