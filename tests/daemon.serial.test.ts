@@ -685,7 +685,8 @@ async function autoSetup(
   expect(runInstalled(e.home, P, ["init", "--yes"]).status).toBe(0);
   // Parse here, so the daemon starts no graph-job ahead of the digest these tests wait on.
   expect(runCli(P, ["scan"], { CRANK_HOME: e.home }).status).toBe(0);
-  expect(runInstalled(e.home, P, ["digest", "on"]).status).toBe(0);
+  // A person's shell: only a person's run records the session-text announcement the auto-update tests clear.
+  expect(runInstalled(e.home, P, ["digest", "on"], { CLAUDECODE: "" }).status).toBe(0);
   const release = await releaseServer(versions);
   const bun = fakeTool("bun", "runtime");
   const env = {

@@ -296,7 +296,13 @@ const OFF_LINE =
   "crank-mem: session text off. Stored text stays until `crank-mem session-text purge` deletes it.\n";
 const ON_LINE = `crank-mem: session text on. Sessions digested from now on keep their text; sessions digested while it was off do not. ${KEPT}\n`;
 
-const sessionTextCli = (root: string, ...args: string[]) => runCli(root, ["session-text", ...args]);
+/** A person's shell: the announcement is recorded only for a run that is not an agent's. */
+const PERSON = { CLAUDECODE: "" };
+/** An agent's shell, as Claude Code's Bash tool sets it up. */
+const AGENT = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "agent-session" };
+
+const sessionTextCli = (root: string, ...args: string[]) =>
+  runCli(root, ["session-text", ...args], PERSON);
 const sessionsFile = (root: string) => path.join(root, CRANK_DIR, "sessions.db");
 const readLocal = (root: string) => JSON.parse(fs.readFileSync(localConfig(root), "utf8"));
 
@@ -510,7 +516,7 @@ describe("session-text", () => {
       [path.join(REPO_ROOT, "src/cli/main.ts"), "session-text", "on", "--busy-ms", "5000"],
       {
         cwd: root,
-        env: childEnv({ CRANK_HOME: makeCrankHome() }),
+        env: childEnv({ CRANK_HOME: makeCrankHome(), ...PERSON }),
         detached: true,
         stdio: "ignore",
       },
@@ -553,12 +559,12 @@ describe("session-text", () => {
     const root = digestProject({}, temps);
     digested(root, "s1", pos(29));
     expect(sessionTextCli(root, "off").status).toBe(0);
-    const early = runCli(root, ["upgrade"]);
+    const early = runCli(root, ["upgrade"], PERSON);
     expect(early.status).toBe(0);
     expect(early.stdout).not.toContain("crank-mem: session text on:");
     expect(sessionTextCli(root, "on")).toMatchObject({ status: 0, stdout: ON_LINE, stderr: "" });
     expect(readLocal(root).session_text_announced).toBe(true);
-    const later = runCli(root, ["upgrade"]);
+    const later = runCli(root, ["upgrade"], PERSON);
     expect(later.status).toBe(0);
     expect(later.stdout).not.toContain("session text");
     expect(later.stderr).not.toContain("session text");
@@ -581,7 +587,7 @@ describe("session-text", () => {
       [path.join(REPO_ROOT, "src/cli/main.ts"), "session-text", "on"],
       {
         cwd: root,
-        env: childEnv({ CRANK_HOME: makeCrankHome() }),
+        env: childEnv({ CRANK_HOME: makeCrankHome(), ...PERSON }),
         detached: true,
         stdio: "ignore",
       },
@@ -833,11 +839,11 @@ describe("upgrade", () => {
 
   /** Runs `upgrade` twice: the announcement and its marker the first time, no announcement the second. */
   function announcesOnce(root: string): void {
-    const first = runCli(root, ["upgrade"]);
+    const first = runCli(root, ["upgrade"], PERSON);
     expect(first.status).toBe(0);
     expect(first.stdout).toContain(LINE);
     expect(readLocal(root).session_text_announced).toBe(true);
-    const second = runCli(root, ["upgrade"]);
+    const second = runCli(root, ["upgrade"], PERSON);
     expect(second.status).toBe(0);
     expect(second.stdout).not.toContain(ANNOUNCED);
   }
@@ -869,7 +875,7 @@ describe("upgrade", () => {
       localConfig(root),
       JSON.stringify({ ...readLocal(root), session_text_announced: true }),
     );
-    const run = runCli(root, ["upgrade"]);
+    const run = runCli(root, ["upgrade"], PERSON);
     expect(run.status).toBe(0);
     expect(run.stdout).not.toContain(ANNOUNCED);
     expect(run.stderr).not.toContain("session text");
@@ -878,12 +884,12 @@ describe("upgrade", () => {
   test("a sessions.db that cannot be opened is reported once and never called kept", () => {
     const root = digestProject({}, temps);
     fs.symlinkSync(path.join(tempDir("crank-text-"), "gone", "sessions.db"), sessionsFile(root));
-    const first = runCli(root, ["upgrade"]);
+    const first = runCli(root, ["upgrade"], PERSON);
     expect(first.status).toBe(0);
     expect(first.stdout).not.toContain(ANNOUNCED);
     expect(first.stderr).toContain(CANNOT_OPEN("unreadable"));
     expect(readLocal(root).session_text_announced).toBe(true);
-    const second = runCli(root, ["upgrade"]);
+    const second = runCli(root, ["upgrade"], PERSON);
     expect(second.status).toBe(0);
     expect(second.stdout).not.toContain(ANNOUNCED);
     expect(second.stderr).not.toContain("cannot be opened");
@@ -899,7 +905,7 @@ describe("upgrade", () => {
         db.exec("PRAGMA user_version = 99");
         db.close();
       }
-      const run = runCli(root, ["upgrade"]);
+      const run = runCli(root, ["upgrade"], PERSON);
       expect(run.status).toBe(0);
       expect(run.stdout).not.toContain(ANNOUNCED);
       expect(run.stderr).toContain(CANNOT_OPEN(status));
@@ -907,20 +913,55 @@ describe("upgrade", () => {
     });
   }
 
+  test("an agent's upgrade prints the line and records nothing, and the next person's run prints it again and records it", () => {
+    const root = digestProject({}, temps);
+    const agent = runCli(root, ["upgrade"], AGENT);
+    expect(agent.status).toBe(0);
+    expect(agent.stdout).toContain(LINE);
+    expect(readLocal(root).session_text_announced).toBeUndefined();
+    const person = runCli(root, ["upgrade"], PERSON);
+    expect(person.stdout).toContain(LINE);
+    expect(readLocal(root).session_text_announced).toBe(true);
+  });
+
+  test("an agent's digest on prints the line and records nothing, and the next person's run prints it again and records it", () => {
+    const root = digestProject({}, temps);
+    const line = "crank-mem: each digested session's conversation is kept in .crank/sessions.db.";
+    expect(runCli(root, ["digest", "off"], PERSON).status).toBe(0);
+    const agent = runCli(root, ["digest", "on"], AGENT);
+    expect(agent.status).toBe(0);
+    expect(agent.stdout).toContain(`${line} ${KEPT}\n`);
+    expect(readLocal(root).session_text_announced).toBeUndefined();
+    const person = runCli(root, ["digest", "on"], PERSON);
+    expect(person.stdout).toContain(`${line} ${KEPT}\n`);
+    expect(readLocal(root).session_text_announced).toBe(true);
+  });
+
+  test("an agent's session-text on prints the line and records nothing, and the next person's run prints it again and records it", () => {
+    const root = digestProject({}, temps);
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    const agent = runCli(root, ["session-text", "on"], AGENT);
+    expect(agent).toMatchObject({ status: 0, stdout: ON_LINE });
+    expect(readLocal(root).session_text_announced).toBeUndefined();
+    expect(sessionTextCli(root, "off").status).toBe(0);
+    expect(sessionTextCli(root, "on")).toMatchObject({ status: 0, stdout: ON_LINE });
+    expect(readLocal(root).session_text_announced).toBe(true);
+  });
+
   test("an upgrade the daemon runs does not count as telling the user", () => {
     const root = digestProject({}, temps);
-    const unattended = runCli(root, ["upgrade"], { CRANK_UNATTENDED: "1" });
+    const unattended = runCli(root, ["upgrade"], { ...PERSON, CRANK_UNATTENDED: "1" });
     expect(unattended.status).toBe(0);
     expect(unattended.stdout).not.toContain(ANNOUNCED);
     expect(readLocal(root).session_text_announced).toBeUndefined();
-    expect(runCli(root, ["upgrade"]).stdout).toContain(LINE);
+    expect(runCli(root, ["upgrade"], PERSON).stdout).toContain(LINE);
   });
 
   test("says nothing and creates no file with digests off", () => {
     const root = makeCrankProject();
     temps.push(root);
     for (let i = 0; i < 2; i++) {
-      const run = runCli(root, ["upgrade"]);
+      const run = runCli(root, ["upgrade"], PERSON);
       expect(run.status).toBe(0);
       expect(run.stdout).not.toContain(ANNOUNCED);
     }
@@ -934,7 +975,7 @@ describe("upgrade", () => {
     const root = digestProject({}, temps);
     expect(sessionTextCli(root, "off").status).toBe(0);
     for (let i = 0; i < 2; i++) {
-      const run = runCli(root, ["upgrade"]);
+      const run = runCli(root, ["upgrade"], PERSON);
       expect(run.status).toBe(0);
       expect(run.stdout).not.toContain(ANNOUNCED);
     }

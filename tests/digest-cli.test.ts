@@ -43,6 +43,8 @@ function localConfig(root: string): Record<string, unknown> {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")) : {};
 }
 
+/** A person's shell: the announcement is recorded only for a run that is not an agent's. */
+const PERSON = { CLAUDECODE: "" };
 const ON_LINE = "crank-mem: digests on. They run on your Claude login through `claude -p`.\n";
 const KEPT =
   "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
@@ -61,7 +63,7 @@ describe("digest on|off", () => {
     expect("digest" in readConfig(root)).toBe(false);
     const local = localConfig(root);
     expect("digest" in local).toBe(false);
-    const on = runCli(root, ["digest", "on"], { CRANK_HOME: makeCrankHome() });
+    const on = runCli(root, ["digest", "on"], { CRANK_HOME: makeCrankHome(), ...PERSON });
     expect(on.status).toBe(0);
     expect(on.stdout).toBe(ON);
     expect(on.stderr).toBe(NOT_READY);
@@ -79,7 +81,7 @@ describe("digest on|off", () => {
     const db = path.join(root, ".crank/memory.db");
     const bytes = Buffer.from([0, 1, 2, 0xff, 0xfe, 0x53, 0x51, 0x4c]);
     fs.writeFileSync(db, bytes);
-    expect(runCli(sub, ["digest", "on"]).stdout).toBe(ON);
+    expect(runCli(sub, ["digest", "on"], PERSON).stdout).toBe(ON);
     expect(localConfig(root)).toEqual({ ...local, digest: true, session_text_announced: true });
     expect(fs.existsSync(path.join(sub, ".crank"))).toBe(false);
     expect(runCli(sub, ["digest", "off"]).stdout).toBe(OFF);
@@ -101,7 +103,7 @@ describe("digest on|off", () => {
 
   test("digest on records the announcement, so a later upgrade does not repeat it", () => {
     const root = initedCopy();
-    const env = { CRANK_HOME: makeCrankHome() };
+    const env = { CRANK_HOME: makeCrankHome(), ...PERSON };
     expect(runCli(root, ["digest", "on"], env).stdout).toContain("conversation is kept in");
     const upgrade = runCli(root, ["upgrade"], env);
     expect(upgrade.status).toBe(0);

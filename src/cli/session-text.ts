@@ -8,6 +8,7 @@ import {
   setSessionText,
 } from "../hooks/lib/config.ts";
 import { UNATTENDED_ENV } from "../hooks/lib/spool.ts";
+import { cliActor } from "../hooks/lib/usage.ts";
 import { openStoreForWrite, type Memory } from "../hooks/lib/memory.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import {
@@ -207,8 +208,9 @@ const ANNOUNCEMENT = {
   upgrade: `crank-mem: session text on: each digested session's conversation is kept in .crank/sessions.db, and sessions digested earlier are added from their transcripts while those remain. ${KEPT}`,
 };
 
-/** Records in config.local.json that the user was told; a throw costs only this step. */
+/** Records in config.local.json that the user was told, when a person ran the command; an agent's shell reads the line for the model, not the user. A throw costs only this step. */
 function recordAnnounced(root: string): void {
+  if (process.env[UNATTENDED_ENV] || cliActor().agent !== "manual") return;
   try {
     markSessionTextAnnounced(storeDir(root));
   } catch (err) {
@@ -225,9 +227,9 @@ function cannotOpen(status: "newer" | "damaged" | "unreadable"): string {
 }
 
 /**
- * Tells the user session text is kept, then records that in config.local.json: the line when the store opens,
- * a failure line when it cannot. Silent when the daemon runs the command, since nobody reads its output, and
- * when text is off; a throw costs only this step.
+ * Tells the user session text is kept, then records that in config.local.json when a person ran the command: the
+ * line when the store opens, a failure line when it cannot. Silent when the daemon runs the command, since nobody
+ * reads its output, and when text is off; a throw costs only this step.
  */
 export function announceSessionText(root: string, kind: keyof typeof ANNOUNCEMENT): void {
   if (process.env[UNATTENDED_ENV]) return;
@@ -237,7 +239,7 @@ export function announceSessionText(root: string, kind: keyof typeof ANNOUNCEMEN
     if (opened.status === "open") opened.store.close();
     if (opened.status === "open" || opened.status === "busy") console.log(ANNOUNCEMENT[kind]);
     else console.error(cannotOpen(opened.status));
-    markSessionTextAnnounced(storeDir(root));
+    recordAnnounced(root);
   } catch (err) {
     console.error(`crank-mem: session text check skipped (${errorMessage(err)})`);
   }
