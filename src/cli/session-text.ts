@@ -98,10 +98,7 @@ function turnOff(root: string, busyMs: number): number {
   return 0;
 }
 
-/**
- * Runs `body` with `memory.db` and `sessions.db` open, `memory.db` opened first and closed last; a store that does
- * not open returns `fail`'s number for it.
- */
+/** `memory.db` opens first, so an unreadable one stops the command before a damaged `sessions.db` is reported or replaced. */
 function withStores(
   root: string,
   busyMs: number,

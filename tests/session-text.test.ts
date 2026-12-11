@@ -457,19 +457,8 @@ describe("session-text", () => {
     expect(readSessionText(root)).toEqual(before);
   });
 
-  /** Runs `act` with each file of `memory.db` unreadable, restoring their modes whatever happens. */
-  function whileMemoryUnreadable<T>(root: string, act: () => T): T {
-    const files = ["memory.db", "memory.db-wal", "memory.db-shm"]
-      .map((name) => path.join(root, CRANK_DIR, name))
-      .filter((file) => fs.existsSync(file))
-      .map((file) => ({ file, mode: fs.statSync(file).mode & 0o777 }));
-    for (const { file } of files) fs.chmodSync(file, 0o000);
-    try {
-      return act();
-    } finally {
-      for (const { file, mode } of files) fs.chmodSync(file, mode);
-    }
-  }
+  const memoryFiles = (root: string) =>
+    ["memory.db", "memory.db-wal", "memory.db-shm"].map((name) => path.join(root, CRANK_DIR, name));
 
   test("on and purge stop, changing nothing, when memory.db cannot be opened", () => {
     const stays = "crank-mem: session text stays off (memory.db: unreadable).\n";
@@ -479,7 +468,7 @@ describe("session-text", () => {
     expect(textJob(root).status).toBe(0);
     expect(sessionTextCli(root, "off").status).toBe(0);
     const kept = readSessionText(root);
-    whileMemoryUnreadable(root, () => {
+    whileUnreadable(memoryFiles(root), () => {
       expect(sessionTextCli(root, "on")).toMatchObject({ status: 1, stdout: "", stderr: stays });
       expect(sessionTextCli(root, "purge", "--yes")).toMatchObject({
         status: 1,
@@ -494,7 +483,7 @@ describe("session-text", () => {
     digested(broken, "s1", pos(29));
     expect(sessionTextCli(broken, "off").status).toBe(0);
     fs.writeFileSync(sessionsFile(broken), "not a database");
-    whileMemoryUnreadable(broken, () => {
+    whileUnreadable(memoryFiles(broken), () => {
       expect(sessionTextCli(broken, "on")).toMatchObject({ status: 1, stdout: "", stderr: stays });
       expect(sessionTextCli(broken, "purge", "--yes")).toMatchObject({
         status: 1,
@@ -694,14 +683,16 @@ describe("session-text", () => {
     ]);
   });
 
-  /** Runs `act` with the transcript unreadable, restoring its mode whatever happens. */
-  function whileUnreadable<T>(file: string, act: () => T): T {
-    const mode = fs.statSync(file).mode & 0o777;
-    fs.chmodSync(file, 0o000);
+  /** Runs `act` with each of `files` that exists unreadable, restoring their modes whatever happens. */
+  function whileUnreadable<T>(files: string[], act: () => T): T {
+    const modes = files
+      .filter((file) => fs.existsSync(file))
+      .map((file) => ({ file, mode: fs.statSync(file).mode & 0o777 }));
+    for (const { file } of modes) fs.chmodSync(file, 0o000);
     try {
       return act();
     } finally {
-      fs.chmodSync(file, mode);
+      for (const { file, mode } of modes) fs.chmodSync(file, mode);
     }
   }
 
@@ -710,7 +701,7 @@ describe("session-text", () => {
     const file = digested(root, "s1", pos(19));
     expect(textJob(root).status).toBe(0);
     seedMemory(root, [{ title: "b" }], { session: "s1", next: pos(29), transcriptPath: file });
-    expect(whileUnreadable(file, () => sessionTextCli(root, "purge", "--yes").status)).toBe(0);
+    expect(whileUnreadable([file], () => sessionTextCli(root, "purge", "--yes").status)).toBe(0);
     expect(textJob(root).status).toBe(0);
     const purged = readSessionText(root);
     expect(purged?.deltas).toEqual([]);
@@ -732,7 +723,7 @@ describe("session-text", () => {
     restored(root);
     digested(root, "s1", at("u28", "29"), file);
     expect(sessionTextCli(root, "off").status).toBe(0);
-    expect(whileUnreadable(file, () => sessionTextCli(root, "on").status)).toBe(0);
+    expect(whileUnreadable([file], () => sessionTextCli(root, "on").status)).toBe(0);
     expect(readSessionText(root)?.coverage).toMatchObject([
       { session_id: "s1", through_uuid: "u28", outcome: "skipped" },
     ]);
@@ -762,7 +753,7 @@ describe("session-text", () => {
     const stored = readSessionText(root)?.deltas;
     expect(sessionTextCli(root, "off").status).toBe(0);
     seedMemory(root, [{ title: "b" }], { session: "s1", next: pos(29), transcriptPath: file });
-    expect(whileUnreadable(file, () => sessionTextCli(root, "on").status)).toBe(0);
+    expect(whileUnreadable([file], () => sessionTextCli(root, "on").status)).toBe(0);
     expect(textJob(root).status).toBe(0);
     const marked = readSessionText(root);
     expect(marked?.deltas).toEqual(stored);
