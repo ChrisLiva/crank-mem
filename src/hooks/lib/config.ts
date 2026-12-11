@@ -80,7 +80,8 @@ export interface CrankConfig {
   digest: boolean;
   /**
    * Keep each digested stretch's prose in the project's session-text store (on by default).
-   * Read only from config.local.json, where only `false` turns it off.
+   * Read only from config.local.json, where only `false` turns it off; a config.local.json that exists
+   * but does not parse turns it off.
    */
   session_text: boolean;
   /** The project's id (`identity.ts`); "" on an install that has none. */
@@ -130,9 +131,10 @@ const CODEX_CHOICES: readonly CodexChoice[] = ["skip", "review", "trust"];
  */
 export function loadConfig(crankDir: string): CrankConfig {
   const config = defaultConfig();
-  const local = readJsonObject(path.join(crankDir, LOCAL_CONFIG_FILE));
+  const localFile = path.join(crankDir, LOCAL_CONFIG_FILE);
+  const local = readJsonObject(localFile);
   config.digest = local?.digest === true;
-  config.session_text = local?.session_text !== false;
+  config.session_text = local === null ? !fs.existsSync(localFile) : local.session_text !== false;
   const raw = readJsonObject(path.join(crankDir, CONFIG_FILE));
   if (raw !== null) loadShared(config, raw);
   if (typeof local?.clone_root === "string") config.clone_root = local.clone_root;

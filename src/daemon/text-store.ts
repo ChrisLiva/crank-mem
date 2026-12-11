@@ -8,6 +8,7 @@ import {
   type Position,
   type StoreRead,
 } from "../hooks/lib/memory.ts";
+import { loadConfig } from "../hooks/lib/config.ts";
 import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
@@ -47,6 +48,11 @@ CREATE TABLE coverage (
   updated_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 `;
+
+/** Session text's switch, read from the config beside the project's store: a linked worktree reads its main checkout's. */
+export function sessionTextOn(root: string): boolean {
+  return loadConfig(storeDir(root)).session_text;
+}
 
 /** The span of a session a write accounts for: from the coverage position it must find, to the position it moves coverage to. */
 export type Stretch = { sessionId: string; from: Position | null; to: Position };

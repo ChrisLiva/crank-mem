@@ -186,6 +186,14 @@ describe("session_text", () => {
     }
   });
 
+  test("a config.local.json that does not parse reads session text as off", () => {
+    for (const content of ["{not json", "[1]"]) {
+      const dir = dirWithConfig("{}");
+      fs.writeFileSync(path.join(dir, LOCAL_CONFIG_FILE), content);
+      expect(loadConfig(dir).session_text).toBe(false);
+    }
+  });
+
   test("a committed config.json cannot turn it off and saving never writes it there", () => {
     const dir = dirWithConfig(JSON.stringify({ session_text: false }));
     expect(loadConfig(dir).session_text).toBe(true);

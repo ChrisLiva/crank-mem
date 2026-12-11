@@ -1161,6 +1161,32 @@ describe("session text", () => {
     expect(fs.readFileSync(sessionsDb(root), "utf8")).toBe("not a database");
   });
 
+  test("a linked worktree's digest keeps no text when its main checkout turned session text off", () => {
+    const main = digestProject({}, temps);
+    git(main, "init", "-q", "-b", "main");
+    git(main, "add", "-f", ".crank/config.json");
+    gitCommit(main, "install");
+    fs.writeFileSync(localConfig(main), JSON.stringify({ digest: true, session_text: false }));
+    const tree = path.join(tempDir("crank-tree-"), "wt");
+    git(main, "worktree", "add", "-q", tree);
+    fs.writeFileSync(localConfig(tree), JSON.stringify({ digest: true }));
+    const { job } = journey(tree, [ok()]);
+    expect(job.status).toBe(0);
+    expect(search(main, "EEXIST")).toMatch(/ bugfix Lock file writes retry on EEXIST\n$/);
+    expect(fs.existsSync(sessionsDb(main))).toBe(false);
+  });
+
+  test("a config.local.json beside the store that does not parse keeps no text and leaves the digest stored", () => {
+    const root = digestProject({}, temps);
+    fs.writeFileSync(localConfig(root), "{not json");
+    const { job, spool } = journey(root, [ok()]);
+    expect(job.status).toBe(0);
+    expect(spool).toEqual([]);
+    expect(job.stderr).not.toContain("session text");
+    expect(search(root, "EEXIST")).toMatch(/ bugfix Lock file writes retry on EEXIST\n$/);
+    expect(fs.existsSync(sessionsDb(root))).toBe(false);
+  });
+
   test("a newer sessions.db is left alone silently", () => {
     const root = digestProject({}, temps);
     const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;

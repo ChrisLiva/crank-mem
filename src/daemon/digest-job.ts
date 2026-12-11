@@ -43,7 +43,7 @@ import { byCodeUnit } from "../hooks/lib/indexable.ts";
 import { CONSOLIDATE_EVERY_MS, consolidate } from "./consolidate.ts";
 import { askClaude, RUN_TIMEOUT_MS } from "./gateway.ts";
 import { redact } from "./redact.ts";
-import { openTextForWrite } from "./text-store.ts";
+import { openTextForWrite, sessionTextOn } from "./text-store.ts";
 import { distill, type Distilled } from "./transcript.ts";
 
 // `crank-mem job <stem>`: digest one spool entry's new transcript records,
@@ -173,10 +173,10 @@ function keepText(
   from: Position | null,
   d: Distilled,
 ): void {
-  if (!loadConfig(path.join(root, CRANK_DIR)).session_text || d.next === null) return;
-  const link = memory.latestDigest(stem);
-  if (link === null) return;
   try {
+    if (d.next === null || !sessionTextOn(root)) return;
+    const link = memory.latestDigest(stem);
+    if (link === null) return;
     const opened = openTextForWrite(root);
     if (opened.status !== "open") {
       if (opened.status !== "newer")

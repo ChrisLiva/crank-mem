@@ -6,6 +6,7 @@ import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
 import { readStoreSync } from "../hooks/lib/memory.ts";
 import {
   openTextForWrite,
+  sessionTextOn,
   readCoverage,
   stretchToFill,
   type Stretch,
@@ -21,7 +22,7 @@ const TEXT_FILL_BUDGET_MS = 30_000;
 /** Digests and session text are both on for the project. */
 function switchesOn(root: string): boolean {
   const config = loadConfig(path.join(root, CRANK_DIR));
-  return config.digest && config.session_text;
+  return config.digest && sessionTextOn(root);
 }
 
 type Item = { transcriptPath: string; stretch: Stretch };
