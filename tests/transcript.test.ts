@@ -243,6 +243,54 @@ describe("prose", () => {
     resultRecord(MARK),
   ];
 
+  const metaText = (text: string, origin?: object) => ({
+    ...userText(text),
+    isMeta: true,
+    ...(origin ? { origin } : {}),
+  });
+  const userBlocks = (texts: string[]) => ({
+    type: "user",
+    message: { role: "user", content: texts.map((text) => ({ type: "text", text })) },
+  });
+  const notNamed = [
+    "Bash",
+    "Read",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "Grep",
+    "Glob",
+    "TaskOutput",
+    "BashOutput",
+    "PowerShell",
+    "MultiEdit",
+    "LS",
+    "NotebookRead",
+    "mcp__claude_ai_Gmail__get_thread",
+    "Frobnicate",
+  ];
+  const droppedInputs: [string, object][] = [
+    ["Edit", { file_path: "a.ts", old_string: MARK, new_string: "x" }],
+    ["Write", { file_path: "a.ts", content: MARK }],
+    ["Read", { file_path: "a.ts", prompt: MARK }],
+    ["Workflow", { script: MARK }],
+    ["PowerShell", { command: MARK }],
+    ["MultiEdit", { file_path: "a.ts", edits: [{ old_string: MARK }] }],
+    ["mcp__x__y", { q: MARK }],
+    ["Frobnicate", { q: MARK }],
+  ];
+  const keptInputs: [string, object][] = [
+    ["Agent", { prompt: MARK }],
+    ["AskUserQuestion", { questions: [{ question: MARK }] }],
+    ["SendMessage", { message: MARK }],
+    ["WebSearch", { query: MARK }],
+    ["WebFetch", { url: "u", prompt: MARK }],
+    ["Read", { file_path: `src/${MARK}.ts` }],
+    ["Edit", { file_path: `src/${MARK}.ts` }],
+    ["Write", { file_path: `src/${MARK}.ts` }],
+    ["Grep", { pattern: MARK }],
+  ];
+
   const rows: [string, object[], boolean][] = [
     ["user text of a `!` command", [userText(`<bash-input>echo ${MARK}</bash-input>`)], false],
     [
@@ -255,22 +303,100 @@ describe("prose", () => {
       [userText(`<bash-stderr>${MARK}</bash-stderr>`)],
       false,
     ],
-    ["a copy of a skill's file", [userText(`Base directory for this skill: /s\n\n${MARK}`)], false],
+    [
+      "a caveat tag with the `!` stdout after it in one text",
+      [
+        userText(
+          `<local-command-caveat>Caveat</local-command-caveat>\n<bash-stdout>${MARK}</bash-stdout>`,
+        ),
+      ],
+      false,
+    ],
+    [
+      "a caveat tag and the `!` stdout in two blocks",
+      [
+        userBlocks([
+          "<local-command-caveat>Caveat</local-command-caveat>",
+          `<bash-stdout>${MARK}</bash-stdout>`,
+        ]),
+      ],
+      false,
+    ],
+    [
+      "user text of a local command's stdout",
+      [userText(`<local-command-stdout>${MARK}</local-command-stdout>`)],
+      false,
+    ],
+    [
+      "a Monitor event",
+      [
+        userText(
+          `<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: "log"</summary>\n<event>${MARK}</event>\n</task-notification>`,
+        ),
+      ],
+      false,
+    ],
+    [
+      "a background command's notice",
+      [
+        userText(
+          `<task-notification>\n<task-id>b2</task-id>\n<status>completed</status>\n<summary>Background command "${MARK}" completed (exit code 0)</summary>\n</task-notification>`,
+        ),
+      ],
+      false,
+    ],
+    ["a copy of a skill's file", [metaText(`Base directory for this skill: /s\n\n${MARK}`)], false],
+    ["a copy of a slash command's prompt", [metaText(`# /apply - Job\n\n${MARK}`)], false],
+    ["an image placeholder", [metaText(`[Image: source: /tmp/${MARK}.png]`)], false],
     ["a Bash call", [bashCall(`echo ${MARK}`)], false],
-    ...["Bash", "Read", "Edit", "Write", "NotebookEdit", "Grep", "Glob"].map(
-      (name): [string, object[], boolean] => [`the result of ${name}`, callThenResult(name), false],
-    ),
+    ...notNamed.map((name): [string, object[], boolean] => [
+      `the result of ${name}`,
+      callThenResult(name),
+      false,
+    ]),
     ["a result whose call is not in the file", [resultRecord(MARK, "no-call")], false],
+    ...droppedInputs.map(([name, input]): [string, object[], boolean] => [
+      `a ${name} call with ${MARK} in an input the form drops`,
+      [toolCall(name, input, "t1")],
+      false,
+    ]),
     ["plain user text", [userText(`please ${MARK}`)], true],
-    ["a task notification", [userText(`<task-notification>${MARK}</task-notification>`)], true],
-    ["a slash-command tag", [userText(`<command-name>/x</command-name> ${MARK}`)], true],
+    ["a slash command's name", [userText(`<command-name>/x</command-name> ${MARK}`)], true],
+    [
+      "a slash command's message, name and args",
+      [
+        userText(
+          `<command-message>x</command-message>\n<command-name>/x</command-name>\n<command-args>${MARK}</command-args>`,
+        ),
+      ],
+      true,
+    ],
     ["assistant text", [assistantText(MARK)], true],
-    ...["Read", "Edit", "Grep", "Agent"].map((name): [string, object[], boolean] => [
-      `a ${name} call`,
-      [toolCall(name, { prompt: MARK }, "t1")],
+    [
+      "a peer agent's message",
+      [
+        metaText(
+          `Another Claude session sent a message:\n<agent-message from="a1">${MARK}</agent-message>`,
+          { kind: "peer" },
+        ),
+      ],
+      true,
+    ],
+    [
+      "an agent's finished-task notice",
+      [
+        userText(
+          `<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<result>${MARK}</result>\n</task-notification>`,
+        ),
+      ],
+      true,
+    ],
+    ...keptInputs.map(([name, input]): [string, object[], boolean] => [
+      `a ${name} call with ${MARK} in an input the form keeps`,
+      [toolCall(name, input, "t1")],
       true,
     ]),
-    ...["Agent", "Task", "Workflow", "AskUserQuestion", "WebFetch", "mcp__x__y"].map(
+    ...["Agent", "Task", "Workflow", "AskUserQuestion", "SendMessage", "WebSearch", "WebFetch"].map(
       (name): [string, object[], boolean] => [`the result of ${name}`, callThenResult(name), true],
     ),
   ];
@@ -279,6 +405,47 @@ describe("prose", () => {
     const d = distill(writeTranscript(records), null, 400_000);
     expect(d.text).toContain(MARK);
     expect(d.prose.includes(MARK)).toBe(inProse);
+  });
+
+  test("a pasted block in typed text is left out of prose, the words around it kept", () => {
+    const d = distill(
+      writeTranscript([
+        userText(
+          `look at this\n<pasted_content id="a1">\n${MARK}\n</pasted_content id="a1">\nthanks`,
+        ),
+      ]),
+      null,
+      400_000,
+    );
+    expect(d.prose).toBe("[USER]\nlook at this\n[pasted content omitted]\nthanks");
+    expect(d.text).toContain(MARK);
+  });
+
+  test("a task notification naming a Bash call is not prose even with a result", () => {
+    const d = distill(
+      writeTranscript([
+        toolCall("Bash", { command: "ls" }, "t1"),
+        userText(
+          `<task-notification>\n<tool-use-id>t1</tool-use-id>\n<result>${MARK}</result>\n</task-notification>`,
+        ),
+      ]),
+      null,
+      400_000,
+    );
+    expect(d.text).toContain(MARK);
+    expect(d.prose).not.toContain(MARK);
+  });
+
+  test("an Edit call's prose keeps only its path", () => {
+    const d = distill(
+      writeTranscript([
+        toolCall("Edit", { file_path: "src/a.ts", old_string: MARK, new_string: "x" }, "t1"),
+      ]),
+      null,
+      400_000,
+    );
+    expect(d.prose).toBe('[TOOL_USE Edit] {"file_path":"src/a.ts"}');
+    expect(d.text).toContain(MARK);
   });
 
   test("a record with no prose adds no separator", () => {

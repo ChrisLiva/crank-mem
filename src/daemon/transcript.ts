@@ -6,8 +6,9 @@ import { shellReadPaths } from "../hooks/lib/shell-reads.ts";
 import { redact, stripBlocks } from "./redact.ts";
 
 /**
- * `prose`: `text` without the blocks `SHELL_TOOLS`, `FILE_TOOLS` and `NOT_PROSE_USER` name, cut at
- * `maxChars`; a record's prose counts only when its text was kept.
+ * `prose`: the allowlisted part of `text` (assistant text, the user's own text, peer agents' messages and
+ * reports, the user's answers, web research and file paths), cut at `maxChars`; a record's prose counts
+ * only when its text was kept.
  * `paths`: the paths the delta's tool calls name, each once, in first-seen order; absolute when the call's
  * record carries its `cwd`, else as written. `cwd`: the directory the session started in, or null when no
  * record carries one. `messages`: the covered records that carry a `message`, conversation or not.
@@ -37,29 +38,48 @@ const SKIPPED_TOOLS = new Set([
   "ScheduleWakeup",
   "TaskStop",
 ]);
-/** Tools whose calls and results are shell commands and their output, which prose leaves out. */
-const SHELL_TOOLS = new Set(["Bash"]);
-/** Tools whose results are file contents or search hits, which prose leaves out. */
-const FILE_TOOLS = new Set(["Read", "Edit", "Write", "NotebookEdit", "Grep", "Glob"]);
-/** Starts of user text that is the user's own shell or a skill's file copy, which prose leaves out. */
-const NOT_PROSE_USER = [
-  "<bash-input>",
-  "<bash-stdout>",
-  "<bash-stderr>",
-  "Base directory for this skill:",
-];
+/** Allowlist: the tools whose calls are prose, each with the input keys kept (`null` keeps the whole input). */
+const PROSE_INPUTS = new Map<string, readonly string[] | null>([
+  ["Agent", null],
+  ["Task", null],
+  ["AskUserQuestion", null],
+  ["SendMessage", null],
+  ["WebSearch", null],
+  ["WebFetch", null],
+  ["Read", ["file_path"]],
+  ["Edit", ["file_path"]],
+  ["Write", ["file_path"]],
+  ["NotebookEdit", ["notebook_path"]],
+  ["Grep", ["pattern", "path", "glob"]],
+  ["Glob", ["pattern", "path", "glob"]],
+]);
+/** Allowlist: the tools whose results are prose, which are agents' reports, the user's answers and web research. */
+const PROSE_RESULTS = new Set([
+  "Agent",
+  "Task",
+  "Workflow",
+  "AskUserQuestion",
+  "SendMessage",
+  "WebSearch",
+  "WebFetch",
+]);
+/** Allowlist: the tags a user text may start with and still be prose, a slash command the user typed. */
+const PROSE_USER_TAGS = ["<command-name>", "<command-message>"];
+const PASTED = /<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content\b[^>]*>|$)/g;
+const PASTED_NOTE = "[pasted content omitted]";
 const SENSITIVE = "[sensitive file omitted]";
 const BLOCK_SEP = "\n\n";
 
 type Rec = Record<string, unknown>;
 type Block = Record<string, unknown>;
 type Call = { name: string; skip: boolean; sensitive: boolean };
-type Rendered = { line: string; prose: boolean };
+type Rendered = { line: string; prose: string | null };
 
 /**
  * Renders a Claude Code transcript (JSONL) into redacted, capped text for a digest.
  * Covers records after `after`, up to and including `until` when given, and stops at a record boundary
- * before `maxChars`; `prose` is the part of `text` that is not shell or file-tool content.
+ * before `maxChars`; `prose` is the allowlisted part of `text`: assistant text, the user's own text, peer
+ * agents' messages and reports, the user's answers, web research and file paths.
  * Reads only `file`: subagent transcripts are never followed.
  */
 export function distill(
@@ -221,8 +241,8 @@ const NO_TEXT = { text: "", prose: "" };
 /** A record's rendered blocks joined, as `text` and as the prose among them. */
 function renderedText(r: Rec, calls: Map<string, Call>): { text: string; prose: string } {
   const rendered = renderRecord(r, calls);
-  const join = (blocks: Rendered[]) => blocks.map((b) => b.line).join(BLOCK_SEP);
-  return { text: join(rendered), prose: join(rendered.filter((b) => b.prose)) };
+  const prose = rendered.map((b) => b.prose).filter((p) => p !== null);
+  return { text: rendered.map((b) => b.line).join(BLOCK_SEP), prose: prose.join(BLOCK_SEP) };
 }
 
 function renderRecord(r: Rec, calls: Map<string, Call>): Rendered[] {
@@ -232,27 +252,45 @@ function renderRecord(r: Rec, calls: Map<string, Call>): Rendered[] {
     typeof content === "string" ? [{ type: "text", text: content }] : blocksOf(r);
   const out: Rendered[] = [];
   for (const b of blocks) {
-    const rendered = renderBlock(b, role, calls);
+    const rendered = renderBlock(b, r, role, calls);
     if (rendered !== null) out.push(rendered);
   }
   return out;
 }
 
-/** One block's line and whether it is prose, or null when the block is left out. */
-function renderBlock(b: Block, role: string, calls: Map<string, Call>): Rendered | null {
-  if (b.type === "text") return renderText(b, role);
+/** One block's line and its prose form, or null when the block is left out. */
+function renderBlock(b: Block, r: Rec, role: string, calls: Map<string, Call>): Rendered | null {
+  if (b.type === "text") return renderText(b, r, role, calls);
   if (b.type === "tool_use") return renderToolUse(b, calls);
   if (b.type === "tool_result") return renderToolResult(b, calls);
   return null; // thinking, top-level image and any other block type are left out
 }
 
-function renderText(b: Block, role: string): Rendered | null {
+function renderText(b: Block, r: Rec, role: string, calls: Map<string, Call>): Rendered | null {
   if (typeof b.text !== "string") return null;
   const text = clean(b.text);
   if (!text.trim()) return null;
-  const head = text.trimStart();
-  const prose = role !== "[USER]" || !NOT_PROSE_USER.some((p) => head.startsWith(p));
-  return { line: `${role}\n${text}`, prose };
+  const line = `${role}\n${text}`;
+  const prose = role === "[USER]" ? userProse(r, text, calls) : text;
+  return { line, prose: prose === null ? null : `${role}\n${prose}` };
+}
+
+/** A user text's prose form, or null when its shape is not on the allowlist. */
+function userProse(r: Rec, text: string, calls: Map<string, Call>): string | null {
+  if (r.isMeta === true) return isObj(r.origin) && r.origin.kind === "peer" ? text : null;
+  const typed = text.replace(PASTED, PASTED_NOTE);
+  const head = typed.trimStart();
+  if (head.startsWith("<task-notification>")) return agentNotice(typed, calls) ? typed : null;
+  if (head.startsWith("<")) return PROSE_USER_TAGS.some((t) => head.startsWith(t)) ? typed : null;
+  return typed;
+}
+
+/** An agent's finished-task notice: it holds a result, no Monitor event, and no call outside the result allowlist. */
+function agentNotice(text: string, calls: Map<string, Call>): boolean {
+  if (!text.includes("<result>") || text.includes("<event>")) return false;
+  const id = /<tool-use-id>([^<]*)<\/tool-use-id>/.exec(text)?.[1];
+  const call = id === undefined ? undefined : calls.get(id);
+  return call === undefined || PROSE_RESULTS.has(call.name);
 }
 
 function renderToolUse(b: Block, calls: Map<string, Call>): Rendered | null {
@@ -260,7 +298,17 @@ function renderToolUse(b: Block, calls: Map<string, Call>): Rendered | null {
   const name = call?.name ?? (typeof b.name === "string" ? b.name : "unknown");
   if (call?.skip) return null;
   const body = call?.sensitive ? SENSITIVE : cut(clean(JSON.stringify(b.input ?? {})), INPUT_CAP);
-  return { line: `[TOOL_USE ${name}] ${body}`, prose: !SHELL_TOOLS.has(name) };
+  const line = `[TOOL_USE ${name}] ${body}`;
+  const keys = PROSE_INPUTS.get(name);
+  if (keys === undefined) return { line, prose: null };
+  if (keys === null || call?.sensitive) return { line, prose: line };
+  const picked = cut(clean(JSON.stringify(pick(b.input, keys))), INPUT_CAP);
+  return { line, prose: `[TOOL_USE ${name}] ${picked}` };
+}
+
+function pick(input: unknown, keys: readonly string[]): Rec {
+  const source = isObj(input) ? input : {};
+  return Object.fromEntries(keys.filter((k) => k in source).map((k) => [k, source[k]]));
 }
 
 function renderToolResult(b: Block, calls: Map<string, Call>): Rendered | null {
@@ -269,11 +317,8 @@ function renderToolResult(b: Block, calls: Map<string, Call>): Rendered | null {
   if (call?.skip) return null;
   const cap = LONG_RESULT_TOOLS.has(name) ? LONG_RESULT_CAP : RESULT_CAP;
   const body = call?.sensitive ? SENSITIVE : cut(clean(resultText(b.content)), cap);
-  return { line: `[TOOL_RESULT ${name}] ${body}`, prose: isProseResult(call) };
-}
-
-function isProseResult(call: Call | undefined): boolean {
-  return call !== undefined && !SHELL_TOOLS.has(call.name) && !FILE_TOOLS.has(call.name);
+  const line = `[TOOL_RESULT ${name}] ${body}`;
+  return { line, prose: call !== undefined && PROSE_RESULTS.has(name) ? line : null };
 }
 
 function resultText(content: unknown): string {

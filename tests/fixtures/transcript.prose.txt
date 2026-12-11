@@ -23,8 +23,5 @@ The planner already returns a change list, so dry-run only needs to skip apply()
 
 [TOOL_USE Read] [sensitive file omitted]
 
-[USER]
-Caveat: the messages below came from local commands the user ran.
-
 [ASSISTANT]
 Run it with token=[redacted] set, then pass --dry-run.

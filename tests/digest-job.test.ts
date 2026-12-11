@@ -1015,7 +1015,27 @@ describe("session text", () => {
       result("t2", "FILE-CONTENT-MARKER"),
       call("t3", "Agent", { prompt: "Survey" }),
       result("t3", "SUBAGENT-REPORT-MARKER"),
-      user("Base directory for this skill: /s\n\nSKILL-FILE-MARKER"),
+      { ...user("Base directory for this skill: /s\n\nSKILL-FILE-MARKER"), isMeta: true },
+      user(
+        '<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: "log"</summary>\n<event>MONITOR-STDOUT-MARKER</event>\n</task-notification>',
+      ),
+      call("t4", "TaskOutput", { task_id: "b1" }),
+      result("t4", "TASKOUTPUT-SHELL-MARKER"),
+      call("t5", "mcp__claude_ai_Gmail__get_thread", { id: "x" }),
+      result("t5", "MCP-RESULT-MARKER"),
+      call("t6", "Write", { file_path: "deploy.yml", content: "WRITE-CONTENT-MARKER" }),
+      result("t6", "File created"),
+      { ...user("# /apply - Job\n\nCOMMAND-PROMPT-MARKER"), isMeta: true },
+      user('see log\n<pasted_content id="p1">\nPASTED-LOG-MARKER\n</pasted_content id="p1">'),
+      user("<local-command-stdout>LOCAL-STDOUT-MARKER</local-command-stdout>"),
+      {
+        ...user("Another Claude session sent a message:\nPEER-MESSAGE-MARKER"),
+        isMeta: true,
+        origin: { kind: "peer" },
+      },
+      user(
+        "<task-notification>\n<task-id>a9</task-id>\n<result>AGENT-NOTICE-MARKER</result>\n</task-notification>",
+      ),
     ]);
   }
 
@@ -1088,6 +1108,13 @@ describe("session text", () => {
       "BANG-OUTPUT-MARKER",
       "FILE-CONTENT-MARKER",
       "SKILL-FILE-MARKER",
+      "MONITOR-STDOUT-MARKER",
+      "TASKOUTPUT-SHELL-MARKER",
+      "MCP-RESULT-MARKER",
+      "WRITE-CONTENT-MARKER",
+      "COMMAND-PROMPT-MARKER",
+      "PASTED-LOG-MARKER",
+      "LOCAL-STDOUT-MARKER",
     ];
     const bytes = sessionTextBytes(root);
     for (const marker of markers) {
@@ -1095,9 +1122,14 @@ describe("session text", () => {
       expect(bytes.includes(marker)).toBe(false);
     }
     expect(text).toContain('[TOOL_USE Read] {"file_path":"src/a.ts"}');
+    expect(text).toContain("PEER-MESSAGE-MARKER");
+    expect(text).toContain("AGENT-NOTICE-MARKER");
+    expect(text).toContain('[TOOL_USE Write] {"file_path":"deploy.yml"}');
     const stdin = fake.calls()[0]!.stdin;
     expect(stdin).toContain("SHELL-OUTPUT-MARKER");
     expect(stdin).toContain("FILE-CONTENT-MARKER");
+    expect(stdin).toContain("MONITOR-STDOUT-MARKER");
+    expect(stdin).toContain("MCP-RESULT-MARKER");
   });
 
   test("with session_text false the job writes no text and creates no sessions.db", () => {
