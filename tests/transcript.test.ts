@@ -391,6 +391,25 @@ describe("prose", () => {
       ],
       true,
     ],
+    [
+      "a finished-task notice naming an Agent call in the file",
+      [
+        toolCall("Agent", {}, "t1"),
+        userText(
+          `<task-notification>\n<tool-use-id>t1</tool-use-id>\n<result>${MARK}</result>\n</task-notification>`,
+        ),
+      ],
+      true,
+    ],
+    [
+      "a finished-task notice naming no call in the file",
+      [
+        userText(
+          `<task-notification>\n<tool-use-id>t9</tool-use-id>\n<result>${MARK}</result>\n</task-notification>`,
+        ),
+      ],
+      false,
+    ],
     ...keptInputs.map(([name, input]): [string, object[], boolean] => [
       `a ${name} call with ${MARK} in an input the form keeps`,
       [toolCall(name, input, "t1")],

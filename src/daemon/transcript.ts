@@ -296,12 +296,13 @@ function userProse(r: Rec, text: string, calls: Map<string, Call>): string | nul
   return typed;
 }
 
-/** An agent's finished-task notice: it holds a result, no Monitor event, and no call outside the result allowlist. */
+/** An agent's finished-task notice: it holds a result and no Monitor event, and either names no call id or names a call in the file that is on the result allowlist. */
 function agentNotice(text: string, calls: Map<string, Call>): boolean {
   if (!text.includes("<result>") || text.includes("<event>")) return false;
   const id = /<tool-use-id>([^<]*)<\/tool-use-id>/.exec(text)?.[1];
-  const call = id === undefined ? undefined : calls.get(id);
-  return call === undefined || PROSE_RESULTS.has(call.name);
+  if (id === undefined) return true;
+  const call = calls.get(id);
+  return call !== undefined && PROSE_RESULTS.has(call.name);
 }
 
 function renderToolUse(b: Block, calls: Map<string, Call>): Rendered | null {
