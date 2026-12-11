@@ -103,7 +103,7 @@ export function snapshotBeforeMigration(
 }
 
 /** SQLITE_NOTADB (26) or SQLITE_CORRUPT (11), extended codes included: the store is damaged, not busy or unwritable. */
-function isDamaged(err: unknown): boolean {
+export function isDamaged(err: unknown): boolean {
   const code = (err as { errcode?: unknown } | null)?.errcode;
   return typeof code === "number" && [26, 11].includes(code & 0xff);
 }

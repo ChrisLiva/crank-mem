@@ -4,6 +4,7 @@ import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { fillWithin } from "../src/daemon/text-fill.ts";
 import {
+  failedOpen,
   openTextForWrite,
   sessionTextOn,
   type TextWriter,
@@ -28,6 +29,16 @@ function holder(root: string): sqlite.DatabaseSync {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
   return new mod.DatabaseSync(file(root));
 }
+
+describe("failedOpen", () => {
+  test("an extended SQLite code reads as its primary code", () => {
+    // 261 SQLITE_BUSY_RECOVERY, 517 SQLITE_BUSY_SNAPSHOT, 267 SQLITE_CORRUPT_VTAB, 779 SQLITE_CORRUPT_INDEX.
+    for (const errcode of [5, 261, 517]) expect(failedOpen({ errcode })).toBe("busy");
+    for (const errcode of [26, 11, 267, 779]) expect(failedOpen({ errcode })).toBe("damaged");
+    for (const err of [{ errcode: 14 }, new Error("no code"), null])
+      expect(failedOpen(err)).toBe("unreadable");
+  });
+});
 
 describe("openTextForWrite", () => {
   test("a current store opens while another connection holds its write lock", () => {

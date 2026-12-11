@@ -5,6 +5,7 @@ import { CRANK_DIR, type CrankConfig } from "./config.ts";
 import { byCodeUnit, SOURCE_EXTENSIONS } from "./indexable.ts";
 import { metaValue, setMeta } from "./meta.ts";
 import { fileFacts, walkProject, type FileFacts } from "./scanner.ts";
+import { isDamaged } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
 import type { GraphStatus } from "./wire.ts";
 
@@ -153,8 +154,6 @@ export interface CodeDbOpen {
 
 /** SQLITE_BUSY; extended codes (261, 517) carry it in the low byte. */
 const SQLITE_BUSY = 5;
-const NOTADB = 26;
-const CORRUPT = 11;
 const CANTOPEN = 14;
 const READONLY = 8;
 const READONLY_DIRECTORY = 1544;
@@ -166,7 +165,7 @@ export function codeDbPath(root: string): string {
 
 /** True when `err` is SQLITE_BUSY: another process holds the lock past the wait. SQLITE_LOCKED (6) only arises with a shared cache, which nothing here opens. */
 export function isBusy(err: unknown): boolean {
-  const { errcode } = err as { errcode?: unknown };
+  const errcode = (err as { errcode?: unknown } | null)?.errcode;
   return typeof errcode === "number" && (errcode & 0xff) === SQLITE_BUSY;
 }
 
@@ -174,8 +173,7 @@ export function isBusy(err: unknown): boolean {
 function failure(err: unknown): CodeDbOpen {
   const { errcode, code } = err as { errcode?: unknown; code?: unknown };
   if (isBusy(err)) return { status: "busy", reason: `errcode ${errcode}` };
-  if (errcode === NOTADB || errcode === CORRUPT)
-    return { status: "rebuild", reason: `errcode ${errcode}` };
+  if (isDamaged(err)) return { status: "rebuild", reason: `errcode ${errcode}` };
   if (errcode === READONLY || errcode === READONLY_DIRECTORY)
     return { status: "readonly", reason: "SQLITE_READONLY" };
   if (errcode === CANTOPEN) return { status: "unreadable", reason: "SQLITE_CANTOPEN" };

@@ -9,9 +9,11 @@ import {
   type Position,
   type StoreRead,
 } from "../hooks/lib/memory.ts";
+import { isBusy } from "../hooks/lib/code-db.ts";
 import { loadConfig, setSessionText } from "../hooks/lib/config.ts";
 import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
+import { isDamaged } from "../hooks/lib/store-upkeep.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
 import { placeOf } from "./transcript.ts";
 
@@ -114,16 +116,10 @@ export type TextWrite =
   | { status: "open"; store: TextWriter }
   | { status: "newer" | "busy" | "damaged" | "unreadable" };
 
-const SQLITE_BUSY = 5;
-const SQLITE_LOCKED = 6;
-const SQLITE_NOTADB = 26;
-const SQLITE_CORRUPT = 11;
-
 /** What a failed open says about the file: another process holds the lock, the file is damaged, or neither is known. */
 export function failedOpen(err: unknown): "busy" | "damaged" | "unreadable" {
-  const code = (err as { errcode?: unknown } | null)?.errcode;
-  if (code === SQLITE_BUSY || code === SQLITE_LOCKED) return "busy";
-  if (code === SQLITE_NOTADB || code === SQLITE_CORRUPT) return "damaged";
+  if (isBusy(err)) return "busy";
+  if (isDamaged(err)) return "damaged";
   return "unreadable";
 }
 
