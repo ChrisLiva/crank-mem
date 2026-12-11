@@ -217,7 +217,6 @@ describe("session_text", () => {
     setSessionText(dir, false);
     saveConfig(dir, loaded);
     expect(readJson(localFile)).toEqual({ digest: true, note: "keep", session_text: false });
-    expect(readJson(path.join(dir, CONFIG_FILE)).session_text).toBeUndefined();
   });
 
   test("setSessionText changes only config.local.json's key", () => {

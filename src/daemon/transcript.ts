@@ -6,8 +6,9 @@ import { shellReadPaths } from "../hooks/lib/shell-reads.ts";
 import { redact, stripBlocks } from "./redact.ts";
 
 /**
- * `prose`: the part of `text` the `PROSE_INPUTS`, `PROSE_RESULTS` and `PROSE_USER_TAGS` allowlists name, cut
- * at `maxChars`; a record's prose counts only when its text was kept.
+ * `prose`: the allowlisted part of `text`: assistant text, the user's own text, peer agents' messages and
+ * finished-task notices, and the calls and results `PROSE_INPUTS` and `PROSE_RESULTS` name, cut at `maxChars`;
+ * a record's prose counts only when its text was kept.
  * `paths`: the paths the delta's tool calls name, each once, in first-seen order; absolute when the call's
  * record carries its `cwd`, else as written. `cwd`: the directory the session started in, or null when no
  * record carries one. `messages`: the covered records that carry a `message`, conversation or not.
