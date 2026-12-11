@@ -17,8 +17,8 @@ import { placeOf } from "./transcript.ts";
 
 // A project's session text: `<storeDir>/sessions.db`, the prose of each digested stretch of a session in
 // `deltas` and, in `coverage`, how far each session is accounted for. Every move of a session's coverage is a
-// compare-and-set against the position the writer started from, so two writers never both move coverage from
-// one position and coverage never skips a gap.
+// compare-and-set against the position the writer started from, or runs under the write lock that `on` and
+// `purge` hold, so two writers never both move coverage from one position and coverage never skips a gap.
 
 export const SESSION_TEXT_FILE = "sessions.db";
 const SCHEMA_VERSION = 1;

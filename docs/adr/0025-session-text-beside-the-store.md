@@ -26,7 +26,10 @@ quote both.
   `~/.claude/projects/` that every count below reads, taken on 2026-12-11. The scan covered 106
   project folders, and 93 of them hold a top-level transcript.
 - bun 1.4.5, node 26.15.0, macOS 27.2.0 (Darwin 27.2.0).
-- The code probed is branch `session-text-capture`, every count below rerun at `8bdd9a4`.
+- The code probed is branch `session-text-capture`. The counts below were rerun at `8bdd9a4`, except
+  finding 1's record-shape and tool-call counts and the figures Method names as carried. Finding 1's
+  were measured earlier on the same corpus and have grown slightly since (peer messages 1,533 and
+  `Bash` calls 8,234 at the last rerun).
 
 ## Method
 
@@ -65,9 +68,9 @@ Each reading is from 2026-12-11.
    - Peer agents' messages are user records with `isMeta: true` and `origin.kind: "peer"` whose
      text starts `Another Claude session sent a message:` (1,505 records, 2.1.322 onward).
    - Skill file copies are `isMeta` texts starting `Base directory for this skill:` (238 records).
-     About 294 `isMeta` records are `<system-reminder>` texts that Claude Code writes after a
-     compaction (241 open with a tools-used list, 53 with "About the …"). The rule drops them, since
-     only a peer's `isMeta` text is prose. 233 `isMeta` records are `<local-command-caveat>`.
+     About 294 `isMeta` records are `<system-reminder>` texts that Claude Code writes around queued
+     messages and background-task updates (241 open with a tools-used list, 53 with "About the …").
+     The rule drops them, since only a peer's `isMeta` text is prose. 233 `isMeta` records are `<local-command-caveat>`.
    - Task notices are non-meta records with `origin.kind: "task-notification"`: 551 hold a
      `<result>` (523 name an `Agent` call, 8 a `SendMessage` call, 1 a `Workflow` call, and 19 name
      no call), 153 are summary-only (144 from `Bash`), and 6 hold an `<event>`, all from `Monitor`
@@ -205,22 +208,25 @@ Each reading is from 2026-12-11.
   overlap, the reply the purge deleted, again. A case needs all four conditions: the restore, the tied
   or reversed timestamps, the unreadable transcript when the command runs, and a later digest of the
   session. A transcript Claude Code deleted never becomes readable, so it starts none of them.
-- Known limit: the `<system-reminder>` records Claude Code writes after a compaction are not stored, so
-  what they carry (the tools used, "About the …" notes) is not in the text.
+- Known limit: the `<system-reminder>` records Claude Code writes around queued messages and
+  background-task updates are not stored, so what they carry (the tools used, "About the …" notes)
+  is not in the text.
 - A daemon-run `upgrade` never tells anyone, so an installed copy that updates itself says nothing until
-  a person runs `digest on`, `init`, `upgrade` or `session-text on`. A damaged `sessions.db` stops
+  a person runs `digest on`, `init` or `upgrade`. A damaged `sessions.db` stops
   capture, and the daemon's children run with their output discarded, so a digest's
-  `session text skipped (damaged)` reaches nobody. The line a person's `init`, `digest on`, `upgrade` or
-  `session-text on` prints says the store cannot be opened, and that run records the marker even then,
-  so the problem is reported once. Capture then stays stopped with no further notice until the store
-  opens again or `purge --yes` replaces a damaged one.
+  `session text skipped (damaged)` reaches nobody. The line a person's `init`, `digest on` or `upgrade`
+  prints says the store cannot be opened, and that run records the marker even then, so the problem is
+  reported once. `session-text on` does neither: with a store it cannot open, it prints that session text
+  stays off, naming the store and its status, exits 1 and records nothing. Capture then stays stopped
+  with no further notice until the store opens again or `purge --yes` replaces a damaged one.
 - `uninstall --delete-crank` deletes `sessions.db`, `-wal` and `-shm`.
 
 ## Re-probe method
 
 1. After a Claude Code release that changes a transcript shape, rerun the record-shape counts under
    Method over `~/.claude/projects/` and compare them with Findings 1 and 2: `isMeta` on skill and
-   command copies and the `<system-reminder>` texts written at compaction, `origin.kind: "peer"`, the
+   command copies and the `<system-reminder>` texts written around queued messages and background
+   tasks, `origin.kind: "peer"`, the
    `<event>`, `<result>` and `<tool-use-id>` of task notices, `<pasted_content id>` and
    `isCompactSummary`.
 2. Run the audit and read the `kinds`: every entry must be one the Decision names, with no `other`,
