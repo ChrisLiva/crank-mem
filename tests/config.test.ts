@@ -8,6 +8,7 @@ import {
   loadConfig,
   saveConfig,
   setSessionText,
+  sessionTextSwitch,
   defaultConfig,
   DEFAULT_EXCLUDES,
   CONFIG_FILE,
@@ -182,15 +183,14 @@ describe("session_text", () => {
   const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf-8"));
 
   test("it is on by default and only config.local.json's false turns it off", () => {
-    expect(loadConfig(dirWithConfig("{}")).session_text).toBe(true);
-    expect(defaultConfig().session_text).toBe(true);
+    expect(sessionTextSwitch(dirWithConfig("{}"))).toBe(true);
     const dir = dirWithConfig("{}");
     const localFile = path.join(dir, LOCAL_CONFIG_FILE);
     fs.writeFileSync(localFile, `{"session_text":false}`);
-    expect(loadConfig(dir).session_text).toBe(false);
+    expect(sessionTextSwitch(dir)).toBe(false);
     for (const value of [`"false"`, "0", "null", "[]"]) {
       fs.writeFileSync(localFile, `{"session_text":${value}}`);
-      expect(loadConfig(dir).session_text).toBe(true);
+      expect(sessionTextSwitch(dir)).toBe(true);
     }
   });
 
@@ -198,13 +198,13 @@ describe("session_text", () => {
     for (const content of ["{not json", "[1]"]) {
       const dir = dirWithConfig("{}");
       fs.writeFileSync(path.join(dir, LOCAL_CONFIG_FILE), content);
-      expect(loadConfig(dir).session_text).toBe(false);
+      expect(sessionTextSwitch(dir)).toBe(false);
     }
   });
 
   test("a committed config.json cannot turn it off and saving never writes it there", () => {
     const dir = dirWithConfig(JSON.stringify({ session_text: false }));
-    expect(loadConfig(dir).session_text).toBe(true);
+    expect(sessionTextSwitch(dir)).toBe(true);
     saveConfig(dir, loadConfig(dir));
     expect(readJson(path.join(dir, CONFIG_FILE)).session_text).toBeUndefined();
   });
@@ -216,8 +216,6 @@ describe("session_text", () => {
     const loaded = loadConfig(dir);
     setSessionText(dir, false);
     saveConfig(dir, loaded);
-    expect(readJson(localFile)).toEqual({ digest: true, note: "keep", session_text: false });
-    saveConfig(dir, { ...loadConfig(dir), session_text: true });
     expect(readJson(localFile)).toEqual({ digest: true, note: "keep", session_text: false });
     expect(readJson(path.join(dir, CONFIG_FILE)).session_text).toBeUndefined();
   });

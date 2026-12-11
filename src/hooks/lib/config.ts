@@ -78,13 +78,6 @@ export interface CrankConfig {
    * cannot turn digests on for every checkout.
    */
   digest: boolean;
-  /**
-   * Keep each digested stretch's prose in the project's session-text store (on by default).
-   * Read only from config.local.json, where only `false` turns it off; a config.local.json that exists
-   * but does not parse turns it off. Written only by `setSessionText`; `saveConfig` leaves it as the
-   * file holds it.
-   */
-  session_text: boolean;
   /** The project's id (`identity.ts`); "" on an install that has none. */
   id: string;
   /** The id is a random UUID because the project is in no git repo. */
@@ -108,7 +101,6 @@ export function defaultConfig(): CrankConfig {
     name: null,
     debug: false,
     digest: false,
-    session_text: true,
     id: "",
     local_only: false,
   };
@@ -117,9 +109,15 @@ export function defaultConfig(): CrankConfig {
 /**
  * Retired fields. Unknown keys are normally carried through so a user's own
  * additions survive a round-trip; these are dropped instead, so a stale knob
- * that no longer governs anything doesn't linger in every installed config.
+ * that no longer governs anything doesn't linger in every installed config. `session_text` is here
+ * because only config.local.json may hold it.
  */
-const LEGACY_KEYS = new Set(["injection_budget_tokens", "codex_trust_written", "max_files"]);
+const LEGACY_KEYS = new Set([
+  "injection_budget_tokens",
+  "codex_trust_written",
+  "max_files",
+  "session_text",
+]);
 
 const GIT_MODES: readonly CrankConfig["git"][] = ["commit", "ignore", "exclude"];
 const RUNTIMES: readonly CrankConfig["runtime"][] = ["bun", "node"];
@@ -135,8 +133,6 @@ export function loadConfig(crankDir: string): CrankConfig {
   const localFile = path.join(crankDir, LOCAL_CONFIG_FILE);
   const local = readJsonObject(localFile);
   config.digest = local?.digest === true;
-  config.session_text =
-    local === null ? localConfigProblem(crankDir) === null : local.session_text !== false;
   const raw = readJsonObject(path.join(crankDir, CONFIG_FILE));
   if (raw !== null) loadShared(config, raw);
   if (typeof local?.clone_root === "string") config.clone_root = local.clone_root;
@@ -146,14 +142,7 @@ export function loadConfig(crankDir: string): CrankConfig {
 function loadShared(config: CrankConfig, raw: Obj): void {
   for (const key of Object.keys(config) as (keyof CrankConfig)[]) {
     const value = raw[key];
-    if (
-      value === undefined ||
-      key === "digest" ||
-      key === "session_text" ||
-      key === "codex" ||
-      key === "name"
-    )
-      continue;
+    if (value === undefined || key === "digest" || key === "codex" || key === "name") continue;
     if (key === "id") continue;
     if (acceptedValue(key, value, config)) Object.assign(config, { [key]: value });
   }
@@ -209,7 +198,6 @@ export function saveConfig(crankDir: string, config: CrankConfig): void {
   const problem = localConfigProblem(crankDir);
   if (problem !== null) throw new Error(problem);
   const shared: Record<string, unknown> = { ...rest };
-  delete shared.session_text;
   delete shared.invalidId;
   if (shared.codex === null) delete shared.codex;
   if (shared.name === null) delete shared.name;
@@ -257,6 +245,15 @@ export function markSessionTextAnnounced(crankDir: string): void {
   writeLocal(crankDir, (local) => {
     local[ANNOUNCED_KEY] = true;
   });
+}
+
+/**
+ * Session text's switch in config.local.json: only `false` turns it off, and a file that exists but
+ * does not parse reads off. Written only by `setSessionText`.
+ */
+export function sessionTextSwitch(crankDir: string): boolean {
+  const local = readJsonObject(path.join(crankDir, LOCAL_CONFIG_FILE));
+  return local === null ? localConfigProblem(crankDir) === null : local.session_text !== false;
 }
 
 /** Sets session text's switch in config.local.json alone, leaving config.json and the file's other keys as they are. */

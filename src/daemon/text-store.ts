@@ -10,7 +10,7 @@ import {
   type StoreRead,
 } from "../hooks/lib/memory.ts";
 import { isBusy } from "../hooks/lib/code-db.ts";
-import { loadConfig, setSessionText } from "../hooks/lib/config.ts";
+import { sessionTextSwitch, setSessionText } from "../hooks/lib/config.ts";
 import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { isDamaged } from "../hooks/lib/store-upkeep.ts";
@@ -63,7 +63,7 @@ export function sessionTextPath(root: string): string {
 
 /** Session text's switch, read from the config beside the project's store: a linked worktree reads its main checkout's. */
 export function sessionTextOn(root: string): boolean {
-  return loadConfig(storeDir(root)).session_text;
+  return sessionTextSwitch(storeDir(root));
 }
 
 /** The span of a session a write accounts for: from the coverage position it must find, to the position it moves coverage to. */
