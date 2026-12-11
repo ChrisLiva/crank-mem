@@ -179,8 +179,8 @@ function keepText(
   try {
     const opened = openTextForWrite(root);
     if (opened.status !== "open") {
-      if (opened.status === "unreadable")
-        console.error("crank-mem: session text skipped (unreadable)");
+      if (opened.status !== "newer")
+        console.error(`crank-mem: session text skipped (${opened.status})`);
       return;
     }
     try {

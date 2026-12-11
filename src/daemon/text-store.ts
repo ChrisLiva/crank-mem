@@ -67,17 +67,36 @@ export type TextWriter = {
   close(): void;
 };
 
-export type TextWrite = { status: "open"; store: TextWriter } | { status: "newer" | "unreadable" };
+export type TextWrite =
+  | { status: "open"; store: TextWriter }
+  | { status: "newer" | "busy" | "damaged" | "unreadable" };
 
-/** The project's `sessions.db` opened to write, created first; the caller closes it. */
-export function openTextForWrite(root: string): TextWrite {
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SQLITE_NOTADB = 26;
+const SQLITE_CORRUPT = 11;
+
+/** What a failed open says about the file: another process holds the lock, the file is damaged, or neither is known. */
+function failedOpen(err: unknown): "busy" | "damaged" | "unreadable" {
+  const code = (err as { errcode?: unknown } | null)?.errcode;
+  if (code === SQLITE_BUSY || code === SQLITE_LOCKED) return "busy";
+  if (code === SQLITE_NOTADB || code === SQLITE_CORRUPT) return "damaged";
+  return "unreadable";
+}
+
+/**
+ * The project's `sessions.db` opened to write, created first; the caller closes it. A store at the current
+ * version opens with no write transaction, so a store another process is writing still opens; `busy` means
+ * another process held the lock for `busyMs`, and nothing is deleted.
+ */
+export function openTextForWrite(root: string, busyMs = 10_000): TextWrite {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
   if (!mod) return { status: "unreadable" };
   let db: sqlite.DatabaseSync | undefined;
   try {
     const dir = storeDir(root);
     fs.mkdirSync(dir, { recursive: true });
-    db = new mod.DatabaseSync(path.join(dir, SESSION_TEXT_FILE), { timeout: 10000 });
+    db = new mod.DatabaseSync(path.join(dir, SESSION_TEXT_FILE), { timeout: busyMs });
     const v = userVersion(db);
     if (v > SCHEMA_VERSION) {
       db.close();
@@ -85,7 +104,7 @@ export function openTextForWrite(root: string): TextWrite {
     }
     if (v === 0) db.exec("PRAGMA journal_mode=WAL");
     const open = db;
-    if (migrate(open) === "newer") {
+    if (v < SCHEMA_VERSION && migrate(open) === "newer") {
       open.close();
       return { status: "newer" };
     }
@@ -97,9 +116,9 @@ export function openTextForWrite(root: string): TextWrite {
         close: () => open.close(),
       },
     };
-  } catch {
+  } catch (err) {
     db?.close();
-    return { status: "unreadable" };
+    return { status: failedOpen(err) };
   }
 }
 
