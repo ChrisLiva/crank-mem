@@ -567,7 +567,7 @@ export function plantMemory(root: string, state: "newer" | "unreadable" | "broke
 /** The rows `sql` returns from the SQLite file at `file`; a read-only open fails on a closed WAL file under bun, so this opens it query-only. */
 export function queryFile<T>(file: string, sql: string, ...params: sqlite.SQLInputValue[]): T[] {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
-  const db = new mod.DatabaseSync(file);
+  const db = new mod.DatabaseSync(file, { timeout: 2_000 });
   try {
     db.exec("PRAGMA query_only=ON");
     return db.prepare(sql).all(...params) as T[];
@@ -576,13 +576,15 @@ export function queryFile<T>(file: string, sql: string, ...params: sqlite.SQLInp
   }
 }
 
-/** The project's `sessions.db` rows, or null when the file is absent. */
+/** The project's `sessions.db` rows, or null when the file is absent or its tables are not created yet: a writer commits the DDL and `user_version` in one transaction, so version 0 means none exist. */
 export function readSessionText(root: string): {
   deltas: Record<string, string | number | null>[];
   coverage: Record<string, string | number | null>[];
 } | null {
   const file = path.join(root, ".crank", "sessions.db");
   if (!fs.existsSync(file)) return null;
+  if (queryFile<{ user_version: number }>(file, "PRAGMA user_version")[0]?.user_version === 0)
+    return null;
   return {
     deltas: queryFile(file, "SELECT * FROM deltas ORDER BY id"),
     coverage: queryFile(file, "SELECT * FROM coverage ORDER BY session_id"),
