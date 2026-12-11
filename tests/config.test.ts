@@ -170,6 +170,44 @@ describe("clone_root", () => {
   }, 60_000);
 });
 
+describe("session_text", () => {
+  const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf-8"));
+
+  test("it is on by default and only config.local.json's false turns it off", () => {
+    expect(loadConfig(dirWithConfig("{}")).session_text).toBe(true);
+    expect(defaultConfig().session_text).toBe(true);
+    const dir = dirWithConfig("{}");
+    const localFile = path.join(dir, LOCAL_CONFIG_FILE);
+    fs.writeFileSync(localFile, `{"session_text":false}`);
+    expect(loadConfig(dir).session_text).toBe(false);
+    for (const value of [`"false"`, "0", "null", "[]"]) {
+      fs.writeFileSync(localFile, `{"session_text":${value}}`);
+      expect(loadConfig(dir).session_text).toBe(true);
+    }
+  });
+
+  test("a committed config.json cannot turn it off and saving never writes it there", () => {
+    const dir = dirWithConfig(JSON.stringify({ session_text: false }));
+    expect(loadConfig(dir).session_text).toBe(true);
+    saveConfig(dir, loadConfig(dir));
+    expect(readJson(path.join(dir, CONFIG_FILE)).session_text).toBeUndefined();
+  });
+
+  test("saving off writes config.local.json beside its other keys, and saving on removes the key", () => {
+    const dir = dirWithConfig("{}");
+    const localFile = path.join(dir, LOCAL_CONFIG_FILE);
+    fs.writeFileSync(localFile, JSON.stringify({ digest: true, note: "keep" }));
+    saveConfig(dir, { ...loadConfig(dir), session_text: false });
+    expect(readJson(localFile)).toEqual({ digest: true, note: "keep", session_text: false });
+    expect(readJson(path.join(dir, CONFIG_FILE)).session_text).toBeUndefined();
+    saveConfig(dir, { ...loadConfig(dir), session_text: true });
+    expect(readJson(localFile)).toEqual({ digest: true, note: "keep" });
+    fs.writeFileSync(localFile, `{"session_text":false}`);
+    saveConfig(dir, { ...loadConfig(dir), session_text: true });
+    expect(fs.existsSync(localFile)).toBe(false);
+  });
+});
+
 describe("isSensitiveFile", () => {
   test("flags env files, keys, credentials", () => {
     for (const f of [

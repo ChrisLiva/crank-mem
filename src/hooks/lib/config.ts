@@ -78,6 +78,11 @@ export interface CrankConfig {
    * cannot turn digests on for every checkout.
    */
   digest: boolean;
+  /**
+   * Keep each digested stretch's prose in `.crank/sessions.db` (on by default).
+   * Read only from config.local.json, where only `false` turns it off.
+   */
+  session_text: boolean;
   /** The project's id (`identity.ts`); "" on an install that has none. */
   id: string;
   /** The id is a random UUID because the project is in no git repo. */
@@ -101,6 +106,7 @@ export function defaultConfig(): CrankConfig {
     name: null,
     debug: false,
     digest: false,
+    session_text: true,
     id: "",
     local_only: false,
   };
@@ -126,6 +132,7 @@ export function loadConfig(crankDir: string): CrankConfig {
   const config = defaultConfig();
   const local = readJsonObject(path.join(crankDir, LOCAL_CONFIG_FILE));
   config.digest = local?.digest === true;
+  config.session_text = local?.session_text !== false;
   const raw = readJsonObject(path.join(crankDir, CONFIG_FILE));
   if (raw !== null) loadShared(config, raw);
   if (typeof local?.clone_root === "string") config.clone_root = local.clone_root;
@@ -135,7 +142,14 @@ export function loadConfig(crankDir: string): CrankConfig {
 function loadShared(config: CrankConfig, raw: Obj): void {
   for (const key of Object.keys(config) as (keyof CrankConfig)[]) {
     const value = raw[key];
-    if (value === undefined || key === "digest" || key === "codex" || key === "name") continue;
+    if (
+      value === undefined ||
+      key === "digest" ||
+      key === "session_text" ||
+      key === "codex" ||
+      key === "name"
+    )
+      continue;
     if (key === "id") continue;
     if (acceptedValue(key, value, config)) Object.assign(config, { [key]: value });
   }
@@ -187,7 +201,7 @@ function carryUnknown(config: CrankConfig, raw: Record<string, unknown>): void {
 
 /** Writes config.json without the per-checkout keys, which go to config.local.json beside any other keys it holds. */
 export function saveConfig(crankDir: string, config: CrankConfig): void {
-  const { digest, clone_root: cloneRoot, ...rest } = config;
+  const { digest, session_text: sessionText, clone_root: cloneRoot, ...rest } = config;
   const shared: Record<string, unknown> = { ...rest };
   delete shared.invalidId;
   if (shared.codex === null) delete shared.codex;
@@ -199,6 +213,8 @@ export function saveConfig(crankDir: string, config: CrankConfig): void {
   const local = readJsonObject(localFile) ?? {};
   if (digest) local.digest = true;
   else delete local.digest;
+  if (sessionText) delete local.session_text;
+  else local.session_text = false;
   if (cloneRoot !== "") local.clone_root = cloneRoot;
   else delete local.clone_root;
   if (Object.keys(local).length > 0)
