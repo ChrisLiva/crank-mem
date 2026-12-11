@@ -210,7 +210,7 @@ describe("text-job", () => {
     });
   });
 
-  test("coverage ahead of memory.db in record order is never moved back, even when timestamps run backward", () => {
+  test("coverage ahead of memory.db in record order is recorded once, and the session waits until memory.db moves", () => {
     const root = digestProject({}, temps);
     const file = transcriptWith([
       { uuid: "a1", ts: "2026-01-02T03:04:01.000Z", text: "first" },
@@ -223,13 +223,46 @@ describe("text-job", () => {
     expect(kept?.coverage).toMatchObject([
       { session_id: "s1", through_uuid: "a3", outcome: "kept" },
     ]);
-    for (const suffix of ["", "-wal", "-shm"])
-      fs.rmSync(path.join(root, CRANK_DIR, `memory.db${suffix}`), { force: true });
+    restored(root);
     digested(root, "s1", at("a2", "09"), file);
     const job = textJob(root);
-    expect(job.status).toBe(1);
+    expect(job.status).toBe(0);
     expect(job.stderr).toContain("coverage is past the digested position");
-    expect(readSessionText(root)).toEqual(kept);
+    const recorded = readSessionText(root);
+    expect(recorded?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "a3", outcome: "kept", ahead_of: "a2" },
+    ]);
+    expect(recorded?.deltas).toEqual(kept?.deltas);
+
+    const again = textJob(root);
+    expect(again.status).toBe(0);
+    expect(again.stderr).toBe("");
+    expect(readSessionText(root)).toEqual(recorded);
+
+    fs.appendFileSync(
+      file,
+      JSON.stringify({
+        type: "user",
+        uuid: "a4",
+        timestamp: "2026-01-02T03:04:10.000Z",
+        message: { role: "user", content: "fourth" },
+      }) + "\n",
+    );
+    seedMemory(root, [{ title: "b" }], {
+      session: "s1",
+      next: at("a4", "10"),
+      transcriptPath: file,
+    });
+    expect(textJob(root).status).toBe(0);
+    const moved = readSessionText(root);
+    expect(moved?.deltas[1]).toMatchObject({
+      start_uuid: "a3",
+      end_uuid: "a4",
+      text: "[USER]\nfourth",
+    });
+    expect(moved?.coverage).toMatchObject([
+      { session_id: "s1", through_uuid: "a4", ahead_of: null },
+    ]);
   });
 
   test("a transcript text-job cannot read is not due", () => {

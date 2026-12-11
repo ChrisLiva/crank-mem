@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
+import { fillWithin } from "../src/daemon/text-fill.ts";
 import {
   openTextForWrite,
   sessionTextOn,
@@ -9,6 +10,7 @@ import {
   type WithSessions,
 } from "../src/daemon/text-store.ts";
 import type { OwnSession, Position } from "../src/hooks/lib/memory.ts";
+import { FIXTURE } from "./fake-claude.ts";
 import { cleanup, readSessionText, sessionTextBytes, tempDir } from "./helpers.ts";
 
 afterEach(cleanup);
@@ -334,5 +336,47 @@ describe("purge", () => {
       reader.close();
       store.close();
     }
+  });
+});
+
+describe("fillWithin", () => {
+  const items = ["s1", "s2"].map((sessionId) => ({
+    transcriptPath: FIXTURE,
+    stretch: { sessionId, from: null, to: pos(29) },
+  }));
+
+  /** A writer whose `keep` answers from `results` in turn and counts its calls; every other method throws. */
+  function stub(results: ("written" | "missed" | "off")[]) {
+    const calls = { keep: 0 };
+    const store = {
+      keep: () => results[calls.keep++],
+      mark: () => {
+        throw new Error("unexpected mark");
+      },
+      markAhead: () => {
+        throw new Error("unexpected markAhead");
+      },
+    } as unknown as TextWriter;
+    return { store, calls };
+  }
+
+  test("a missed write fails the run, which goes on", () => {
+    const { store, calls } = stub(["missed", "written"]);
+    const errors: unknown[][] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void errors.push(args);
+    try {
+      expect(fillWithin(store, items, 30_000)).toBe(false);
+    } finally {
+      console.error = original;
+    }
+    expect(calls.keep).toBe(2);
+    expect(errors).toEqual([["crank-mem: session text skipped (s1: coverage moved)"]]);
+  });
+
+  test("an off write stops the run without failing it", () => {
+    const { store, calls } = stub(["off"]);
+    expect(fillWithin(store, items, 30_000)).toBe(true);
+    expect(calls.keep).toBe(1);
   });
 });

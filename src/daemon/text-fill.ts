@@ -56,13 +56,16 @@ function readable(file: string): boolean {
 }
 
 /**
- * Stores the stretch's prose when the transcript puts its end after the coverage position. `ahead` writes
- * nothing: the transcript holds the end at or before the coverage position. A transcript without the end
- * marks the stretch unreachable.
+ * Stores the stretch's prose when the transcript puts its end after the coverage position. `ahead` stores no
+ * text: the transcript holds the end at or before the coverage position, and the coverage row records it. A
+ * transcript without the end marks the stretch unreachable.
  */
 function fill(store: TextWriter, { transcriptPath, stretch }: Item): Written | "ahead" {
   const place = placeOf(transcriptPath, stretch.from, stretch.to);
-  if (place === "before") return "ahead";
+  if (place === "before") {
+    const w = store.markAhead(stretch);
+    return w === "written" ? "ahead" : w;
+  }
   if (place === "absent") return store.mark(stretch, "unreachable");
   const d = distill(transcriptPath, stretch.from, Number.MAX_SAFE_INTEGER, stretch.to);
   return store.keep(stretch, d.prose, null);
@@ -73,7 +76,7 @@ export function textDue(root: string): boolean {
   return switchesOn(root) && (work(root)?.length ?? 0) > 0;
 }
 
-/** Fills at least one session, then none that would start after the budget. Exit 1 asks the daemon to hold the project. */
+/** Fills at least one session, then none that would start after the budget. Exit 1, a missed write or a throw, asks the daemon to hold the project. */
 export async function run(args: string[]): Promise<number> {
   const root = args[0];
   if (root === undefined) {
@@ -95,8 +98,8 @@ export async function run(args: string[]): Promise<number> {
   }
 }
 
-/** Fills at least one item, then none that would start after `budgetMs`; stops when the switch reads off; false when any item threw or missed. */
-function fillWithin(store: TextWriter, items: Item[], budgetMs: number): boolean {
+/** Fills at least one item, then none that would start after `budgetMs`; stops when the switch reads off; false when any item threw or missed. A session found past its digested position is recorded and does not fail the run. */
+export function fillWithin(store: TextWriter, items: Item[], budgetMs: number): boolean {
   const start = Date.now();
   let ok = true;
   for (const [done, item] of items.entries()) {
@@ -117,7 +120,6 @@ function fillWithin(store: TextWriter, items: Item[], budgetMs: number): boolean
           console.error(
             `crank-mem: session text skipped (${item.stretch.sessionId}: coverage is past the digested position)`,
           );
-          ok = false;
       }
     } catch (err) {
       console.error(`crank-mem: session text skipped (${errorMessage(err)})`);

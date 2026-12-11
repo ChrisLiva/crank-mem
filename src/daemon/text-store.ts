@@ -49,7 +49,8 @@ CREATE TABLE coverage (
   through_uuid TEXT NOT NULL,
   through_ts TEXT NOT NULL,
   outcome TEXT NOT NULL CHECK (outcome IN ('kept','unreachable','skipped','purged')),
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  ahead_of TEXT
 ) WITHOUT ROWID;
 `;
 
@@ -86,6 +87,8 @@ export type TextWriter = {
   keep(stretch: Stretch, text: string, link: DigestLink | null): Written;
   /** Moves coverage over the stretch without storing text, under the same switch read and compare-and-set. */
   mark(stretch: Stretch, outcome: "unreachable" | "skipped"): Written;
+  /** Records that coverage stands past the stretch's end, under the same switch read and compare-and-set. */
+  markAhead(stretch: Stretch): Written;
   /** Writes the switch off inside a write transaction, so a write that holds the lock finishes first and none starts after. */
   turnOff(): void;
   /**
@@ -154,6 +157,8 @@ export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite
           transaction(open, () => (sessionTextOn(root) ? keep(open, stretch, text, link) : "off")),
         mark: (stretch, outcome) =>
           transaction(open, () => (sessionTextOn(root) ? mark(open, stretch, outcome) : "off")),
+        markAhead: (stretch) =>
+          transaction(open, () => (sessionTextOn(root) ? markAhead(open, stretch) : "off")),
         turnOff: () => transaction(open, () => setSessionText(storeDir(root), false)),
         turnOn: (withSessions) => turnOn(open, root, withSessions),
         purge: (withSessions) => purge(open, withSessions),
@@ -197,7 +202,8 @@ function moveCoverage(
     `INSERT INTO coverage (session_id, through_uuid, through_ts, outcome, updated_at)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(session_id) DO UPDATE SET through_uuid = excluded.through_uuid,
-         through_ts = excluded.through_ts, outcome = excluded.outcome, updated_at = excluded.updated_at`,
+         through_ts = excluded.through_ts, outcome = excluded.outcome, updated_at = excluded.updated_at,
+         ahead_of = NULL`,
   ).run(sessionId, to.uuid, to.timestamp, outcome, now);
 }
 
@@ -240,22 +246,37 @@ function mark(
   return "written";
 }
 
-/** Where a session's text is accounted through, and what last moved it. */
-export type Covered = { through: Position; outcome: Outcome };
+function markAhead(db: sqlite.DatabaseSync, { sessionId, from, to }: Stretch): Written {
+  if (!standsAt(db, sessionId, from)) return "missed";
+  db.prepare("UPDATE coverage SET ahead_of = ?, updated_at = ? WHERE session_id = ?").run(
+    to.uuid,
+    Date.now(),
+    sessionId,
+  );
+  return "written";
+}
+
+/** Where a session's text is accounted through, what last moved it, and the `memory.db` position the back-fill found it past. */
+export type Covered = { through: Position; outcome: Outcome; aheadOf: string | null };
 
 function coverageOf(db: sqlite.DatabaseSync): Map<string, Covered> {
   const rows = db
-    .prepare("SELECT session_id, through_uuid, through_ts, outcome FROM coverage")
+    .prepare("SELECT session_id, through_uuid, through_ts, outcome, ahead_of FROM coverage")
     .all() as {
     session_id: string;
     through_uuid: string;
     through_ts: string;
     outcome: Outcome;
+    ahead_of: string | null;
   }[];
   return new Map(
     rows.map((r) => [
       r.session_id,
-      { through: { uuid: r.through_uuid, timestamp: r.through_ts }, outcome: r.outcome },
+      {
+        through: { uuid: r.through_uuid, timestamp: r.through_ts },
+        outcome: r.outcome,
+        aheadOf: r.ahead_of,
+      },
     ]),
   );
 }
@@ -351,15 +372,19 @@ function compact(db: sqlite.DatabaseSync): void {
   if (checkpoint.busy !== 0) throw new Error("the log still holds earlier pages");
 }
 
-/** What of a digested session its text may still lack: from its coverage position to its own, null when coverage is at it or later by time; the back-fill, `on` and `purge` confirm by record order. */
+/** What of a digested session its text may still lack: from its coverage position to its own, null when coverage is at it or later by time, and null too when the back-fill found coverage past this very position; the back-fill, `on` and `purge` confirm by record order. */
 export function stretchToFill(
   session: { id: string; position: Position },
   covered: Covered | undefined,
 ): Stretch | null {
   const { id: sessionId, position: to } = session;
   if (covered === undefined) return { sessionId, from: null, to };
-  const { through } = covered;
-  if (through.uuid === to.uuid || Date.parse(through.timestamp) > Date.parse(to.timestamp))
+  const { through, aheadOf } = covered;
+  if (
+    through.uuid === to.uuid ||
+    aheadOf === to.uuid ||
+    Date.parse(through.timestamp) > Date.parse(to.timestamp)
+  )
     return null;
   return { sessionId, from: through, to };
 }
