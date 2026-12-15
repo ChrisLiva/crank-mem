@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { runCli, seedMemory } from "./helpers.ts";
+import { makeCrankProject, runCli, seedMemory } from "./helpers.ts";
 import { consumerLine, rpcProject } from "./fixtures/rpc-project.ts";
 
 /** The 1-based line of the first line of `rel` equal to `text`. */
@@ -81,5 +81,39 @@ describe("an rpc's provider lists the lines that consume it", () => {
     expect(runCli(root, ["impact", "api/dnd_spell.go"]).stdout).not.toContain("Consumers:");
     expect(ranked("api/dnd_spell.go", consumerRow)).toBe(false);
     expect(ranked("web/src/queries.ts", providerRow)).toBe(false);
+  });
+});
+
+describe("a table's model file and the file of the queries that read it share a graph list edge", () => {
+  const model = (cls: string, table: string) =>
+    `from base import Base\n\n\nclass ${cls}(Base):\n    __table__ = "${table}"\n`;
+  const query = "-- name: ListUsers :many\nSELECT * FROM users;\n";
+
+  /** Whether `search` for `file` ranks the observation that read only `other`. */
+  const reaches = (files: Record<string, string>, file: string, other: string): boolean => {
+    const root = makeCrankProject(files);
+    scan(root);
+    const [row] = seedMemory(root, [
+      { title: "Users rework", narrative: "Reworked the users table.", filesRead: [other] },
+    ]);
+    return runCli(root, ["search", file], { CLAUDECODE: "" })
+      .stdout.split("\n")
+      .some((l) => l.startsWith(`#${row} `));
+  };
+
+  test("a search naming either file reaches an observation of the other", () => {
+    const files = { "app/models/user.py": model("User", "users"), "app/sql/users.sql": query };
+    expect(reaches(files, "app/models/user.py", "app/sql/users.sql")).toBe(true);
+    expect(reaches(files, "app/sql/users.sql", "app/models/user.py")).toBe(true);
+  });
+
+  test("two providers that both share a directory with the query file pair with none", () => {
+    const files = {
+      "app/models/user.py": model("User", "users"),
+      "app/legacy/user.py": model("LegacyUser", "users"),
+      "app/sql/users.sql": query,
+    };
+    expect(reaches(files, "app/sql/users.sql", "app/models/user.py")).toBe(false);
+    expect(reaches(files, "app/models/user.py", "app/sql/users.sql")).toBe(false);
   });
 });

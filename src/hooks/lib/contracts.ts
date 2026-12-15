@@ -340,6 +340,26 @@ interface TableConsumers {
 }
 
 /**
+ * Whether a `consumes` row reads a table of `provided` and pairs with that provider among
+ * `candidates`, every provider of those tables in this project.
+ */
+function readsProvided(
+  provided: ContractRow[],
+  candidates: ContractRow[],
+): (consumer: ContractRow) => boolean {
+  return (c) =>
+    provided.some(
+      (p) =>
+        p.name === c.name &&
+        pairs(
+          c.path,
+          p,
+          candidates.filter((o) => o.name === p.name),
+        ),
+    );
+}
+
+/**
  * The queries that read a table `symbol`'s class provides: this project's own and those of its
  * linked projects, each paired with the provider among this project's providers of that table.
  */
@@ -358,21 +378,9 @@ function tableConsumers(
   const none: TableConsumers = { own: [], cross: [], pending: [] };
   if (provided.length === 0) return none;
   const names = [...new Set(provided.map((p) => p.name))];
-  const candidates = tableRows(db, "provides", names);
+  const reads = readsProvided(provided, tableRows(db, "provides", names));
   const paired = (rows: ContractRow[], project: string | null): Consumer[] =>
-    rows
-      .filter((c) =>
-        provided.some(
-          (p) =>
-            p.name === c.name &&
-            pairs(
-              c.path,
-              p,
-              candidates.filter((o) => o.name === p.name),
-            ),
-        ),
-      )
-      .map((c) => ({ project, path: c.path, line: c.line, name: c.symbol }));
+    rows.filter(reads).map((c) => ({ project, path: c.path, line: c.line, name: c.symbol }));
   const result: TableConsumers = { ...none, own: paired(tableRows(db, "consumes", names), null) };
   for (const linked of contractPeers(root)) {
     readCodeWithin(
@@ -508,12 +516,39 @@ export function rpcPairs(db: sqlite.DatabaseSync): RpcPair[] {
     });
 }
 
+const fileTableRows = (db: sqlite.DatabaseSync, role: string, file: string): ContractRow[] =>
+  db
+    .prepare(
+      `SELECT ${TABLE_COLUMNS} FROM contracts WHERE kind = 'table' AND role = ? AND path = ?`,
+    )
+    .all(role, file) as unknown as ContractRow[];
+
 /**
- * The files `file` shares a contract with: the consumer files of every rpc it provides and the
- * provider files of every rpc it consumes, each file once.
+ * The files of this project that pair with `file` over a table, as `consumersOf` pairs them: the
+ * query files reading a table `file` provides and the provider files of the tables `file` reads.
+ */
+function tableNeighbours(db: sqlite.DatabaseSync, file: string): string[] {
+  const provided = fileTableRows(db, "provides", file);
+  const read = fileTableRows(db, "consumes", file);
+  const names = [...new Set([...provided, ...read].map((r) => r.name))];
+  if (names.length === 0) return [];
+  const providers = tableRows(db, "provides", names);
+  const near = tableRows(db, "consumes", names)
+    .filter(readsProvided(provided, providers))
+    .map((c) => c.path);
+  for (const p of providers) {
+    const candidates = providers.filter((o) => o.name === p.name);
+    if (read.some((c) => c.name === p.name) && pairs(file, p, candidates)) near.push(p.path);
+  }
+  return near;
+}
+
+/**
+ * The files `file` shares a contract with: the consumer files of every rpc or table it provides
+ * and the provider files of every rpc or table it consumes, each file once.
  */
 export function contractNeighbours(db: sqlite.DatabaseSync, file: string): string[] {
-  const near = new Set<string>();
+  const near = new Set<string>(tableNeighbours(db, file));
   for (const { provider, consumers } of rpcPairs(db)) {
     if (provider === null) continue;
     if (provider.path === file) for (const c of consumers) near.add(c.path);
