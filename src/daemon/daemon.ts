@@ -155,6 +155,8 @@ class Daemon {
   private stopping = false;
   private job: Promise<void> | null = null;
   private busySince = Date.now();
+  /** The sweep's one clock reading: a window that closes mid-sweep would otherwise read "waiting" when no job starts and "due" when the idle check runs, and the daemon would exit with the job unrun. */
+  private sweepNow = Date.now();
   /** The first sweep fires at most one release check; the daemon does not exit while it is pending. */
   private checkFired = false;
   private check: Promise<void> | null = null;
@@ -192,6 +194,7 @@ class Daemon {
   private sweep(): "exit" | "continue" {
     // Another daemon took the file: leave it to that one.
     if (!ownedBy(this.file, process.pid)) return "exit";
+    this.sweepNow = Date.now();
     // Heartbeat. A failed write must not end the daemon mid-job; the next sweep retries it.
     try {
       writeJsonAtomic(this.file, state(this.startVersion));
@@ -288,7 +291,7 @@ class Daemon {
     kind: "graph" | "upkeep" | "text",
     argvIfDue: (root: string, now: number) => string[] | null,
   ): void {
-    const now = Date.now();
+    const now = this.sweepNow;
     for (const { root } of installedStores()) {
       const key = `${kind}:${root}`;
       if ((this.holds.get(key)?.untilMs ?? 0) > now) continue;
@@ -301,7 +304,7 @@ class Daemon {
 
   /** True while a store's pending work waits out its consolidation window, which keeps an idle daemon alive to run it. */
   private upkeepWaits(): boolean {
-    const now = Date.now();
+    const now = this.sweepNow;
     return installedStores().some(
       ({ root }) => upkeepState(root, this.opts.consolidateEveryMs, now) === "waiting",
     );
