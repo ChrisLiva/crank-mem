@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { GRAMMARS, readCodeDb } from "./code-db.ts";
@@ -474,7 +475,7 @@ export function anchorStates(
 }
 
 /** True when `files` holds the path parsed at exactly this size and mtime, so its rows describe the file on disk. */
-export function parsedAt(
+function parsedAt(
   db: sqlite.DatabaseSync,
   file: string,
   stat: { size: number; mtimeMs: number },
@@ -484,6 +485,39 @@ export function parsedAt(
       .prepare("SELECT 1 FROM files WHERE path = ? AND parsed_size = ? AND parsed_mtime_ms = ?")
       .get(file, stat.size, stat.mtimeMs) !== undefined
   );
+}
+
+function statOf(file: string): fs.Stats | null {
+  try {
+    return fs.statSync(file);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when the rows of `rel` in `root`'s code.db describe the file at `abs`: its own size and mtime
+ * match the parse stamp, or, when `abs` is a linked worktree checkout's file, the main checkout's
+ * file at `root` is parsed and holds the same bytes.
+ */
+export function describesFile(
+  db: sqlite.DatabaseSync,
+  root: string,
+  rel: string,
+  abs: string,
+): boolean {
+  const stat = statOf(abs);
+  if (stat === null) return false;
+  if (parsedAt(db, rel, stat)) return true;
+  const main = path.join(root, rel);
+  if (main === abs) return false;
+  const mainStat = statOf(main);
+  if (mainStat === null || !parsedAt(db, rel, mainStat)) return false;
+  try {
+    return fs.readFileSync(abs).equals(fs.readFileSync(main));
+  } catch {
+    return false;
+  }
 }
 
 /**

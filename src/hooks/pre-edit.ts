@@ -7,7 +7,7 @@ import { readCodeDb, parseable } from "./lib/code-db.ts";
 import {
   callersOf,
   isIndexedFile,
-  parsedAt,
+  describesFile,
   symbolsInFile,
   TOP_LEVEL,
   type Site,
@@ -53,8 +53,6 @@ type Edit = {
   root: string;
   rel: string;
   abs: string;
-  /** The file in the checkout `code.db` describes; equals `abs` outside a linked worktree checkout. */
-  main: string;
   stem: string;
   session: string;
   touch: Touch;
@@ -284,32 +282,17 @@ function textOf(file: string): string | null {
   }
 }
 
-/**
- * The file's text once the graph describes it: its own parse stamp matches, or, in a linked worktree
- * checkout, the main checkout's file is parsed and holds the same bytes. A `Plan` carries the `skip`
- * reason when it does not, and null means a file cannot be read.
- */
-function parsedText(db: sqlite.DatabaseSync, edit: Edit, stat: fs.Stats): string | null | Plan {
-  if (parsedAt(db, edit.rel, stat)) return textOf(edit.abs);
-  if (edit.main === edit.abs) return skipped("behind-parse");
-  const mainStat = statOf(edit.main);
-  if (mainStat === null) return null;
-  if (!parsedAt(db, edit.rel, mainStat)) return skipped("behind-parse");
-  const text = textOf(edit.abs);
-  if (text === null) return null;
-  return text === textOf(edit.main) ? text : skipped("behind-parse");
-}
-
-/** Reads the file only once its parse stamp matches, so a big or changed file costs no read. */
+/** Reads the file only once the graph describes it, so a big or changed file costs no read. */
 function planEdit(db: sqlite.DatabaseSync, edit: Edit, seen: string[], room: number): Plan | null {
   if (!isIndexedFile(db, edit.rel)) return null;
   const stat = statOf(edit.abs);
   if (stat === null) return null;
   if (!parseable(edit.rel, stat.size)) return skipped("unparseable");
-  const parsed = parsedText(db, edit, stat);
-  if (typeof parsed !== "string") return parsed;
+  if (!describesFile(db, edit.root, edit.rel, edit.abs)) return skipped("behind-parse");
+  const text = textOf(edit.abs);
+  if (text === null) return null;
   const rows = symbolsInFile(db, edit.rel).filter((row) => SYMBOL_KINDS.has(row.kind));
-  const touched = edit.touch(parsed, rows);
+  const touched = edit.touch(text, rows);
   if (typeof touched === "string") return skipped(touched);
   if (touched.length === 0) return skipped("outside-symbol");
   return { skip: null, symbols: planSymbols(db, edit, touched, seen, room) };
@@ -328,7 +311,6 @@ function place(payload: HookPayload, cwd: string, file: string, touch: Touch): E
     root: owner.root,
     rel: owned.rel,
     abs: path.join(tree, owned.rel),
-    main: path.join(owner.root, owned.rel),
     stem,
     session: session ?? stem,
     touch,

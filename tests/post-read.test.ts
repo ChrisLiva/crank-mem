@@ -475,6 +475,24 @@ describe("post-read Used by", () => {
     expect(fs.existsSync(path.join(root, ".crank/code.db"))).toBe(false);
   });
 
+  test("a linked worktree checkout's read lists the callers while its file holds the main checkout's bytes", () => {
+    const main = graphed({ "src/a.ts": caller(["helper"]) });
+    git(main, "init", "-q");
+    fs.appendFileSync(path.join(main, ".git/info/exclude"), ".crank\n");
+    gitCommit(main, "init");
+    const linked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "crank-linked-")), "wt");
+    git(main, "worktree", "add", "-q", linked);
+    const file = path.join(linked, "src/lib.ts");
+    const read = () => run(linked, claudePostRead(linked, file, TRANSCRIPT));
+
+    expect(usedBy(hookContext(read(), "PostToolUse"))).toBe(
+      "Used by (crank-mem impact src/lib.ts):\n- src/a.ts (1 call)",
+    );
+
+    fs.writeFileSync(file, `${LIB}export const added = 1;\n`);
+    expect(read().stdout).toBe("");
+  }, 30_000);
+
   test("seven caller files print five, and long paths print only what fits in 512 bytes", () => {
     const names = [1, 2, 3, 4, 5, 6, 7].map((n) => `c${n}`);
     const short = graphed(

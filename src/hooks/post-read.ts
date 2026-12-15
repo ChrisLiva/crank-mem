@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import {
@@ -14,7 +13,7 @@ import {
 import { debugEvent, safePath } from "./lib/debug.ts";
 import { citationCheck } from "./lib/citations.ts";
 import { changesSince, hookBudget, type GitBudget } from "./lib/git-changes.ts";
-import { callerFiles, parsedAt } from "./lib/code-graph.ts";
+import { callerFiles, describesFile } from "./lib/code-graph.ts";
 import { providersOf } from "./lib/contracts.ts";
 import { excerptLists, excerptOf } from "./lib/injection.ts";
 import { readCodeFrom, readStoreWithin } from "./lib/linked.ts";
@@ -329,20 +328,16 @@ function assemble(
 
 /**
  * `read`'s "Used by" section: the files calling into it, from its owner's code.db, up to
- * USED_BY_FILES of them in USED_BY_BYTES. Null when the store does not open, the file's size or
- * mtime differs from its parse stamp, or no other file calls it. The command it prints names the
- * file by its owner-relative path in the start project and by its absolute path in another, so the
+ * USED_BY_FILES of them in USED_BY_BYTES. Null when the store does not open, `describesFile` finds
+ * the code graph behind the file, or no other file calls it. The command it prints names the file
+ * by its owner-relative path in the start project and by its absolute path in another, so the
  * pasted command finds that file from the start project's cwd.
  */
 function usedBySection(read: Read, startRoot: string): string | null {
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(read.abs);
-  } catch {
-    return null;
-  }
   const callersIn = (db: sqlite.DatabaseSync | null) =>
-    db && parsedAt(db, read.rel, stat) ? callerFiles(db, read.rel, USED_BY_FILES) : [];
+    db && describesFile(db, read.owner, read.rel, read.abs)
+      ? callerFiles(db, read.rel, USED_BY_FILES)
+      : [];
   const callers = readCodeFrom(startRoot, read.owner, callersIn);
   const named = read.owner === startRoot ? read.rel : read.abs;
   const head = `Used by (crank-mem impact ${named}):`;
