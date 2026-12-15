@@ -80,10 +80,10 @@ export function gitListing(
   return { files: [...new Set(r.stdout.split("\0").filter(Boolean))] };
 }
 
-const CHURN_COMMITS = 300;
+export const CHURN_COMMITS = 300;
 // Bulk commits such as vendor syncs and mass renames say nothing about where
 // work happens, and a few of them can make most of a repo's file touches.
-const CHURN_BULK_FILES = 50;
+export const CHURN_BULK_FILES = 50;
 const CHURN_KEEP = 100;
 const COCHANGE_PARTNERS = 5;
 const COCHANGE_MIN_SHARED = 2;
@@ -91,7 +91,7 @@ const COCHANGE_MIN_SHARED = 2;
 const MAX_PINS = 100;
 
 /** Each file's top Co-change partners from `commits`' file lists, newest commit first. */
-function cochangeRows(commits: string[][]): CochangeRow[] {
+export function cochangeRows(commits: string[][]): CochangeRow[] {
   const pairs = new Map<string, { a: string; b: string; shared: number; newest: number }>();
   for (const [index, files] of commits.entries()) {
     const sorted = [...new Set(files)].sort(byCodeUnit);

@@ -243,6 +243,34 @@ export function fileHistory(
   return list(db, { limit, type: null, files: relPaths, stale: false, before: null });
 }
 
+export function symbolHistory(
+  db: sqlite.DatabaseSync,
+  symbols: { paths: string[]; qualified: string }[],
+  limit: number,
+  beforeMs: number | null,
+): ObservationLine[] {
+  const anchors = symbols.filter((s) => s.paths.length > 0);
+  if (anchors.length === 0) return [];
+  const match = anchors
+    .map((s) => `(path IN (${s.paths.map(() => "?").join(", ")}) AND qualified_name = ?)`)
+    .join(" OR ");
+  const params: sqlite.SQLInputValue[] = anchors.flatMap((s) => [...s.paths, s.qualified]);
+  const filters = [
+    "o.stale_at IS NULL",
+    `o.id IN (SELECT observation_id FROM observation_symbols WHERE ${match})`,
+  ];
+  if (beforeMs !== null) {
+    filters.push("o.created_at < ?");
+    params.push(beforeMs);
+  }
+  return all(
+    db,
+    `SELECT ${LINE_COLUMNS} FROM observations o WHERE ${filters.join(" AND ")} ${NEWEST_FIRST} LIMIT ?`,
+    ...params,
+    limit,
+  ).map(toLine);
+}
+
 export function contentHashes(db: sqlite.DatabaseSync, ids: number[]): Map<number, string> {
   const hashes = new Map<number, string>();
   const read = db.prepare("SELECT content_hash FROM observations WHERE id = ?");

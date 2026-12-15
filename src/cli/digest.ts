@@ -83,7 +83,7 @@ function queueEarlierSessions(root: string): number {
 }
 
 /** Claude Code's transcript folder for sessions started in `dir`: the path with each character outside A-Z, a-z and 0-9 as "-". */
-function claudeTranscripts(dir: string): string {
+export function claudeTranscripts(dir: string): string {
   const home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
   return path.join(home, "projects", dir.replace(/[^A-Za-z0-9]/g, "-"));
 }

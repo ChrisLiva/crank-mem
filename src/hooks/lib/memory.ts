@@ -230,6 +230,12 @@ export interface Memory {
   latestNextSteps(): string | null;
   /** Lines on any of `relPaths` or the other names of their files (see `namesOf`), newest first. */
   fileHistory(relPaths: string[], limit: number): ObservationLine[];
+  /** Lines anchored to any of `symbols` (a path, under any of its file's names, and a qualified name), newest first, created before `beforeMs` when it is set. */
+  symbolHistory(
+    symbols: { path: string; qualified: string }[],
+    limit: number,
+    beforeMs: number | null,
+  ): ObservationLine[];
   /** Each existing id's dedupe key (normalized title and narrative), equal across stores for equal text. */
   contentHashes(ids: number[]): Map<number, string>;
   /**
@@ -690,6 +696,13 @@ function createMemory(db: sqlite.DatabaseSync, file: string, renames: RenameGrou
     recent: (limit) => queries.recent(db, limit),
     latestNextSteps: () => queries.latestNextSteps(db),
     fileHistory: (relPaths, limit) => queries.fileHistory(db, namesOf(relPaths), limit),
+    symbolHistory: (symbols, limit, beforeMs) =>
+      queries.symbolHistory(
+        db,
+        symbols.map((s) => ({ paths: namesOf([s.path]), qualified: s.qualified })),
+        limit,
+        beforeMs,
+      ),
     namesOf,
     contentHashes: (ids) => queries.contentHashes(db, ids),
     links: () => queries.links(db),
