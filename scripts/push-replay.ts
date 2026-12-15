@@ -192,9 +192,13 @@ function kindResult(
     ahead.near === 0 ? ahead.hit > 0 : ahead.hit / ahead.near >= KEEP.minNearLift,
     quantile(bytes, 0.95) <= KEEP.maxBytesP95,
     quantile(ms, 0.95) <= KEEP.maxMsP95,
-    verdicts === null || verdicts.useful >= KEEP.minUseful * verdicts.judged,
   ];
-  const pass = checks.every(Boolean);
+  // Without the judge a push can fail but never pass: the useful share is part of the rule.
+  const unjudged = verdicts === null && checks.every(Boolean);
+  const pass =
+    verdicts !== null &&
+    checks.every(Boolean) &&
+    verdicts.useful >= KEEP.minUseful * verdicts.judged;
   return {
     kind,
     pass,
@@ -204,7 +208,7 @@ function kindResult(
       ahead.line,
       edited.line,
       `${kind} opened ${opened}${verdicts === null ? "" : ` judged ${verdicts.judged} useful ${verdicts.useful} misleading ${verdicts.misleading} cost $${f2(verdicts.costUsd)}`}`,
-      `${kind} keep ${pass ? "PASS" : "FAIL"}`,
+      `${kind} keep ${pass ? "PASS" : unjudged ? "UNJUDGED" : "FAIL"}`,
     ],
   };
 }

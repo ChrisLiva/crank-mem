@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isFailedCheck, outputPaths } from "../src/hooks/lib/push-select.ts";
+import { readCodeDb } from "../src/hooks/lib/code-db.ts";
+import { readStore } from "../src/hooks/lib/memory.ts";
+import { briefPush, isFailedCheck, outputPaths } from "../src/hooks/lib/push-select.ts";
 import { buildGraph, childEnv, REPO_ROOT, seedMemory, tempDir } from "./helpers.ts";
 import { initedCopy } from "./release-fixtures.ts";
 
@@ -45,6 +47,28 @@ describe("outputPaths", () => {
       "see README.md and v1.2.3",
     ].join("\n");
     expect(outputPaths(output)).toEqual(["tests/a.test.ts", "/repo/src/b.ts", "src/b.ts"]);
+  });
+});
+
+describe("briefPush", () => {
+  test("shows the history of the code files a prompt names and leaves out its prose files", async () => {
+    const root = initedCopy({ ...FILES, "README.md": "# r\n" });
+    buildGraph(root);
+    seedMemory(root, [
+      { title: "readme history", narrative: "plain", filesModified: ["README.md"] },
+      { title: "b history", narrative: "plain", filesModified: ["src/b.ts"] },
+    ]);
+
+    const read = await readStore(root, (m) =>
+      readCodeDb(root, (db) =>
+        db === null ? null : briefPush(m, db, "Read README.md, then change src/b.ts", null),
+      ),
+    );
+
+    if (read.status !== "open") throw new Error(`store ${read.status}`);
+    expect(read.value?.files).toEqual(["src/b.ts"]);
+    expect(read.value?.text).toContain("b history");
+    expect(read.value?.text).not.toContain("readme history");
   });
 });
 

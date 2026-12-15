@@ -182,6 +182,13 @@ function neighboursOf(
   return new Set([...around].filter((n) => graph.has(n)));
 }
 
+/** The files a query names by path or by a symbol they define, without the neighbour walk. */
+export function namedFiles(db: sqlite.DatabaseSync, text: string): string[] {
+  return seedsOf(nodes(db), text)
+    .slice(0, MAX_SEEDS)
+    .map((s) => s.file);
+}
+
 /**
  * The files a query names (seeds) and the files one hop from them (neighbours). Each seed holds
  * 1/seeds and splits it evenly over all its neighbours, so a seed with many edges passes little

@@ -2,7 +2,7 @@ import type * as sqlite from "node:sqlite";
 import { findSymbols, symbolSets } from "./code-graph.ts";
 import { formatLine, type MemoryReader } from "./memory.ts";
 import { contentTerms } from "./memory-search.ts";
-import { relatedFiles } from "./related-files.ts";
+import { namedFiles, relatedFiles } from "./related-files.ts";
 import type { ObservationLine } from "./wire.ts";
 
 // What each proactive push shows, chosen from a project's store and code graph. The hooks that
@@ -34,6 +34,8 @@ const READ_DEPTH = 20;
 const MAX_FAILURE_FILES = 5;
 const MAX_BRIEF_FILES = 4;
 const BRIEF_LINES_PER_FILE = 2;
+/** Prose files a prompt names, such as CLAUDE.md, hold history on every topic, which misled the judge on unrelated tasks. */
+const PROSE_FILE = /\.(md|mdx|txt)$/i;
 const MAX_PARTNERS = 3;
 /** A prompt needs this many content terms before its search can say anything about it. */
 const MIN_PROMPT_TERMS = 3;
@@ -188,19 +190,22 @@ export function briefPush(
   prompt: string,
   beforeMs: number | null,
 ): Picked | null {
-  const seeds = relatedFiles(db, prompt).seeds.slice(0, MAX_BRIEF_FILES);
+  const seeds = namedFiles(db, prompt)
+    .filter((f) => !PROSE_FILE.test(f))
+    .slice(0, MAX_BRIEF_FILES);
   const sections: string[] = [];
   const ids: number[] = [];
   for (const seed of seeds) {
     const lines = m
       .list({
-        limit: BRIEF_LINES_PER_FILE,
+        limit: READ_DEPTH,
         type: null,
         files: [seed],
         stale: false,
         before: lineBefore(beforeMs),
       })
-      .filter((l) => !ids.includes(l.id));
+      .filter((l) => !ids.includes(l.id))
+      .slice(0, BRIEF_LINES_PER_FILE);
     if (lines.length === 0) continue;
     ids.push(...lines.map((l) => l.id));
     sections.push(`${seed}:`, ...lines.map((l) => `  ${formatLine(l)}`));
