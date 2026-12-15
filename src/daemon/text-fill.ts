@@ -39,10 +39,18 @@ function work(root: string): Item[] | null {
   const items: Item[] = [];
   for (const session of owned.value) {
     const stretch = stretchToFill(session, covered.get(session.id));
-    if (stretch !== null && readable(session.transcriptPath))
+    if (stretch !== null && !laterByTime(stretch) && readable(session.transcriptPath))
       items.push({ transcriptPath: session.transcriptPath, stretch });
   }
   return items;
+}
+
+/**
+ * True when coverage is later than the position by timestamp. The back-fill leaves such a session for a
+ * later sweep rather than read its transcript on every one; a later position past both fills the stretch.
+ */
+function laterByTime({ from, to }: Stretch): boolean {
+  return from !== null && Date.parse(from.timestamp) > Date.parse(to.timestamp);
 }
 
 function readable(file: string): boolean {

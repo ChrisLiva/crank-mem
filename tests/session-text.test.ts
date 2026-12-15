@@ -544,6 +544,37 @@ describe("session-text", () => {
     ]);
   });
 
+  test.each(["on", "purge"])(
+    "%s covers a position that follows coverage in the transcript though its timestamp is earlier, so the back-fill never stores it",
+    (cmd) => {
+      const root = digestProject({}, temps);
+      const file = transcriptWith([
+        { uuid: "a1", ts: "2026-01-02T03:04:01.000Z", text: "first" },
+        { uuid: "a2", ts: "2026-01-02T03:04:09.000Z", text: "second" },
+        { uuid: "a3", ts: "2026-01-02T03:04:05.000Z", text: "third" },
+        { uuid: "a4", ts: "2026-01-02T03:04:10.000Z", text: "fourth" },
+      ]);
+      digested(root, "s1", at("a2", "09"), file);
+      expect(textJob(root).status).toBe(0);
+      if (cmd === "on") expect(sessionTextCli(root, "off").status).toBe(0);
+      seedMemory(root, [{ title: "b" }], {
+        session: "s1",
+        next: at("a3", "05"),
+        transcriptPath: file,
+      });
+      expect(sessionTextCli(root, ...(cmd === "on" ? ["on"] : ["purge", "--yes"])).status).toBe(0);
+      seedMemory(root, [{ title: "c" }], {
+        session: "s1",
+        next: at("a4", "10"),
+        transcriptPath: file,
+      });
+      expect(textJob(root).status).toBe(0);
+      const kept = readSessionText(root);
+      expect(kept?.deltas.map((d) => String(d.text)).join("\n")).not.toContain("third");
+      expect(kept?.coverage).toMatchObject([{ session_id: "s1", through_uuid: "a4" }]);
+    },
+  );
+
   test("on waits for sessions.db without holding memory.db", async () => {
     const root = digestProject({}, temps);
     digested(root, "s1", pos(29));

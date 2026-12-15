@@ -374,7 +374,7 @@ function compact(db: sqlite.DatabaseSync): void {
   if (checkpoint.busy !== 0) throw new Error("the log still holds earlier pages");
 }
 
-/** What of a digested session its text may still lack: from its coverage position to its own, null when coverage is at it or later by time, and null too when the back-fill found coverage past this very position; the back-fill, `on` and `purge` confirm by record order. */
+/** What of a digested session its text may still lack: from its coverage position to its own, null when coverage is at it or the back-fill found coverage past this very position; callers confirm by record order. */
 export function stretchToFill(
   session: { id: string; position: Position },
   covered: Covered | undefined,
@@ -382,11 +382,6 @@ export function stretchToFill(
   const { id: sessionId, position: to } = session;
   if (covered === undefined) return { sessionId, from: null, to };
   const { through, aheadOf } = covered;
-  if (
-    through.uuid === to.uuid ||
-    aheadOf === to.uuid ||
-    Date.parse(through.timestamp) > Date.parse(to.timestamp)
-  )
-    return null;
+  if (through.uuid === to.uuid || aheadOf === to.uuid) return null;
   return { sessionId, from: through, to };
 }
