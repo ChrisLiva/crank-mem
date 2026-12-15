@@ -29,7 +29,7 @@ import {
 import { readStopState } from "../hooks/lib/user-state.ts";
 import type { Observation } from "../hooks/lib/wire.ts";
 import { ownerOf, projectName } from "../hooks/lib/owner.ts";
-import { projectRefOf } from "../hooks/lib/registry.ts";
+import { projectRefOf, storeDigestsOn } from "../hooks/lib/registry.ts";
 import {
   MAX_SYMBOLS,
   digestRequest,
@@ -259,7 +259,7 @@ export async function runUpkeep(args: string[]): Promise<number> {
     console.error(COMMANDS["upkeep-job"].usage);
     return 1;
   }
-  if (readStopState() !== null || !loadConfig(path.join(root, CRANK_DIR)).digest) return 0;
+  if (readStopState() !== null || !storeDigestsOn(root)) return 0;
   const { flags } = parseArgs(args.slice(1), COMMANDS["upkeep-job"].value);
   const opened = openStoreForWrite(root);
   if (opened.status !== "open") return 1;

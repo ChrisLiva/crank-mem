@@ -25,7 +25,7 @@ import { identityDue } from "../hooks/lib/identity.ts";
 import { renamesDue } from "../hooks/lib/renames.ts";
 import { trySteal } from "../hooks/lib/lock.ts";
 import { readStoreSync } from "../hooks/lib/memory.ts";
-import { installedStores } from "../hooks/lib/registry.ts";
+import { installedStores, storeDigestsOn } from "../hooks/lib/registry.ts";
 import {
   DAEMON_FILE,
   UNATTENDED_ENV,
@@ -402,7 +402,7 @@ function hasPending(root: string): boolean {
  */
 function upkeepState(root: string, everyMs: number, now: number): "due" | "waiting" | null {
   const crankDir = path.join(root, CRANK_DIR);
-  if (!loadConfig(crankDir).digest) return null;
+  if (!storeDigestsOn(root)) return null;
   // Consolidation waits for `upgrade` to import the file; this check can go once no install can still hold one.
   if (fs.existsSync(path.join(crankDir, CEREBRUM_FILE))) return null;
   const read = readStoreSync(root, (memory) => memory.pending(1));

@@ -24,6 +24,7 @@ import {
   readPreferencesSync,
 } from "../src/hooks/lib/preferences-store.ts";
 import { DAEMON_FILE, type DaemonState, type SpoolEntry } from "../src/hooks/lib/spool.ts";
+import { registerProject } from "../src/hooks/lib/registry.ts";
 import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import { EMBED_MODEL } from "../src/daemon/embedder.ts";
 import { cliVersion } from "../src/cli/version.ts";
@@ -675,6 +676,36 @@ export function digestProject(extraConfig: Record<string, unknown> = {}, temps?:
     );
   }
   return root;
+}
+
+/**
+ * A digest project committed with its install and a linked worktree checkout of it, so the
+ * worktree holds its own install and shares the main checkout's store; each checkout's
+ * `config.local.json` holds the `digest` given for it, and the registry of the returned fresh
+ * crank home lists both.
+ */
+export function sharedWorktree(
+  digest: { main: boolean; tree: boolean },
+  temps: string[],
+): { main: string; tree: string; home: string } {
+  const main = digestProject({}, temps);
+  git(main, "init", "-q", "-b", "main");
+  git(main, "add", "-f", ".crank/config.json");
+  gitCommit(main, "install");
+  const tree = path.join(tempDir("crank-tree-"), "wt");
+  git(main, "worktree", "add", "-q", tree);
+  const home = makeCrankHome();
+  for (const [root, on] of [
+    [main, digest.main],
+    [tree, digest.tree],
+  ] as const) {
+    fs.writeFileSync(
+      path.join(root, CRANK_DIR, "config.local.json"),
+      JSON.stringify({ digest: on }),
+    );
+    withEnv({ CRANK_HOME: home }, () => registerProject(root));
+  }
+  return { main, tree, home };
 }
 
 /** The names under a crank home's spool/ ([] when it is absent). */

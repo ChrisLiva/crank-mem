@@ -26,6 +26,7 @@ import {
   readSessionText,
   runCli,
   seedMemory,
+  sharedWorktree,
   sessionTextBytes,
   tempDir,
   temps,
@@ -162,6 +163,19 @@ describe("text-job", () => {
     expect(textJob(root).status).toBe(0);
     expect(readSessionText(root)).toBeNull();
   });
+
+  test.each([
+    ["the worktree's digests are on", true, ["s1"]],
+    ["both checkouts' digests are off", false, []],
+  ])(
+    "for a store its main checkout and a worktree share, with the main checkout's digests off, text-job fills when %s",
+    (_, treeOn, filled) => {
+      const { main, home } = sharedWorktree({ main: false, tree: treeOn }, temps);
+      digested(main, "s1", pos(29));
+      expect(runCli(main, ["text-job", main], { CRANK_HOME: home }).status).toBe(0);
+      expect(readSessionText(main)?.deltas.map((d) => d.session_id) ?? []).toEqual(filled);
+    },
+  );
 
   test("coverage ahead of a restored memory.db is not refilled", () => {
     const root = digestProject({}, temps);
@@ -612,6 +626,14 @@ describe("session-text", () => {
         "crank-mem: session text on. Digests are off here, so no text is kept until `crank-mem digest on`.\n",
       stderr: "",
     });
+  });
+
+  test("on in a main checkout with digests off says text is kept while a worktree sharing its store digests", () => {
+    const { main, home } = sharedWorktree({ main: false, tree: true }, temps);
+    const cli = (sub: string) =>
+      runCli(main, ["session-text", sub], { ...PERSON, CRANK_HOME: home });
+    expect(cli("off").status).toBe(0);
+    expect(cli("on")).toMatchObject({ status: 0, stdout: ON_LINE, stderr: "" });
   });
 
   test("on after off says what is kept and records it, so the next upgrade is silent", () => {

@@ -33,6 +33,7 @@ import {
   seedMemory,
   seedPreferences,
   sessionTextBytes,
+  sharedWorktree,
   spoolFiles,
   tempDir,
   temps,
@@ -1438,4 +1439,20 @@ describe("embedding after a digest (black-box, real model)", () => {
       rows[2]![0],
     );
   }, 60_000);
+});
+
+describe("upkeep-job", () => {
+  test.each([
+    ["the worktree's digests are on", true, 1],
+    ["both checkouts' digests are off", false, 0],
+  ])(
+    "for a store its main checkout and a worktree share, with the main checkout's digests off, runs when %s",
+    (_, treeOn, snapshots) => {
+      const { main, home } = sharedWorktree({ main: false, tree: treeOn }, temps);
+      seedMemory(main, []);
+      expect(runCli(main, ["upkeep-job", main], { CRANK_HOME: home }).status).toBe(0);
+      const dir = path.join(main, CRANK_DIR, "backups/memory");
+      expect(fs.existsSync(dir) ? fs.readdirSync(dir).length : 0).toBe(snapshots);
+    },
+  );
 });

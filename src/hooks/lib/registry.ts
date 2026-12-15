@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { CRANK_DIR, loadConfig, readJsonObject } from "./config.ts";
 import type { ProjectRef } from "./memory.ts";
@@ -53,6 +54,26 @@ export function registeredRoots(): string[] {
 /** The registered roots that still hold a crank-mem install (`.crank/config.json`). */
 export function installedRoots(): string[] {
   return registeredRoots().filter(isInstalled);
+}
+
+/**
+ * True when a checkout sharing `root`'s store has digests on: `root` itself, or a registered
+ * installed checkout whose store is the same, such as a linked worktree with its own install.
+ */
+export function storeDigestsOn(root: string): boolean {
+  const dir = realStoreDir(root);
+  const checkouts = new Set([root, ...installedRoots().filter((r) => realStoreDir(r) === dir)]);
+  return [...checkouts].some((r) => isInstalled(r) && loadConfig(path.join(r, CRANK_DIR)).digest);
+}
+
+/** `storeDir` with symlinks resolved: a worktree's main checkout comes from git as a real path. */
+function realStoreDir(root: string): string {
+  const dir = storeDir(root);
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return dir;
+  }
 }
 
 type Store = { root: string; storeDir: string; addedAtMs: number };

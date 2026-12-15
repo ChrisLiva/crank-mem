@@ -1,12 +1,6 @@
 import * as fs from "node:fs";
-import * as path from "node:path";
-import {
-  CRANK_DIR,
-  errorMessage,
-  loadConfig,
-  markSessionTextAnnounced,
-  setSessionText,
-} from "../hooks/lib/config.ts";
+import { errorMessage, markSessionTextAnnounced, setSessionText } from "../hooks/lib/config.ts";
+import { storeDigestsOn } from "../hooks/lib/registry.ts";
 import { UNATTENDED_ENV } from "../hooks/lib/spool.ts";
 import { cliActor } from "../hooks/lib/usage.ts";
 import { openStoreForWrite, type Memory } from "../hooks/lib/memory.ts";
@@ -136,7 +130,7 @@ function turnOn(root: string, busyMs: number): number {
     return "status" in done ? stayOff(done.store, done.status) : 0;
   });
   if (failed !== 0) return failed;
-  if (!loadConfig(path.join(root, CRANK_DIR)).digest) {
+  if (!storeDigestsOn(root)) {
     console.log(
       "crank-mem: session text on. Digests are off here, so no text is kept until `crank-mem digest on`.",
     );

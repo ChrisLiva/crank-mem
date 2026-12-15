@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
-import * as path from "node:path";
 import { parseArgs, positive } from "../cli/args.ts";
 import { COMMANDS } from "../cli/commands.ts";
-import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
+import { errorMessage } from "../hooks/lib/config.ts";
+import { storeDigestsOn } from "../hooks/lib/registry.ts";
 import { readStoreSync } from "../hooks/lib/memory.ts";
 import {
   openTextForWrite,
@@ -21,8 +21,7 @@ import { distill, placeOf } from "./transcript.ts";
 const TEXT_FILL_BUDGET_MS = 30_000;
 
 function switchesOn(root: string): boolean {
-  const config = loadConfig(path.join(root, CRANK_DIR));
-  return config.digest && sessionTextOn(root);
+  return storeDigestsOn(root) && sessionTextOn(root);
 }
 
 type Item = { transcriptPath: string; stretch: Stretch };
