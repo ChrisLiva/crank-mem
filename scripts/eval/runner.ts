@@ -66,6 +66,8 @@ type Spec<C extends Case> = {
   /** The variant directory, or null to write nothing. */
   out: string | null;
   deadlineMs: number;
+  /** False leaves the scope line out, for a runner whose printed lines predate it. */
+  announce?: boolean;
   run(c: C, rep: number, deadlineAt: number): Promise<Outcome>;
 };
 
@@ -245,7 +247,8 @@ export async function runCases<C extends Case>(spec: Spec<C>): Promise<Pass | st
     [...pass.rows, ...pass.errors].map((line) => `${line.prompt_id}\t${line.rep}`),
   );
   const resumed = done.size === 0 ? "" : ` (${done.size} already recorded)`;
-  console.log(`${spec.cases.length} cases × ${spec.reps} reps${resumed}`);
+  if (spec.announce !== false)
+    console.log(`${spec.cases.length} cases × ${spec.reps} reps${resumed}`);
   if (spec.out !== null) fs.mkdirSync(path.join(spec.out, TRACES), { recursive: true });
   for (let rep = 0; rep < spec.reps; rep++) {
     for (const c of spec.cases) {

@@ -159,6 +159,112 @@ describe("recall-eval", () => {
     expect(snapshot(root)).toEqual(before);
   });
 
+  test("with --out, each question is a row with its trace, and a rerun adds none", () => {
+    const root = initedCopy(FILES);
+    buildGraph(root);
+    seedMemory(
+      root,
+      [
+        { title: "kiwi fruit", narrative: "plain" },
+        { title: "kiwi jam", narrative: "plain" },
+      ],
+      { request: "r1" },
+    );
+    seedMemory(
+      root,
+      [{ title: "Lock budget raised", narrative: "budget", filesModified: ["src/b.ts"] }],
+      { request: "r2" },
+    );
+    fs.writeFileSync(
+      path.join(root, "set.jsonl"),
+      [
+        '{"id": 1, "query": "kiwi fruit", "tags": ["plain"]}',
+        "",
+        '{"id": 3, "query": "why did src/a.ts change", "tags": ["graph", "hard"]}',
+        '{"id": 2, "query": "kiwi"}',
+        '{"id": 99, "query": "kiwi"}',
+      ].join("\n") + "\n",
+    );
+    const out = path.join(root, "runs", "baseline");
+    const report =
+      "mode keyword\n" +
+      "1 base@10 1.00 graph@10 1.00\n" +
+      "3 base@10 0.00 graph@10 1.00\n" +
+      "2 base@10 1.00 graph@10 1.00\n" +
+      "base recall@5 0.67 recall@10 0.67 mrr 0.67\n" +
+      "graph recall@5 1.00 recall@10 1.00 mrr 1.00\n" +
+      "lost 0 of 3 queries\n" +
+      "skipped 1 of 4 questions\n" +
+      "seeded 1 of 3 queries\n" +
+      "rr 1.00 ±0.00 (3 rows)\n";
+    const first = evalRun(root, ["--root", root, "--set", "set.jsonl", "--out", out]);
+    expect({ status: first.status, stdout: first.stdout, stderr: first.stderr }).toEqual({
+      status: 0,
+      stdout: `3 cases × 1 reps\n${report}`,
+      stderr: "",
+    });
+    const rows = fs
+      .readFileSync(path.join(out, "results.jsonl"), "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    // A case is named by its line in the set: an observation id can label two questions.
+    expect(rows.map((r) => [r.prompt_id, r.tags])).toEqual([
+      ["q1", ["plain"]],
+      ["q3", ["graph", "hard"]],
+      ["q4", ["set"]],
+    ]);
+    expect(rows[1]).toEqual({
+      prompt_id: "q3",
+      rep: 0,
+      prompt: "why did src/a.ts change",
+      tags: ["graph", "hard"],
+      grade: { rr: 1, recall5: 1, recall10: 1 },
+      meta: {
+        label: 3,
+        hybrid: false,
+        seeded: true,
+        lost: false,
+        rank: 1,
+        base: { rr: 0, recall5: 0, recall10: 0, rank: null },
+      },
+      latency_s: expect.any(Number),
+    });
+    const trace = JSON.parse(fs.readFileSync(path.join(out, "traces", "q3_rep0.json"), "utf-8"));
+    expect(trace.map((turn: { role: string; name?: string }) => [turn.role, turn.name])).toEqual([
+      ["user", undefined],
+      ["tool_result", "related"],
+      ["assistant", "graph"],
+      ["assistant", "base"],
+    ]);
+    expect(JSON.parse(trace[1].content).seeds).toEqual(["src/a.ts"]);
+    expect(JSON.parse(trace[2].content)).toEqual([
+      { id: 3, score: expect.any(Number), title: "Lock budget raised" },
+    ]);
+    expect(JSON.parse(trace[3].content)).toEqual([]);
+
+    const recorded = snapshot(out);
+    const again = evalRun(root, ["--root", root, "--set", "set.jsonl", "--out", out]);
+    expect({ status: again.status, stdout: again.stdout }).toEqual({
+      status: 0,
+      stdout: `3 cases × 1 reps (3 already recorded)\n${report}`,
+    });
+    expect(snapshot(out)).toEqual(recorded);
+
+    const digests = evalRun(root, ["--root", root, "--out", path.join(root, "runs", "digests")]);
+    expect(digests.stdout).toStartWith("2 cases × 1 reps\nmode keyword\n1 base@10 ");
+    expect(
+      fs
+        .readFileSync(path.join(root, "runs", "digests", "results.jsonl"), "utf-8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => [JSON.parse(line).prompt_id, JSON.parse(line).tags]),
+    ).toEqual([
+      ["d1", ["digest"]],
+      ["d2", ["digest"]],
+    ]);
+  });
+
   test("answers each store state and a bad root", () => {
     const failed = (run: ReturnType<typeof evalRun>, stderr: string) => {
       expect({ status: run.status, stdout: run.stdout }).toEqual({ status: 1, stdout: "" });
@@ -202,6 +308,8 @@ describe("recall-eval", () => {
       '{"id": "1", "query": "x"}',
       '{"id": 1}',
       '{"id": 1, "query": "   "}',
+      '{"id": 1, "query": "x", "tags": "graph"}',
+      '{"id": 1, "query": "x", "tags": [1]}',
     ]) {
       fs.writeFileSync(path.join(dir, "bad.jsonl"), `\n${line}\n`);
       failed(evalRun(dir, ["--root", empty, "--set", "bad.jsonl"]), "bad.jsonl:2");
