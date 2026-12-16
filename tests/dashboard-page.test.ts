@@ -221,6 +221,57 @@ test("the usage view shows the recall tiles, and a null figure as a dash", async
   }
 });
 
+test("a query's run that showed only passages lists them, and one that showed nothing says no results", async () => {
+  const T = Date.UTC(2026, 10, 1);
+  serve({
+    "/api/projects": { projects: [PROJECT] },
+    "/api/projects/p/usage": {
+      perDay: [],
+      searches: 2,
+      zeroResultShare: 0.5,
+      keywordShare: 0,
+      followThrough: null,
+      recallReach: null,
+      surfacedFollowThrough: null,
+      editFollowThrough: {
+        shown: { symbols: 0, followed: 0 },
+        silent: { symbols: 0, followed: 0 },
+      },
+      briefFollowThrough: { briefs: 0, followed: 0 },
+      topQueries: [
+        {
+          query: "lost detail",
+          count: 2,
+          lastMs: T + 1_000,
+          meanResults: 1,
+          runs: [
+            { ts: T + 1_000, ids: [], passages: [] },
+            { ts: T, ids: [], passages: [3, 4] },
+          ],
+        },
+      ],
+      surfaced: [],
+      neverSurfacedShare: null,
+      filesWithoutMemory: [],
+    },
+  });
+  await at("?view=usage&project=p&item=lost+detail", async () => {
+    const { page, unmount } = await openPage();
+    const heading = [...page.querySelectorAll("h4")].find(
+      (h: any) => h.textContent === "lost detail",
+    );
+    const runs = [...heading.parentElement.parentElement.querySelectorAll("li")].map(
+      (li: any) => li.textContent,
+    );
+    expect(runs).toHaveLength(2);
+    expect(runs[0]).toContain("no results");
+    expect(runs[1]).toContain("#t3");
+    expect(runs[1]).toContain("#t4");
+    expect(runs[1]).not.toContain("no results");
+    await unmount();
+  });
+});
+
 const UPDATES = {
   installed: "1.0.0",
   installedCopy: true,

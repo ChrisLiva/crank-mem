@@ -62,7 +62,7 @@ describe("usageMetrics (in-process)", () => {
               count: 1,
               lastMs: L1.ts,
               meanResults: 2,
-              runs: [{ ts: L1.ts, ids: [A, B] }],
+              runs: [{ ts: L1.ts, ids: [A, B], passages: [] }],
             },
           ],
           neverSurfacedShare: 0.5,
@@ -80,7 +80,7 @@ describe("usageMetrics (in-process)", () => {
             count: 1,
             lastMs: L3.ts,
             meanResults: 1,
-            runs: [{ ts: L3.ts, ids: [A] }],
+            runs: [{ ts: L3.ts, ids: [A], passages: [] }],
           },
           week.topQueries[0]!,
         ]);
@@ -105,8 +105,8 @@ describe("usageMetrics (in-process)", () => {
             lastMs: L1.ts,
             meanResults: 1,
             runs: [
-              { ts: L1.ts, ids: [A, B] },
-              { ts: L4.ts, ids: [] },
+              { ts: L1.ts, ids: [A, B], passages: [] },
+              { ts: L4.ts, ids: [], passages: [] },
             ],
           },
         ]);
@@ -166,18 +166,23 @@ describe("usageMetrics (in-process)", () => {
     );
   });
 
-  test("a search that showed only passages is not a zero-result search", () => {
+  test("a search that showed only passages is not a zero-result search, and its runs count and keep the passages", () => {
     const T = NOW - D;
     const body = metricsOf(
       [
         { ...searchLine(T, "claude", "s1", "found a passage", []), passages: [3] },
         searchLine(T + 1_000, "claude", "s1", "found nothing", []),
-        searchLine(T + 2_000, "claude", "s1", "found an observation", [1]),
+        { ...searchLine(T + 2_000, "claude", "s1", "found an observation", [1]), passages: [4, 5] },
       ],
       7,
     );
     expect(body.searches).toBe(3);
     expect(body.zeroResultShare).toBeCloseTo(1 / 3);
+    const query = (q: string) => body.topQueries.find((t) => t.query === q)!;
+    expect(query("found a passage").meanResults).toBe(1);
+    expect(query("found a passage").runs).toEqual([{ ts: T, ids: [], passages: [3] }]);
+    expect(query("found nothing").runs).toEqual([{ ts: T + 1_000, ids: [], passages: [] }]);
+    expect(query("found an observation").meanResults).toBe(3);
   });
 
   test("recall reach counts Claude sessions with a session start that ran search, timeline or get", () => {

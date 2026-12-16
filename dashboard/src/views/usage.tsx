@@ -361,12 +361,19 @@ function Queries({
                     <span className="text-xs text-muted-foreground tabular-nums">
                       {formatTime(run.ts)}
                     </span>
-                    {run.ids.length === 0 ? (
+                    {run.ids.length === 0 && run.passages.length === 0 ? (
                       <span className="text-muted-foreground">no results</span>
                     ) : (
-                      run.ids.map((id) => (
-                        <ObservationLink key={id} id={id} open={openObservation} />
-                      ))
+                      <>
+                        {run.ids.map((id) => (
+                          <ObservationLink key={id} id={id} open={openObservation} />
+                        ))}
+                        {run.passages.map((id) => (
+                          <span key={`t${id}`} className="font-mono text-xs">
+                            #t{id}
+                          </span>
+                        ))}
+                      </>
                     )}
                   </li>
                 ))}
