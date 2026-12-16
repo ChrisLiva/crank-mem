@@ -180,7 +180,8 @@ type SearchRequest = {
 };
 
 /**
- * Run the search on the scope's stores and print the fused hits. `--project` searches the named store
+ * Run the search on the scope's stores and print the fused hits, then the passage lines of a search with
+ * no `--type` and no `--file`. `--project` searches the named store
  * alone, so the current store need not open; the current project always gets its usage line, even when
  * the named store will not open.
  */
@@ -208,12 +209,10 @@ async function runSearch(current: string, scope: Scope, req: SearchRequest): Pro
     if ((!embeddable && !modelPresent()) || (embeddable && vector === null)) {
       console.error(KEYWORD_ONLY_NOTE);
     }
+    if (type === TEXT_TYPE && !sessionTextOn(searched)) console.error(TEXT_OFF_NOTE);
+    const lines = shownPassages(memory, searched, scope, req, limit, vector);
     let hits: StoreHit[] = [];
-    let lines: PassageLine[] = [];
-    if (type === TEXT_TYPE) {
-      if (!sessionTextOn(searched)) console.error(TEXT_OFF_NOTE);
-      lines = passageLines(memory, searched, scope.only, { text, vector, sinceMs, limit });
-    } else {
+    if (type !== TEXT_TYPE) {
       const { observationType, ...wanted } = req.kinds ?? ALL_KINDS;
       const query = { text, vector, limit, type: observationType, sinceMs, stale, ...wanted };
       hits = await federatedSearch(memory, searched, scope, query);
@@ -225,6 +224,7 @@ async function runSearch(current: string, scope: Scope, req: SearchRequest): Pro
           : hit.name + formatLine(hit.line),
       );
     }
+    if (hits.length > 0 && lines.length > 0) console.log();
     printPassages(lines);
     recordSearch(current, hits, lines, event(vector === null ? "keyword" : "hybrid"));
     recorded = true;
@@ -232,6 +232,21 @@ async function runSearch(current: string, scope: Scope, req: SearchRequest): Pro
   });
   if (!recorded && searched !== current) recordSearch(current, [], [], event("keyword"));
   return status;
+}
+
+/** The passage lines a search prints: up to `limit` for `--type text`, `TEXT_LINES` under a search with no `--type` and no `--file`, none otherwise. */
+function shownPassages(
+  memory: MemoryReader,
+  searched: string,
+  scope: Scope,
+  req: SearchRequest,
+  limit: number,
+  vector: SearchQuery["vector"],
+): PassageLine[] {
+  const only = req.type === TEXT_TYPE;
+  if (!only && (req.type !== undefined || scope.file !== null)) return [];
+  const query = { text: req.text, vector, sinceMs: req.sinceMs, limit: only ? limit : TEXT_LINES };
+  return passageLines(memory, searched, scope.only, query);
 }
 
 /** One store's search hit: `hash` is its dedupe key; a bullet's `handle` is its whole printed prefix. */

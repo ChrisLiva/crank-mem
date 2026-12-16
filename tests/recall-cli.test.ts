@@ -23,6 +23,7 @@ import {
 } from "./helpers.ts";
 import { initedCopy } from "./release-fixtures.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
+import { TEXT_LINES } from "../src/cli/recall.ts";
 import { deleteCodeDb } from "../src/hooks/lib/code-db.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
 import { workspace } from "./workspace.ts";
@@ -697,13 +698,14 @@ describe("get prints passages", () => {
   });
 });
 
+const PASSAGE_LINE = /^#t(\d+) (\d{4}-\d{2}-\d{2}) .*quokka/;
+const HEADING = "Session text (open one: crank-mem get <id>):";
+/** Two blocks of about 1,000 characters, each of which is one passage and each of which matches. */
+const long = ["[USER]", "[ASSISTANT]"]
+  .map((role) => `${role}\n${"quokka ledger ".repeat(72).trimEnd()}`)
+  .join("\n\n");
+
 describe("search --type text", () => {
-  const PASSAGE_LINE = /^#t(\d+) (\d{4}-\d{2}-\d{2}) .*quokka/;
-  const HEADING = "Session text (open one: crank-mem get <id>):";
-  /** Two blocks of about 1,000 characters, each of which is one passage and each of which matches. */
-  const long = ["[USER]", "[ASSISTANT]"]
-    .map((role) => `${role}\n${"quokka ledger ".repeat(72).trimEnd()}`)
-    .join("\n\n");
   const SESSIONS = [
     { id: "old", text: long, endTs: "2026-01-02T23:30:00.000Z" },
     { id: "mid", text: "[USER]\nquokka ledger", endTs: "2026-01-10T12:00:00.000Z" },
@@ -769,6 +771,74 @@ describe("search --type text", () => {
     expect(off.stderr).toContain(
       "crank-mem: session text is off here; `crank-mem session-text on` shows it again.\n",
     );
+  });
+});
+
+describe("search shows session text under its ranked list", () => {
+  const RANKED = [
+    { title: "Quokka ledger habits", type: "decision" as const },
+    { title: "Gizmo today" },
+  ];
+  const sessions = Array.from({ length: TEXT_LINES + 1 }, (_, i) => ({
+    id: `s${i}`,
+    text: long,
+    endTs: `2026-01-${String(2 + i * 3).padStart(2, "0")}T12:00:00.000Z`,
+  }));
+
+  test("a plain search prints its ranked list unchanged, then one passage line per session up to the cap", () => {
+    const bare = initedCopy();
+    seedMemory(bare, RANKED);
+    const withText = initedCopy();
+    seedMemory(withText, RANKED);
+    seedSessionText(withText, sessions);
+
+    const ranked = runCli(bare, ["search", "quokka"]);
+    const shown = runCli(withText, ["search", "quokka"]);
+    expect(ranked.status).toBe(0);
+    expect(shown.status).toBe(0);
+    expect(ranked.stdout).toContain("Quokka ledger habits");
+    expect(shown.stdout).toStartWith(ranked.stdout);
+
+    const rest = shown.stdout.slice(ranked.stdout.length).split("\n");
+    expect(rest.slice(0, 2)).toEqual(["", HEADING]);
+    expect(rest.at(-1)).toBe("");
+    const rows = rest.slice(2, -1);
+    expect(rows).toHaveLength(TEXT_LINES);
+    const dates = rows.map((row) => PASSAGE_LINE.exec(row)![2]);
+    expect(new Set(dates).size).toBe(TEXT_LINES);
+  });
+
+  test("--type decision and --file print no section, and a project with no matching text prints none", () => {
+    const root = initedCopy();
+    seedMemory(root, RANKED);
+    seedSessionText(root, sessions);
+    expect(runCli(root, ["search", "quokka"]).stdout).toContain(HEADING);
+
+    const decision = runCli(root, ["search", "quokka", "--type", "decision"]);
+    expect(decision.status).toBe(0);
+    expect(decision.stdout).toContain("Quokka ledger habits");
+    expect(decision.stdout).not.toContain(HEADING);
+
+    const file = runCli(root, ["search", "quokka", "--file", "a.ts"]);
+    expect(file.status).toBe(0);
+    expect(file.stdout).not.toContain(HEADING);
+
+    const unmatched = runCli(root, ["search", "gizmo"]);
+    expect(unmatched.status).toBe(0);
+    expect(unmatched.stdout).toContain("Gizmo today");
+    expect(unmatched.stdout).not.toContain(HEADING);
+  });
+
+  test("a search with no ranked hit prints the section with no empty line before it", () => {
+    const root = initedCopy();
+    seedMemory(root, []);
+    seedSessionText(root, sessions.slice(0, 1));
+    const run = runCli(root, ["search", "quokka"]);
+    expect(run.status).toBe(0);
+    const [heading, row, end] = run.stdout.split("\n");
+    expect([heading, end]).toEqual([HEADING, ""]);
+    expect(row).toMatch(PASSAGE_LINE);
+    expect(run.stdout.split("\n")).toHaveLength(3);
   });
 });
 
