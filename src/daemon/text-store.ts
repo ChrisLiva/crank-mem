@@ -15,7 +15,7 @@ import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { isDamaged } from "../hooks/lib/store-upkeep.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
-import { PASSAGES_DDL, clearPassages, recut, storePassages } from "./passages.ts";
+import { PASSAGES_DDL, clearPassages, cutIsCurrent, recut, storePassages } from "./passages.ts";
 import { placeOf } from "./transcript.ts";
 
 // A project's session text: `<storeDir>/sessions.db`, the prose of each digested stretch of a session in
@@ -132,8 +132,9 @@ export function failedOpen(err: unknown): "busy" | "damaged" | "unreadable" {
 
 /**
  * The project's `sessions.db` opened to write, created first; the caller closes it. A store at the current
- * version opens with no write transaction, so a store another process is writing still opens; `busy` means
- * another process held the lock for `busyMs`, and nothing is deleted.
+ * version opens with no write transaction, unless its recorded passage size is not `PASSAGE_CHARS`, which it
+ * re-cuts in one, so a store another process is writing still opens; `busy` means another process held the
+ * lock for `busyMs`, and nothing is deleted.
  */
 export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
@@ -153,6 +154,11 @@ export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite
     if (v < SCHEMA_VERSION && migrate(open) === "newer") {
       open.close();
       return { status: "newer" };
+    }
+    if (!cutIsCurrent(open)) {
+      transaction(open, () => {
+        if (!cutIsCurrent(open)) recut(open);
+      });
     }
     return {
       status: "open",
@@ -304,7 +310,8 @@ export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
     db = openForRead(mod, sessionTextPath(root));
     if (db === null) return { status: "missing" };
     const v = userVersion(db);
-    if (v !== SCHEMA_VERSION) return { status: v === 0 ? "missing" : "newer" };
+    if (v === 0) return { status: "missing" };
+    if (v > SCHEMA_VERSION) return { status: "newer" };
     return { status: "open", value: coverageOf(db) };
   } catch (err) {
     return db === null ? { status: "unreadable" } : unreadableOr(err);

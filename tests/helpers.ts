@@ -657,6 +657,71 @@ export function seedSessionText(
   }
 }
 
+/** A literal copy of the `sessions.db` tables as the release before passages created them, held apart from `src/` so a later step never changes it. */
+const OLD_SESSION_TEXT_DDL = `
+CREATE TABLE deltas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  start_uuid TEXT,
+  start_ts TEXT,
+  end_uuid TEXT NOT NULL,
+  end_ts TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('digest','backfill')),
+  digest_id INTEGER,
+  digest_created_at INTEGER,
+  created_at INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  UNIQUE (session_id, end_uuid),
+  CHECK ((start_uuid IS NULL) = (start_ts IS NULL)),
+  CHECK ((source = 'digest') = (digest_id IS NOT NULL)),
+  CHECK ((digest_id IS NULL) = (digest_created_at IS NULL))
+);
+CREATE INDEX deltas_digest ON deltas(digest_id) WHERE digest_id IS NOT NULL;
+CREATE TABLE coverage (
+  session_id TEXT PRIMARY KEY,
+  through_uuid TEXT NOT NULL,
+  through_ts TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('kept','unreachable','skipped','purged')),
+  updated_at INTEGER NOT NULL,
+  ahead_of TEXT
+) WITHOUT ROWID;
+`;
+
+/** A sessions.db as the release before passages wrote it: step 1's tables at user_version 1, one stretch per session. */
+export function plantOldSessionText(root: string, sessions: { id: string; text: string }[]): void {
+  const dir = path.join(root, ".crank");
+  fs.mkdirSync(dir, { recursive: true });
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(path.join(dir, "sessions.db"));
+  try {
+    db.exec("PRAGMA journal_mode=WAL");
+    db.exec(OLD_SESSION_TEXT_DDL);
+    const ts = "2026-01-02T03:04:05.000Z";
+    for (const { id, text } of sessions) {
+      db.prepare(
+        "INSERT INTO deltas (session_id, end_uuid, end_ts, source, created_at, text) VALUES (?, ?, ?, 'backfill', 1, ?)",
+      ).run(id, `end-${id}`, ts, text);
+      db.prepare(
+        "INSERT INTO coverage (session_id, through_uuid, through_ts, outcome, updated_at) VALUES (?, ?, ?, 'kept', 1)",
+      ).run(id, `end-${id}`, ts);
+    }
+    db.exec("PRAGMA user_version = 1");
+  } finally {
+    db.close();
+  }
+}
+
+/** Makes the store's recorded passage size `chars`, as a file cut by a build with another size holds. */
+export function plantPassageSize(root: string, chars: number): void {
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(path.join(root, ".crank", "sessions.db"), { timeout: 2_000 });
+  try {
+    db.prepare("UPDATE passage_cut SET chars = ?").run(chars);
+  } finally {
+    db.close();
+  }
+}
+
 /** The bytes of `sessions.db`, its `-wal` and its `-shm`, whichever exist, concatenated. */
 export function sessionTextBytes(root: string): Buffer {
   const file = path.join(root, ".crank", "sessions.db");

@@ -9,8 +9,15 @@ import {
   searchPassages,
   type PassageHit,
 } from "../src/daemon/passages.ts";
-import { openTextForWrite, readText } from "../src/daemon/text-store.ts";
-import { cleanup, seedSessionText, tempDir } from "./helpers.ts";
+import { openTextForWrite, readCoverage, readText } from "../src/daemon/text-store.ts";
+import {
+  cleanup,
+  plantOldSessionText,
+  plantPassageSize,
+  readSessionText,
+  seedSessionText,
+  tempDir,
+} from "./helpers.ts";
 
 afterEach(cleanup);
 
@@ -176,5 +183,58 @@ describe("stored passages", () => {
 
     fs.writeFileSync(path.join(root, ".crank", "config.local.json"), '{ "session_text": false }');
     expect(readText(root, () => 1)).toEqual({ status: "off" });
+  });
+});
+
+describe("an older session text file", () => {
+  test("reads older for passages and open for coverage, and a write open cuts its text", () => {
+    const root = storeRoot();
+    plantOldSessionText(root, [
+      { id: "a", text: filler(3000, { 100: "zanzibar" }) },
+      { id: "b", text: "a quiet note" },
+    ]);
+    const before = readSessionText(root)!.deltas;
+
+    expect(readText(root, () => 1)).toEqual({ status: "older" });
+    const coverage = readCoverage(root);
+    expect(coverage.status).toBe("open");
+    expect(coverage.status === "open" && [...coverage.value.keys()].sort()).toEqual(["a", "b"]);
+
+    const opened = openTextForWrite(root);
+    expect(opened.status).toBe("open");
+    if (opened.status === "open") opened.store.close();
+
+    expect(search(root, "zanzibar").map((h) => h.sessionId)).toEqual(["a"]);
+    expect(readSessionText(root)!.deltas).toEqual(before);
+  });
+
+  test("a file cut at another size is re-cut on the next write open, and an old handle names nothing", () => {
+    const root = storeRoot();
+    seedSessionText(root, [{ id: "a", text: filler(4000, { 2000: "zanzibar" }) }]);
+    const old = readText(root, (db) => {
+      const hit = searchPassages(db, { text: "zanzibar", sinceMs: null, limit: 10 })[0]!;
+      let last = passageById(db, hit.id)!;
+      let highest = last.id;
+      while (last.after !== null) {
+        last = passageById(db, last.after)!;
+        highest = Math.max(highest, last.id);
+      }
+      return { id: hit.id, highest };
+    });
+    if (old.status !== "open") throw new Error(old.status);
+
+    plantPassageSize(root, 999);
+    expect(readText(root, cutIsCurrent)).toEqual({ status: "open", value: false });
+    const opened = openTextForWrite(root);
+    if (opened.status !== "open") throw new Error(opened.status);
+    opened.store.close();
+
+    expect(readText(root, (db) => passageById(db, old.value.id))).toEqual({
+      status: "open",
+      value: null,
+    });
+    const again = search(root, "zanzibar");
+    expect(again.map((h) => h.sessionId)).toEqual(["a"]);
+    expect(again[0]!.id).toBeGreaterThan(old.value.highest);
   });
 });
