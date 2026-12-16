@@ -37,7 +37,7 @@ export type Shown = { root: string; ids: number[] };
 
 /**
  * Whether the digest asks the model to scope a proposal as `user_preference`, `project_convention` or `memory`.
- * It stays false until `scripts/scope-eval.ts` reads at least 0.90 over at least 30 labelled bullets.
+ * It stays false until `scripts/scope-eval.ts` prints `keep PASS`.
  */
 export const SCOPE_INSTRUCTION_SHIPPED: boolean = false;
 

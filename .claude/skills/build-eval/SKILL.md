@@ -88,12 +88,12 @@ you would act on? One "yes, differently" means the grader changes and a fresh ba
 
 ## Step 3: The runner
 
-1. Write `scripts/<flow>-eval.ts` to `harness.md` § What a runner must do, with the flag
-   handling, set parsing and printed lines of `scripts/recall-eval.ts`. A runner that exists gains
+1. Write `scripts/<flow>-eval.ts` on `scripts/eval/runner.ts`, to `harness.md` § What a runner
+   must do, with the set parsing and report of `scripts/scope-eval.ts`. A runner that exists gains
    `--out`; its printed lines stay as they are, since `CLAUDE.md`, the tests and stored memory
    quote them, and a figure the audit faults gets a second line beside it.
 2. Write `tests/<flow>-eval.test.ts` test-first, black-box, against a temp project
-   (`tests/recall-eval.test.ts`), with `fakeClaude` standing in for the model. Cover: a labelled
+   (`tests/scope-eval.test.ts`), with `fakeClaude` standing in for the model. Cover: a labelled
    set scores as computed by hand, a bad line and an unknown flag each exit 1, a rerun resumes
    without a duplicate row, a failed call lands in `errors.jsonl` and a rerun leaves it alone.
 3. Freeze the inputs and record the fingerprint (`harness.md` § Inputs that hold still).

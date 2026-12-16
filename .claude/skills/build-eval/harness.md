@@ -10,7 +10,8 @@ An eval here is four parts: a labelled **set**, a **runner** that calls the real
 
 | Part | Place | Why |
 |---|---|---|
-| Runner | `scripts/<flow>-eval.ts`, committed, with its line in `CLAUDE.md` → Commands and a black-box test in `tests/<flow>-eval.test.ts` | `knip.json` reads `scripts/*.ts` as entries; `tests/recall-eval.test.ts` is the pattern |
+| Runner | `scripts/<flow>-eval.ts`, committed, with its line in `CLAUDE.md` → Commands and a black-box test in `tests/<flow>-eval.test.ts` | `knip.json` reads `scripts/*.ts` as entries; `tests/scope-eval.test.ts` is the pattern for a model flow, `tests/recall-eval.test.ts` for a deterministic one |
+| Shared runner | `scripts/eval/runner.ts` | flags, the pass with its rows, error lines, traces and resume, the model call, the closing lines: a new runner supplies its set reader, one function that grades a case, and its report |
 | Set | `.crank/eval/<flow>-set.jsonl`, one JSON object per line | `.crank/` is git-ignored and the repo is public: sets quote this project's memory and session text |
 | Runs | the flow directory `.crank/eval/<flow>/` | same reason; layout below |
 | Text that quotes cases, transcripts or judge samples | under `.crank/eval/`, or outside the project | commit messages, ADRs and `CLAUDE.md` carry numbers and case ids, never case text |
@@ -29,21 +30,23 @@ through `src/daemon/gateway.ts` → `askClaude` (ADR 0008): `claude -p` on the u
 login, `haiku` at `low` effort, output checked against a JSON schema. There is no API key and no
 SDK in this repo. What follows from that:
 
-- **Temp home.** A `stopped` result writes the stop state, which halts the user's digests. The
-  runner points `CRANK_HOME` at a temp dir for the run and removes it in `finally`
-  (`scripts/scope-eval.ts`). A temp home is empty: no `models/` (vector search falls back to
-  keyword), no `projects.json` (linked projects and contract peers vanish), no `preferences.db`,
-  no seen marks. List what the flow reads from the home and link or copy each into the temp home.
-- **Result kinds.** `ok` becomes a graded row. `retry` is a serving failure: try again after a
-  jittered wait, three attempts in all. `rejected` is the model giving no schema-valid output.
-  `stopped` ends the run with exit 1: the login is gone and every later call would fail.
+- **Temp home.** A `stopped` result writes the stop state, which halts the user's digests.
+  `withTempHome` points `CRANK_HOME` at a temp dir for the run and removes it. A temp home is
+  empty: no `models/` (vector search falls back to keyword), no `projects.json` (linked projects
+  and contract peers vanish), no `preferences.db`, no seen marks. List what the flow reads from
+  the home and link or copy each into the temp home.
+- **Result kinds.** `askModel` is the one call a runner makes. `ok` becomes a graded row. `retry`
+  is a serving failure: it tries again after a jittered wait, three attempts in all. `rejected` is
+  the model giving no schema-valid output. `stopped` ends the run with exit 1: the login is gone
+  and every later call would fail.
 - **A failure is final.** A `(case, rep)` whose three attempts all came back `retry`, or whose call
   came back `rejected`, gets one `errors.jsonl` line and is never tried again: a rerun skips it as
   it skips a scored row. A case that would pass only on a later try stays a failure. The grading
-  sign-off decides whether a rejected call of the flow under test also counts against its score.
-- **A case deadline.** `askClaude`'s `timeoutMs` bounds each spawn, and a spawn past it comes back
-  as `retry`. The runner holds its own deadline over all attempts of a case and writes a `timeout`
-  line when that fires.
+  sign-off decides whether a rejected call of the flow under test also counts against its score;
+  `scripts/scope-eval.ts` prints both readings and judges `keep` on the bounds between them.
+- **A case deadline.** `runCases` hands each case its deadline and `askModel` holds every attempt
+  to it: no attempt starts or runs past it, and a case out of time gets a `timeout` line. A case
+  function that calls no model bounds its own work, a spawned hook by its spawn timeout.
 - **What a call reports.** `model` and `costUsd` on `ok`, nothing on a failure, and no token
   counts. Each row records both from the result, never from a constant, and every cost total says
   it leaves failed calls out. `costUsd` is what `claude -p` reports; on a subscription login it is
@@ -55,8 +58,8 @@ SDK in this repo. What follows from that:
   needed, calibrate the gateway judge against labels the user checked (`audit.md` § 4), or for a
   small set have the session's agent or a subagent grade from the rubric into
   `<flow>/<variant>/grades.jsonl`, with a reason per grade.
-- **Pace.** Calls run in turn. Where a pass is too slow, bound the pool at 4 and treat a rise in
-  `retry` results as the limit.
+- **Pace.** `runCases` runs calls in turn, every case's first rep before any second. Where a pass
+  is too slow, add a pool to it bounded at 4 and treat a rise in `retry` results as the limit.
 
 ## Inputs that hold still
 
@@ -164,20 +167,29 @@ from the same run.
 
 ## What a runner must do
 
-- Take `--set`, `--root`, `--out <flow>/<variant>` and, for a model flow, `--reps`, through
-  `src/cli/args.ts` → `parseArgs`, and exit 1 on a flag `unknownFlag` names: `parseArgs` alone
-  reads a misspelt flag as a boolean and the run goes ahead on defaults.
-- Call the real entry point: import the `src/` function the product calls (`memory.search`,
-  `push-select.ts`), or spawn the hook or CLI as a child with an agent payload, as the tests do.
+`scripts/eval/runner.ts` does the shared part; `scripts/scope-eval.ts` is the runner to copy.
+
+- Read flags through `evalFlags`: `--set`, `--root`, `--out <flow>/<variant>` and, for a model
+  flow, `--reps` and `--deadline`. It exits 1 with the usage line on a flag it does not know, a
+  flag without its value or a bare argument, where `parseArgs` alone reads a misspelt flag as a
+  boolean and the run goes ahead on defaults. Numbers go through `wholeFlag`.
+- Hand `runCases` the cases (`id`, `prompt`, `tags`) and one function that runs a case and returns
+  its grade, or the failure `askModel` returned. `runCases` prints the resolved scope
+  (`<n> cases × <r> reps`), skips what `--out` already holds, appends each row or error line as
+  the case finishes, writes the trace, and refuses an `--out` whose rows belong to another set.
+- Call the real entry point inside that function: import the `src/` function the product calls
+  (`memory.search`, `push-select.ts`), or spawn the hook or CLI as a child with an agent payload,
+  as the tests do.
 - Name a proxy as one. A runner that builds its own call around a production constant measures a
   stand-in for the flow: `scripts/scope-eval.ts` sends `SCOPE_INSTRUCTION` with one bullet under a
   system text of its own, where the digest sends it inside its prompt with a transcript. State the
-  gap in `metrics.md` and confirm a winner once on the real flow before it ships.
-- Print the resolved scope before the pass (`<n> cases × <r> reps`) and, at the end, the headline
-  with its 95% interval and the count of error lines by class.
+  gap in the script's header and in `metrics.md`, and confirm a winner once on the real flow
+  before it ships.
+- End with `closingLines`: the headline's mean over cases with its 95% interval, and the count of
+  error lines by class.
 - Hold the keep rule as named constants when the rule outlives the round (`KEEP` in
-  `scripts/push-replay.ts`), and print `keep PASS` or `keep FAIL` from it. A run missing a part of
-  the rule prints neither: `keep UNJUDGED` is the precedent.
+  `scripts/scope-eval.ts` and `scripts/push-replay.ts`), and print `keep PASS` or `keep FAIL` from
+  it. A run that cannot decide the rule prints neither: `keep UNJUDGED`.
 - Exit 1 with one stderr line on a set that does not parse or is too small to carry the decision.
 
 ## Report

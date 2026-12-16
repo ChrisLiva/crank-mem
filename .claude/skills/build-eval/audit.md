@@ -49,9 +49,10 @@ Per case:
 
 - **Plumbing is not a score.** A `retry`, `rejected` or timed-out call, a thrown grader and a
   store whose status is not `open` each land in `errors.jsonl` with a class, never as a 0 in
-  `results.jsonl`. A printed figure that divides by the whole set (the `accuracy` line of
-  `scripts/scope-eval.ts` counts an unanswered bullet as wrong) is reported beside the scored-only
-  figure, and the keep rule names which one it reads.
+  `results.jsonl`. A printed figure that divides by the whole set is reported beside the
+  scored-only figure, and the keep rule names which one it reads: `scripts/scope-eval.ts` prints
+  `accuracy` with an unanswered bullet counted wrong, `correct` over the answered ones, and
+  `keep UNJUDGED` when the unanswered ones could move the reading across the bar.
 - **A failure is final.** No case is retried until it passes: the attempt cap is fixed, and a
   rerun skips a `(case, rep)` that already has an error line.
 - **No answer is not "none".** An empty result from a crashed search and a search that correctly

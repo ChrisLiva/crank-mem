@@ -22,8 +22,8 @@ each round's diff. In chat, one line per round: the score, the change, what is n
 1. Find the runner, its set and its keep rule (`CLAUDE.md` → Commands, `.crank/eval/`,
    `crank-mem search "<flow> eval"`). With none, stop and run the `build-eval` skill.
 2. The runner must write per-case rows and traces under `--out` (`harness.md` § The flow
-   directory). A runner that prints only its report lines gains `--out` first, with a test, as its
-   own commit.
+   directory). A runner that prints only its report lines gains `--out` first, by moving its pass
+   onto `runCases` in `scripts/eval/runner.ts`, with a test, as its own commit.
 3. Run `audit.md` against the eval and report per its § 6.
 
 ## Step 0.5: Prove it can be climbed

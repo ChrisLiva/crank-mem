@@ -1,21 +1,38 @@
-// `bun scripts/scope-eval.ts [--set <file>]`: send each labelled bullet of the set (default
-// `.crank/eval/scope-set.jsonl`, one `{"bullet", "scope"}` JSON object per line, at least 30)
-// to the model under the digest prompt's scope instruction, then print the accuracy and a
-// confusion matrix. `CRANK_HOME` points at a temp dir for the run, so a stopped result cannot
-// write the user's stop state. A dev script: it writes nothing in the repo.
+// `bun scripts/scope-eval.ts [--set <file>] [--out <dir>] [--reps <n>] [--deadline <seconds>]`:
+// send each labelled bullet of the set (default `.crank/eval/scope-set.jsonl`, one
+// `{"bullet", "scope"}` JSON object per line, at least 30) to the model under the digest prompt's
+// scope instruction, then print the accuracy, a confusion matrix and the keep line. It measures a
+// stand-in for the digest: the instruction with one bullet under a system text of its own, where
+// the digest sends it inside its prompt over a whole transcript. `scripts/eval/runner.ts` runs
+// the pass. A dev script: it writes only under `--out`, and nothing without it.
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { parseArgs, stringFlag } from "../src/cli/args.ts";
 import { SCOPE_INSTRUCTION, SCOPE_INSTRUCTION_SHIPPED } from "../src/daemon/digest-prompt.ts";
-import { askClaude, type ModelRequest } from "../src/daemon/gateway.ts";
+import type { ModelRequest } from "../src/daemon/gateway.ts";
 import { PROPOSAL_KINDS, type ProposalKind } from "../src/hooks/lib/wire.ts";
+import {
+  askModel,
+  closingLines,
+  evalFlags,
+  runCases,
+  wholeFlag,
+  withTempHome,
+  type Case,
+  type Outcome,
+  type Pass,
+} from "./eval/runner.ts";
 
+const USAGE =
+  "scope-eval: usage: scope-eval.ts [--set <file>] [--out <dir>] [--reps <n>] [--deadline <seconds>]";
 const DEFAULT_SET = path.join(".crank", "eval", "scope-set.jsonl");
 const MIN_LINES = 30;
+const DEADLINE_S = 120;
+/** `SCOPE_INSTRUCTION_SHIPPED` may turn true on `keep PASS`: this share of every bullet sent, the unanswered ones counted wrong. */
+const KEEP = { accuracyMin: 0.9 };
 
-type Labelled = { bullet: string; scope: ProposalKind };
+/** A labelled bullet as a case: its id is its line number in the set, its prompt the bullet. */
+type Labelled = Case & { scope: ProposalKind };
 
 /** The set file's labelled bullets in file order, blank lines dropped, or the stderr line for an unreadable file, a bad line or a short set. */
 function readSet(file: string): Labelled[] | string {
@@ -31,7 +48,7 @@ function readSet(file: string): Labelled[] | string {
     if (line.trim() === "") continue;
     const labelled = parseLabelled(line);
     if (!labelled) return `scope-eval: ${file}:${i + 1}: not a labelled bullet`;
-    set.push(labelled);
+    set.push({ id: String(i + 1), prompt: labelled.bullet, tags: [labelled.scope], ...labelled });
   }
   if (set.length < MIN_LINES) {
     return `scope-eval: scope-set needs at least ${MIN_LINES} lines, ${file} has ${set.length}`;
@@ -40,7 +57,7 @@ function readSet(file: string): Labelled[] | string {
 }
 
 /** A JSON object with a non-blank string `bullet` and a `scope` that is one of the proposal kinds, else null. */
-function parseLabelled(line: string): Labelled | null {
+function parseLabelled(line: string): { bullet: string; scope: ProposalKind } | null {
   let value: unknown;
   try {
     value = JSON.parse(line);
@@ -79,58 +96,82 @@ function matrixLines(counts: number[][]): string[] {
   ];
 }
 
-/** Sends every bullet in turn; returns the report lines, or the stderr line when the model stopped. */
-async function evaluate(set: Labelled[]): Promise<{ lines: string[] } | { error: string }> {
-  const counts = PROPOSAL_KINDS.map(() => PROPOSAL_KINDS.map(() => 0));
-  let correct = 0;
-  let unanswered = 0;
-  for (const [i, { bullet, scope }] of set.entries()) {
-    const result = await askClaude(request(bullet));
-    if (result.kind === "stopped") return { error: `scope-eval: stopped: ${result.detail}` };
-    if (result.kind !== "ok") {
-      unanswered++;
-      process.stderr.write(`scope-eval: line ${i + 1}: ${result.kind}: ${result.detail}\n`);
-      continue;
-    }
-    counts[PROPOSAL_KINDS.indexOf(scope)]![PROPOSAL_KINDS.indexOf(result.output.scope)]!++;
-    if (result.output.scope === scope) correct++;
-  }
+/** One bullet's answer as a graded row with its trace, or the failure the model call came to. */
+async function classify(c: Labelled, _rep: number, deadlineAt: number): Promise<Outcome> {
+  const req = request(c.prompt);
+  const answer = await askModel(req, deadlineAt);
+  if (!("output" in answer)) return answer;
   return {
-    lines: [
-      `accuracy ${(correct / set.length).toFixed(2)} (${correct} of ${set.length})`,
-      ...(unanswered === 0 ? [] : [`unanswered ${unanswered}`]),
-      ...matrixLines(counts),
-      `scope instruction shipped ${SCOPE_INSTRUCTION_SHIPPED}`,
+    grade: { correct: answer.output.scope === c.scope ? 1 : 0 },
+    model: answer.model,
+    costUsd: answer.costUsd,
+    meta: { expected: c.scope, answer: answer.output.scope },
+    trace: [
+      { role: "system", content: req.system },
+      { role: "user", content: req.input },
+      { role: "assistant", content: JSON.stringify(answer.output) },
     ],
   };
 }
 
+/** PASS or FAIL when the unanswered bullets could not change it, counted all wrong or all right; else UNJUDGED. */
+function verdict(correct: number, unanswered: number, sent: number): string {
+  if (correct / sent >= KEEP.accuracyMin) return "PASS";
+  return (correct + unanswered) / sent < KEEP.accuracyMin ? "FAIL" : "UNJUDGED";
+}
+
+/** `accuracy` is over every bullet sent, an unanswered one counted wrong; the line after it is over the answered ones. */
+function report(pass: Pass): string[] {
+  const counts = PROPOSAL_KINDS.map(() => PROPOSAL_KINDS.map(() => 0));
+  let correct = 0;
+  for (const row of pass.rows) {
+    const labelled = PROPOSAL_KINDS.findIndex((kind) => kind === row.meta?.expected);
+    const answered = PROPOSAL_KINDS.findIndex((kind) => kind === row.meta?.answer);
+    if (labelled >= 0 && answered >= 0) counts[labelled]![answered]!++;
+    correct += row.grade.correct ?? 0;
+  }
+  const sent = pass.rows.length + pass.errors.length;
+  return [
+    `accuracy ${(correct / sent).toFixed(2)} (${correct} of ${sent})`,
+    ...closingLines("correct", pass),
+    ...matrixLines(counts),
+    `scope instruction shipped ${SCOPE_INSTRUCTION_SHIPPED}`,
+    `keep ${verdict(correct, pass.errors.length, sent)}`,
+  ];
+}
+
 /** The exit code; the temp `CRANK_HOME` is gone before it returns. */
 async function main(): Promise<number> {
-  const { flags } = parseArgs(process.argv.slice(2), ["set"]);
-  const setFlag = stringFlag(flags.set);
-  if (setFlag === null) {
-    process.stderr.write("scope-eval: usage: scope-eval.ts [--set <file>]\n");
+  const flags = evalFlags(process.argv.slice(2), ["set", "out", "reps", "deadline"], USAGE);
+  if (flags === null) return 1;
+  const reps = wholeFlag(flags.reps, 1);
+  const deadline = wholeFlag(flags.deadline, DEADLINE_S);
+  if (reps === null || deadline === null) {
+    process.stderr.write(`${USAGE}\n`);
     return 1;
   }
-  const set = readSet(setFlag ?? DEFAULT_SET);
+  const set = readSet(flags.set ?? DEFAULT_SET);
   if (typeof set === "string") {
     process.stderr.write(`${set}\n`);
     return 1;
   }
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "scope-eval-"));
-  process.env.CRANK_HOME = home;
-  try {
-    const result = await evaluate(set);
-    if ("error" in result) {
-      process.stderr.write(`${result.error}\n`);
-      return 1;
-    }
-    for (const line of result.lines) console.log(line);
-    return 0;
-  } finally {
-    fs.rmSync(home, { recursive: true, force: true });
+  const pass = await withTempHome("scope-eval", () =>
+    runCases({
+      name: "scope-eval",
+      cases: set,
+      reps,
+      out: flags.out ?? null,
+      deadlineMs: deadline * 1000,
+      run: classify,
+    }),
+  );
+  if (typeof pass === "string" || pass.stopped !== null) {
+    const why = typeof pass === "string" ? pass : `stopped: ${pass.stopped}`;
+    process.stderr.write(`scope-eval: ${why}\n`);
+    return 1;
   }
+  for (const line of report(pass)) console.log(line);
+  return 0;
 }
 
 process.exit(await main());
