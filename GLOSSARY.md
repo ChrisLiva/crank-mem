@@ -271,8 +271,12 @@ _Avoid_: Curation, maintenance, pruning
 ### Recall
 
 **Recall**:
-An agent's reading of the store through search, timeline and get.
+An agent's reading of the store and the session text through search, timeline and get.
 _Avoid_: Retrieval, lookup, query
+
+**Passage**:
+A part of a session's text that search can find and get can open.
+_Avoid_: Chunk, snippet, excerpt
 
 **Timeline**:
 The observations that surround one observation in time.
