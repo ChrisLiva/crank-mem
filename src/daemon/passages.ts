@@ -130,7 +130,7 @@ SELECT p.id AS id, d.session_id AS session_id, d.end_ts AS end_ts,
        snippet(passages_fts, 0, '', '', '…', 24) AS preview, -bm25(passages_fts) AS strength
 FROM passages_fts JOIN passages p ON p.id = passages_fts.rowid JOIN deltas d ON d.id = p.delta_id
 WHERE passages_fts MATCH ? AND d.end_ts >= ?
-ORDER BY bm25(passages_fts), d.end_ts DESC, p.id DESC LIMIT ?`;
+ORDER BY bm25(passages_fts), d.end_ts DESC, p.id DESC LIMIT ? OFFSET ?`;
 
 const VECTORS = `
 SELECT p.id AS id, d.session_id AS session_id, d.end_ts AS end_ts, v.vector AS vector
@@ -149,12 +149,22 @@ function onePerSession<T extends { session_id: string }>(rows: T[]): T[] {
 
 function keywordList(db: sqlite.DatabaseSync, text: string, since: string): Row[] {
   const list = db.prepare(LISTING);
-  const run = (joiner: " " | " OR ") => {
+  // bm25() and snippet() fail under a window or GROUP BY, so the listing pages until it holds LIST_DEPTH sessions.
+  const run = (joiner: " " | " OR "): Row[] => {
     const match = ftsQuery(text, joiner);
-    return match === "" ? [] : (list.all(match, since, PASSAGE_ROWS) as Row[]);
+    if (match === "") return [];
+    const rows: Row[] = [];
+    for (let offset = 0; ; offset += PASSAGE_ROWS) {
+      const page = list.all(match, since, PASSAGE_ROWS, offset) as Row[];
+      rows.push(...page);
+      const sessions = onePerSession(rows);
+      if (page.length < PASSAGE_ROWS || sessions.length >= LIST_DEPTH) {
+        return sessions.slice(0, LIST_DEPTH);
+      }
+    }
   };
   const all = run(" ");
-  return onePerSession(all.length > 0 ? all : run(" OR "));
+  return all.length > 0 ? all : run(" OR ");
 }
 
 /** The sum of each stored byte times the query's number at its place; NaN reads as the lowest score. */

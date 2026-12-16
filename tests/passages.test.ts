@@ -166,6 +166,17 @@ describe("stored passages", () => {
     expect(search(root, "zebra giraffe").map((h) => h.sessionId)).toEqual(["a"]);
   });
 
+  test("a session with hundreds of stronger matching passages does not crowd out another session", () => {
+    const root = storeRoot();
+    const block = "zanzibar ".repeat(20) + filler(800);
+    seedSessionText(root, [
+      { id: "crowd", text: Array.from({ length: 300 }, () => block).join("\n\n") },
+      { id: "lone", text: filler(1400, { 700: "zanzibar" }) },
+    ]);
+
+    expect(search(root, "zanzibar").map((h) => h.sessionId)).toEqual(["crowd", "lone"]);
+  });
+
   test("a stretch whose end is already stored adds no passage", () => {
     const root = storeRoot();
     const text = filler(4000);
