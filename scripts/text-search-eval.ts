@@ -21,6 +21,7 @@ import { crankHome } from "../src/hooks/lib/user-state.ts";
 import {
   closingLines,
   evalFlags,
+  halfWidth,
   quantile,
   runCases,
   withTempHome,
@@ -315,11 +316,9 @@ function vectorsKeep(rows: Row[]): boolean {
   const diffs = rows
     .filter((row) => groupOf(row) === KEEP.group)
     .map((row) => (row.grade.hit_v ?? 0) - (row.grade.hit ?? 0));
-  const n = diffs.length;
-  if (n < 2) return false;
-  const mean = diffs.reduce((a, d) => a + d, 0) / n;
-  const sd = Math.sqrt(diffs.reduce((a, d) => a + (d - mean) ** 2, 0) / (n - 1));
-  return mean > (1.96 * sd) / Math.sqrt(n) && p95(rows, "ms_v") <= KEEP.msP95Max;
+  if (diffs.length < 2) return false;
+  const mean = diffs.reduce((a, d) => a + d, 0) / diffs.length;
+  return mean > halfWidth(diffs) && p95(rows, "ms_v") <= KEEP.msP95Max;
 }
 
 /** PASS or FAIL when the errors in the keep group could not change it, counted all misses or all hits; else UNJUDGED. */
