@@ -10,6 +10,7 @@ import {
   seedSessionText,
   tempDir,
 } from "./helpers.ts";
+import { TEXT_LINES } from "../src/cli/recall.ts";
 import { initedCopy, makeModelHome } from "./release-fixtures.ts";
 import { workspace } from "./workspace.ts";
 
@@ -69,8 +70,8 @@ const ownCase = (i: number, tag: string): Case => ({
   tags: [tag],
 });
 
-/** Three sessions that hold `ledger` more often than the gold session `buried`, which holds it once, so two lines never reach it. */
-const DECOYS = [1, 2, 3].map((n) => ({
+/** One session more than a search shows, each holding `ledger` more often than the gold session `buried`, which holds it once, so the shown lines never reach it. */
+const DECOYS = Array.from({ length: TEXT_LINES + 1 }, (_, i) => i + 1).map((n) => ({
   id: `decoy${n}`,
   text: `[USER]\nledger ledger ledger ledger ledger ledger ${n}`,
 }));
@@ -86,7 +87,7 @@ const missCase = (n: number, tag: string): Case => ({
   tags: [tag],
 });
 
-/** `kept` 10 of 12 hit, `lost` 15 of 20: 25 hits show one line each, 7 misses show two decoys. */
+/** `kept` 10 of 12 hit, `lost` 15 of 20: 25 hits show one line each, 7 misses show `TEXT_LINES` decoys each. */
 function scoredSet(): { root: string; cases: Case[] } {
   const root = initedCopy();
   seedMemory(root, [{ title: "anchor", narrative: "plain" }]);
@@ -102,6 +103,12 @@ function scoredSet(): { root: string; cases: Case[] } {
 }
 
 /** The timing line varies run to run; every other line is fixed. */
+/** The `lines wrong` line when `misses` cases each show `TEXT_LINES` decoys and `hits` cases each show their one gold line. */
+const linesWrong = (misses: number, hits: number) => {
+  const wrong = misses * TEXT_LINES;
+  return `lines wrong ${(wrong / (wrong + hits)).toFixed(2)} (${wrong} of ${wrong + hits})\n`;
+};
+
 const unTimed = (stdout: string) => stdout.replace(/^ms p95 \d+$/m, "ms p95 N");
 
 describe("text-search-eval", () => {
@@ -113,7 +120,7 @@ describe("text-search-eval", () => {
       "mode keyword\n" +
       "kept hit 0.83 (10 of 12) session 0.83\n" +
       "lost hit 0.75 (15 of 20) session 0.75\n" +
-      "lines wrong 0.36 (14 of 39)\n" +
+      linesWrong(7, 25) +
       "ms p95 N\n" +
       "keep PASS\n";
     for (const args of [[], ["--root", root, "--set", path.join(root, DEFAULT_SET)]]) {
@@ -144,7 +151,7 @@ describe("text-search-eval", () => {
       "30 cases × 1 reps\n" +
         "mode keyword\n" +
         "lost hit 0.50 (14 of 28) session 0.50\n" +
-        "lines wrong 0.67 (28 of 42)\n" +
+        linesWrong(14, 14) +
         "ms p95 N\n" +
         "keep UNJUDGED\n" +
         "hit 0.50 ±0.19 (28 rows)\n" +
@@ -179,6 +186,32 @@ describe("text-search-eval", () => {
     expect(alone.stdout).toContain("errors 30 (harness 30)\n");
   });
 
+  test("a linked project's weaker passage does not take a line from the project's own stronger ones", () => {
+    const ws = workspace();
+    seedMemory(ws.H, [{ title: "anchor", narrative: "plain" }], { links: ["storefront"] });
+    const gold = { id: "gold", text: "[USER]\nledger ledger is what this short session is about" };
+    seedSessionText(ws.H, [
+      ...Array.from({ length: 20 }, (_, i) => own(i)),
+      ...DECOYS.slice(0, TEXT_LINES - 1),
+      gold,
+    ]);
+    seedSessionText(ws.storefront, [BURIED]);
+    const linked = tempDir("crank-linked-");
+    fs.cpSync(path.join(ws.storefront, ".crank"), path.join(linked, "storefront", ".crank"), {
+      recursive: true,
+    });
+    const cases = Array.from({ length: 30 }, (_, n) => ({
+      ...missCase(n, "lost"),
+      session: "gold",
+      quote: "ledger ledger is what this short session is about",
+    }));
+    const set = path.join(ws.H, "set.jsonl");
+    writeSet(set, cases);
+    const run = evalRun(ws.H, ["--root", ws.H, "--set", set, "--linked", linked]);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("lost hit 1.00 (30 of 30) session 1.00\n");
+  });
+
   test("with --out, each case is a row with its trace, and a rerun adds none", () => {
     const { root, cases } = scoredSet();
     const out = path.join(root, "runs", "baseline");
@@ -201,7 +234,7 @@ describe("text-search-eval", () => {
     });
     const miss = rows.find((row) => row.prompt_id === "miss0");
     expect(miss.grade).toEqual({ hit: 0, session: 0, rank: 0, ms: expect.any(Number) });
-    expect(miss.meta.shown).toHaveLength(2);
+    expect(miss.meta.shown).toHaveLength(TEXT_LINES);
     const trace = JSON.parse(fs.readFileSync(path.join(out, "traces", "own0_rep0.json"), "utf-8"));
     expect(trace.map((turn: { role: string; name?: string }) => [turn.role, turn.name])).toEqual([
       ["user", undefined],

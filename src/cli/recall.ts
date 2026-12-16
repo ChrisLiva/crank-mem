@@ -504,16 +504,26 @@ export function passageLines(
   const targets = only
     ? [only]
     : [{ name: "", root: current }, ...linkedProjects(memory).filter((l) => l.root !== current)];
-  const lines = targets.flatMap((target) => {
+  const lists = targets.map((target) => {
     const read = readText(target.root, (db) => searchPassages(db, query));
     return read.status === "open" ? read.value.map((hit) => ({ ...hit, ...target })) : [];
   });
-  // A stable sort keeps the current project's lines ahead of equal scores.
-  lines.sort((a, b) => b.score - a.score);
+  // Each project's lines keep their order; a rank in one project says nothing about a rank in another, so the
+  // next line comes from the project whose next passage matches the words best, the current project on a tie.
+  const lines: PassageLine[] = [];
   const seen = new Set<string>();
-  return lines
-    .filter((line) => !seen.has(line.sessionId) && seen.add(line.sessionId))
-    .slice(0, query.limit);
+  while (lines.length < query.limit) {
+    const next = lists
+      .filter((list) => list.length > 0)
+      .reduce<PassageLine[] | null>(
+        (best, list) => (best && best[0]!.strength >= list[0]!.strength ? best : list),
+        null,
+      );
+    if (!next) break;
+    const line = next.shift()!;
+    if (!seen.has(line.sessionId) && seen.add(line.sessionId)) lines.push(line);
+  }
+  return lines;
 }
 
 type Handle = NonNullable<ReturnType<typeof parseHandle>>;

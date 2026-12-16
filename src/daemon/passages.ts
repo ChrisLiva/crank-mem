@@ -111,15 +111,23 @@ export type PassageHit = {
   sessionId: string;
   endTs: string;
   score: number;
+  /** How strongly the passage's own words match the query, comparable across stores; 0 for one only the vector list found. */
+  strength: number;
   preview: string;
 };
 
 /** A passage standing for its session; `preview` is null for one only the vector list found. */
-type Row = { id: number; session_id: string; end_ts: string; preview: string | null };
+type Row = {
+  id: number;
+  session_id: string;
+  end_ts: string;
+  preview: string | null;
+  strength: number;
+};
 
 const LISTING = `
 SELECT p.id AS id, d.session_id AS session_id, d.end_ts AS end_ts,
-       snippet(passages_fts, 0, '', '', '…', 24) AS preview
+       snippet(passages_fts, 0, '', '', '…', 24) AS preview, -bm25(passages_fts) AS strength
 FROM passages_fts JOIN passages p ON p.id = passages_fts.rowid JOIN deltas d ON d.id = p.delta_id
 WHERE passages_fts MATCH ? AND d.end_ts >= ?
 ORDER BY bm25(passages_fts), d.end_ts DESC, p.id DESC LIMIT ?`;
@@ -166,7 +174,12 @@ function vectorList(db: sqlite.DatabaseSync, vector: SearchQuery["vector"], sinc
   if (vector === null) return [];
   const rows = db.prepare(VECTORS).all(vector.model, since) as (Row & { vector: Uint8Array })[];
   const scored = rows
-    .map((row) => ({ ...row, preview: null, score: byteDot(row.vector, vector.values) }))
+    .map((row) => ({
+      ...row,
+      preview: null,
+      strength: 0,
+      score: byteDot(row.vector, vector.values),
+    }))
     .sort((a, b) => b.score - a.score || newestFirst(a, b));
   return onePerSession(scored).slice(0, LIST_DEPTH);
 }
@@ -198,6 +211,7 @@ export function searchPassages(db: sqlite.DatabaseSync, query: PassageQuery): Pa
     sessionId: row.session_id,
     endTs: row.end_ts,
     score,
+    strength: row.strength,
     preview: preview(row.preview ?? (start.get(row.id) as { text: string }).text),
   }));
 }
