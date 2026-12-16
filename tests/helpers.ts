@@ -43,7 +43,7 @@ export const BROKEN_LOCAL_LINE =
 
 /** What session text keeps: the hand-written oracle for `src/cli/session-text.ts` → `KEPT`. */
 export const KEPT =
-  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
+  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem search` shows parts of it to agents, here and in projects that link to this one. `crank-mem session-text off` stops it.";
 
 /** The prose of `tests/fixtures/transcript.jsonl`, and its part through record u19. */
 export const PROSE = fs.readFileSync(

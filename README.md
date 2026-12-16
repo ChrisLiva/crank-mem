@@ -5,8 +5,9 @@ code graph, `.crank/code.db` (every file's description and token count, its
 symbols, imports and call sites), and a cerebrum, the bullets kept in `.crank/memory.db`,
 injected at session start; Claude Code subagents get a 2 KB cerebrum excerpt;
 refreshes the graph on writes. With digests on, Claude Code sessions are digested
-automatically into a per-project store, `.crank/memory.db`, that agents search
-with `crank-mem search`, `timeline` and `get`, and that shows up at session
+automatically into a per-project store, `.crank/memory.db`, and the conversations they cover are kept as
+session text in `.crank/sessions.db`; agents search both
+with `crank-mem search`, `timeline` and `get`, and the store shows up at session
 start and when an agent reads a file it covers. After a digest, consolidation
 checks what sessions proposed against the code and keeps the cerebrum's bullets in `memory.db`; no
 hook asks the agent to keep memory. Advisory-only — hooks always exit 0.
@@ -91,9 +92,9 @@ Requires bun, or node >= 23.6 (runs TypeScript directly).
 - `crank-mem scan` — bring `.crank/code.db` current: record every indexable file, then parse every file that awaits a parse, with a `crank-mem: parsing N/M files…` line on stderr every 200 files. It deletes and rebuilds a store that is corrupt, at another schema version or unreadable, and fails with the OS error when it cannot delete one
 - `crank-mem digest on|off|resume` — turn background digests on or off for this checkout, a switch kept in the gitignored `.crank/config.local.json`; `resume` clears a stop and restarts the daemon; `on` also queues the Claude Code sessions started in the project root in the last 7 days that have no digest yet. `crank-mem init` asks whether to turn digests on (`--digest on|off`; `--yes` leaves them off)
 - `crank-mem session-text on|off|purge [--yes]` — the project's switch for keeping each digested session's conversation in `.crank/sessions.db` (see Digests). `on` and `off` write the switch into the gitignored `.crank/config.local.json` beside the store, so every linked worktree of the project follows its main checkout's switch, while a second clone has its own store and its own switch; `off` stops capture and the back-fill but keeps what is stored; `on` after `off` leaves the sessions digested while it was off without text. `purge` deletes every stored row and the bytes the file and its log held, asks first (`--yes` skips the question; with no terminal and no `--yes` it deletes nothing and exits 1), replaces a `sessions.db` that is not a database, never deletes one another process holds open (it prints `sessions.db is busy; nothing deleted` and exits 1), and exits 1 asking for a rerun when the log will not empty while another process reads it. It never touches the Claude Code transcripts under `~/.claude`, copies of the project folder, or backups the operating system made. `on` and `off` print why and change nothing when `config.local.json` exists and does not parse as a JSON object; fix or delete that file first.
-- `crank-mem search <query>` — search stored memory by meaning or keyword (`--limit`, `--type` (`--type text` lists passages of the stored session text, one per session, opened with `crank-mem get #t<id>`), `--since YYYY-MM-DD`, `--file`, `--project <name>` to search only that project's store, and `--stale` to include observations flagged stale, marked `[stale]`); keyword only until `setup` has run
+- `crank-mem search <query>` — search stored memory and session text by meaning or keyword (`--limit`, `--type` (`--type text` lists only passages of the stored session text, one per session, up to `--limit`, and `--type` of any other kind leaves them out), `--since YYYY-MM-DD`, `--file` (which leaves them out too), `--project <name>` to search only that project's store, and `--stale` to include observations flagged stale, marked `[stale]`); keyword only until `setup` has run. Under the ranked list a search with no `--type` and no `--file` prints a `Session text` section of up to 5 passage lines, one per session, each a `#t<id>` handle, a date and a preview, taken from this project and the projects it links to; a project whose session text is off contributes none
 - `crank-mem timeline <id>` — the observations around one id (`--depth`)
-- `crank-mem get <id...>` — print stored observations (`<id>`) and bullets (`#b<id>`, `<name>#b<id>` for another project's, `u<id>` for the user's preferences) in full; an observation prints who wrote it (`by you`, or `by user <first 8 characters of their id>` for a digest from another user's home), the date and reason of a stale flag, and a `symbols:` block of the symbols the digest named, each marked `(unresolved)` when the file as parsed now no longer declares it
+- `crank-mem get <id...>` — print stored observations (`<id>`), bullets (`#b<id>`, `<name>#b<id>` for another project's, `u<id>` for the user's preferences) and session-text passages (`#t<id>`, `<name>#t<id>` for another project's) in full; a passage prints with its position among its session's passages and the handles of the passages before and after it, and a passage of a project whose session text is off is not printed, with a note on stderr when the project is this one; an observation prints who wrote it (`by you`, or `by user <first 8 characters of their id>` for a digest from another user's home), the date and reason of a stale flag, and a `symbols:` block of the symbols the digest named, each marked `(unresolved)` when the file as parsed now no longer declares it
 - `crank-mem outline <file>` — print a source file's symbols as folded source with start-end line ranges, members under their class; a long outline ends with a `--from <line>` command for the next page
 - `crank-mem unfold <file> <symbol|line>` — print one symbol in full with line numbers and its doc comment, by bare or qualified name or by any line inside it; every match prints
 - `crank-mem callers [<file>] <symbol>` — list the call sites of a symbol, grouped by file with the calling symbol and the source line, then the sites that name it with no single definition; a call resolved by name rather than by import is marked `(inferred)`
@@ -114,7 +115,7 @@ Requires bun, or node >= 23.6 (runs TypeScript directly).
 
 `code.db` (the code graph, derived data that `crank-mem scan` rebuilds, kept out of git),
 `memory.db` (digested memory and the cerebrum's bullets, kept by consolidation, kept out of git; a bullet
-consolidation removed or replaced stays in it with its reason and is never injected or searched), `sessions.db` (the session text: the conversation of each digested stretch and how far each session is covered, kept out of git), `config.json` (with the project's `id`: its first root commit, or a random UUID in a folder outside git), `config.local.json` (the per-checkout digest switch, the project's session-text switch and announcement, and the clone's `clone_root`, kept out of git), `hooks/` (vendored), `backups/` (init/upgrade backups,
+consolidation removed or replaced stays in it with its reason and is never injected or searched), `sessions.db` (the session text: the conversation of each digested stretch, the passages it is cut into with their keyword index, and how far each session is covered, kept out of git), `config.json` (with the project's `id`: its first root commit, or a random UUID in a folder outside git), `config.local.json` (the per-checkout digest switch, the project's session-text switch and announcement, and the clone's `clone_root`, kept out of git), `hooks/` (vendored), `backups/` (init/upgrade backups,
 plus `backups/imported/`: the `cerebrum.md` and `cerebrum-archive.md` that `upgrade` moved into `memory.db`, and `backups/memory/`: the daily snapshots of
 `memory.db`), `usage.jsonl` (the always-on usage log, kept out of git: one line
 per session start, subagent start, subagent spawn, file read and edit of an indexed file the hooks handle, and per
@@ -186,9 +187,17 @@ Each job also keeps the conversation it digested, its session text, in
 `.crank/sessions.db`, a file of its own beside `memory.db` that git ignores. It is on whenever digests are on;
 `crank-mem session-text off` turns it off for the project and `crank-mem session-text purge` deletes
 what is stored. Sessions digested before the feature, whose Claude Code transcripts still exist, are
-filled in from those transcripts by a background job that makes no model call. Session text is not searchable,
-and no snapshot or age limit applies to it: it grows by 8 to 9 MB a month in a project as busy as this
-one, and it outlives the transcripts, which Claude Code deletes after a while.
+filled in from those transcripts by a background job that makes no model call. Each stretch is also cut into
+passages of up to 1,500 characters with a keyword index, which `crank-mem search` reads: a plain
+search prints up to 5 passage lines under its ranked list, `--type text` lists only passages, and
+`crank-mem get '#t<id>'` opens one in full. A search reads the session text of the project and of the
+projects it links to, and `crank-mem session-text off` in a project hides that project's text from its own
+searches and from those of the projects that link to it. A passage handle holds
+until the passages are next re-cut, then answers as not found. No snapshot or age limit applies to the
+file, and it outlives the transcripts, which Claude Code deletes after a while. The passages and their
+index take more room than the text: on this repo's file of 9,297,920 bytes, one measurement showed them
+adding 17,977,344 bytes, so the file holds about three times the size of the text alone; the text grew by
+8 to 9 MB a month in a project as busy as this one.
 
 What it keeps: your typed messages and answers (a pasted block becomes `[pasted content omitted]` and the
 words around it stay), the slash commands you ran with their arguments, the assistant's replies, the
@@ -250,7 +259,7 @@ accepts or rejects each proposal, confirms or clears each flag, and edits
 the bullets in `memory.db`, skipping any added bullet that would take the cerebrum past 150
 lines or 3,000 tokens. A bullet it removes or replaces stays in `memory.db` with its
 reason and is never injected or searched; no command lists, adds or changes a bullet by hand.
-`crank-mem search` finds the live bullets, and `crank-mem get` opens one by its `#b<id>`.
+`crank-mem search` finds the live bullets, and `crank-mem get` opens one by its `#b<id>`; a session-text passage opens by its `#t<id>`.
 
 The same run keeps the user's own preferences in `~/.crank/preferences.db`
 (`$CRANK_HOME`), one store for every project in that home: an edit that names the
