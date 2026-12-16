@@ -1,6 +1,8 @@
 import * as path from "node:path";
 import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
+import { searchPassages, type PassageHit, type PassageQuery } from "../daemon/passages.ts";
 import { redact } from "../daemon/redact.ts";
+import { readText } from "../daemon/text-store.ts";
 import type { Bullet, BulletKind } from "../hooks/lib/bullet-store.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { anchorStates } from "../hooks/lib/code-graph.ts";
@@ -486,6 +488,32 @@ export async function queryVector(
   } catch {
     return null;
   }
+}
+
+/** How many passage lines a plain search shows. */
+export const TEXT_LINES = 2;
+export type PassageLine = PassageHit & { name: string; root: string };
+
+/** The passages a search shows: the searched project's and its linked projects', best first, one per session. */
+export function passageLines(
+  memory: MemoryReader,
+  current: string,
+  only: Target | null,
+  query: PassageQuery,
+): PassageLine[] {
+  const targets = only
+    ? [only]
+    : [{ name: "", root: current }, ...linkedProjects(memory).filter((l) => l.root !== current)];
+  const lines = targets.flatMap((target) => {
+    const read = readText(target.root, (db) => searchPassages(db, query));
+    return read.status === "open" ? read.value.map((hit) => ({ ...hit, ...target })) : [];
+  });
+  // A stable sort keeps the current project's lines ahead of equal scores.
+  lines.sort((a, b) => b.score - a.score);
+  const seen = new Set<string>();
+  return lines
+    .filter((line) => !seen.has(line.sessionId) && seen.add(line.sessionId))
+    .slice(0, query.limit);
 }
 
 type Handle = NonNullable<ReturnType<typeof parseHandle>>;

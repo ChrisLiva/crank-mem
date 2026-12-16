@@ -14,7 +14,7 @@ import { readCodeDb } from "../src/hooks/lib/code-db.ts";
 import { readStore, type MemoryReader } from "../src/hooks/lib/memory.ts";
 import { PUSH_KINDS, type PushKind } from "../src/hooks/lib/push-select.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
-import { evalFlags } from "./eval/runner.ts";
+import { evalFlags, quantile } from "./eval/runner.ts";
 import { readAgents, type Ev } from "./replay/sessions.ts";
 import { openedIds, Replay, type Counts, type Trial } from "./replay/simulate.ts";
 
@@ -114,12 +114,6 @@ function baselineDraws(t: Trial, pools: Pools, baseline: Baseline): (number | st
         ? pools.files
         : pools.lines.filter((l) => l.createdAtMs < t.ts).map((l) => l.id);
   return Array.from({ length: DRAWS }, () => draw(pool, n, next));
-}
-
-function quantile(values: number[], q: number): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]!;
 }
 
 const mean = (values: number[]) =>

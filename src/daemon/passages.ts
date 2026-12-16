@@ -248,7 +248,7 @@ export type Passage = {
 };
 
 /** A session's passages in conversation order. */
-function sessionPassages(
+export function sessionPassages(
   db: sqlite.DatabaseSync,
   sessionId: string,
 ): { id: number; text: string }[] {

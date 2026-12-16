@@ -260,6 +260,12 @@ export async function runCases<C extends Case>(spec: Spec<C>): Promise<Pass | st
   return pass;
 }
 
+export function quantile(values: number[], q: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]!;
+}
+
 const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
 
 /**
