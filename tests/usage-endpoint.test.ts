@@ -79,10 +79,7 @@ describe("usage window: the usage endpoint aggregates the log", () => {
         shown: { symbols: 0, followed: 0 },
         silent: { symbols: 0, followed: 0 },
       },
-      briefFollowThrough: {
-        shown: { briefs: 0, followed: 0 },
-        silent: { briefs: 0, followed: 0 },
-      },
+      briefFollowThrough: { briefs: 0, followed: 0 },
       topQueries: [],
       surfaced: [],
       neverSurfacedShare: null,
@@ -263,13 +260,10 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
       }),
     );
     expect(all.zeroResultShare).toBeCloseTo(1 / 3);
-    // A withheld brief records the ids it would have shown, which no agent saw.
     const lists = (l: Record<string, any>): number[][] =>
-      l.arm === "silent"
-        ? []
-        : [l.ids, l.found, ...(l.shown ?? []).map((s: { ids: number[] }) => s.ids)].filter(
-            Array.isArray,
-          );
+      [l.ids, l.found, ...(l.shown ?? []).map((s: { ids: number[] }) => s.ids)].filter(
+        Array.isArray,
+      );
     const listing = lines.filter((l) => lists(l).some((ids) => ids.includes(hit)));
     expect(all.surfaced.find((s: { id: number }) => s.id === hit).count).toBe(listing.length);
     expect(all).toMatchObject({ recallReach: 1, surfacedFollowThrough: 0.5 });

@@ -191,20 +191,13 @@ function EditShares({ metrics: m }: { metrics: UsageMetrics }) {
 }
 
 function BriefShares({ metrics: m }: { metrics: UsageMetrics }) {
-  const { shown, silent } = m.briefFollowThrough;
-  const share = (arm: { briefs: number; followed: number }) =>
-    percent(arm.briefs === 0 ? null : arm.followed / arm.briefs);
+  const { briefs, followed } = m.briefFollowThrough;
   return (
     <div className={STAT_GRID}>
       <Stat
         label="Brief follow-through"
-        value={share(shown)}
-        detail={`${shown.briefs.toLocaleString()} subagent briefs`}
-      />
-      <Stat
-        label="Silent briefs"
-        value={share(silent)}
-        detail={`${silent.briefs.toLocaleString()} withheld briefs`}
+        value={percent(briefs === 0 ? null : followed / briefs)}
+        detail={`${briefs.toLocaleString()} subagent briefs`}
       />
     </div>
   );

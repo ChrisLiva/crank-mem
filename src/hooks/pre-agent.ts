@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readCodeDb } from "./lib/code-db.ts";
 import {
   readStdin,
@@ -13,18 +12,11 @@ import { hookActor, recordUsage } from "./lib/usage.ts";
 
 // PreToolUse hook on Claude's Agent tool: the subagent brief. It appends the stored history of the
 // code files the task's prompt names to the prompt, through updatedInput (ADR 0026), so the
-// subagent starts with it and the parent never sees it. Half the briefs stay silent by session
-// and prompt, so the usage lines can compare the two arms (ADR 0027). Advisory-only: every path
+// subagent starts with it and the parent never sees it (ADR 0027). Advisory-only: every path
 // exits 0.
 
 /** How long the hook waits on a writer of code.db before it stays silent. */
 const GRAPH_WAIT_MS = 200;
-
-/** 0 shows the brief and 1 withholds it, fixed per session and prompt. */
-function armOf(session: string, prompt: string): "shown" | "silent" {
-  const digest = createHash("sha256").update(`${session}\0${prompt}`).digest();
-  return (digest[0]! & 1) === 0 ? "shown" : "silent";
-}
 
 type Brief = { picked: Picked; leads: string[] };
 
@@ -52,17 +44,13 @@ async function main(): Promise<void> {
   const prompt = input.prompt;
   const ctx = projectContext(payload);
   if (!ctx) return;
-  const actor = hookActor(payload);
 
   const brief = briefFor(ctx.root, prompt);
   const found = typeof brief === "string" ? null : brief;
-  const arm = found === null ? null : armOf(actor.session ?? "", prompt);
-  if (found !== null && arm === "shown")
-    emitUpdatedInput({ ...input, prompt: `${prompt}\n\n${found.picked.text}` });
-  recordUsage(ctx.root, actor, {
+  if (found !== null) emitUpdatedInput({ ...input, prompt: `${prompt}\n\n${found.picked.text}` });
+  recordUsage(ctx.root, hookActor(payload), {
     channel: "brief-push",
     agentType: typeof input.subagent_type === "string" ? input.subagent_type : null,
-    arm,
     skip: typeof brief === "string" ? brief : null,
     ids: found?.picked.ids ?? [],
     files: found?.picked.files ?? [],

@@ -131,7 +131,6 @@ test("prints files, import edges, the import specifier share, the resolved call 
       ts: 0,
       channel: "brief-push",
       agentType: "Explore",
-      arm: "shown",
       skip: null,
       ids: [1],
       files: ["src/main.ts"],
@@ -175,7 +174,7 @@ test("prints files, import edges, the import specifier share, the resolved call 
   );
   expect(run.stdout).toContain(`${providerName}\n  files 3\n`);
   expect(run.stdout).toContain("edit push: shown 1 of 1 (100%), silent 0 of 1 (0%)\n");
-  expect(run.stdout).toContain("brief push: shown 1 of 1 (100%), silent 0 of 0 (0%)\n");
+  expect(run.stdout).toContain("brief push: followed 1 of 1 (100%)\n");
   expect(run.stdout).not.toContain("keep rule");
   expect(run.stdout).toContain(`${brokenName}: code graph not readable\n`);
   expect(snapshot(root)).toEqual(before);

@@ -5,9 +5,6 @@ import { usageLines } from "./fixtures/usage-lines.ts";
 
 const HOOK = "src/hooks/pre-agent.ts";
 const PROMPT = "Change src/b.ts so it returns 3";
-/** Sessions whose brief for PROMPT lands in the shown and in the silent arm. */
-const SHOWN = "session-0";
-const SILENT = "session-8";
 
 function project(): { root: string; home: string; id: number } {
   const root = graphProject({
@@ -27,7 +24,7 @@ function project(): { root: string; home: string; id: number } {
   return { root, home: makeCrankHome(), id: id! };
 }
 
-function spawn(root: string, home: string, prompt: string, sessionId: string): HookRun {
+function spawn(root: string, home: string, prompt: string, sessionId = "session-0"): HookRun {
   const payload = claudePreAgent(root, prompt, { sessionId });
   return runHook(HOOK, JSON.stringify(payload), root, { CRANK_HOME: home });
 }
@@ -35,10 +32,10 @@ function spawn(root: string, home: string, prompt: string, sessionId: string): H
 const briefs = (root: string) => usageLines(root).filter((l) => l.channel === "brief-push");
 
 describe("pre-agent brief", () => {
-  test("the shown arm appends the named files' history to the prompt and keeps every other input", () => {
+  test("appends the named files' history to the prompt and keeps every other input", () => {
     const { root, home, id } = project();
 
-    const run = spawn(root, home, PROMPT, SHOWN);
+    const run = spawn(root, home, PROMPT);
 
     expect(run.status).toBe(0);
     const out = JSON.parse(run.stdout);
@@ -54,9 +51,8 @@ describe("pre-agent brief", () => {
     expect(briefs(root)).toEqual([
       expect.objectContaining({
         agent: "claude",
-        session: SHOWN,
+        session: "session-0",
         agentType: "Explore",
-        arm: "shown",
         skip: null,
         ids: [id],
         files: ["src/b.ts"],
@@ -65,27 +61,29 @@ describe("pre-agent brief", () => {
     ]);
   });
 
-  test("the silent arm leaves the prompt alone and records what it would have shown", () => {
-    const { root, home, id } = project();
+  test("every session gets the brief", () => {
+    const { root, home } = project();
 
-    const run = spawn(root, home, PROMPT, SILENT);
+    const runs = ["session-1", "session-2", "session-3", "session-8"].map((session) =>
+      spawn(root, home, PROMPT, session),
+    );
 
-    expect(run.status).toBe(0);
-    expect(run.stdout).toBe("");
-    expect(briefs(root)).toEqual([
-      expect.objectContaining({ arm: "silent", skip: null, ids: [id], leads: ["src/c.ts"] }),
-    ]);
+    for (const run of runs)
+      expect(JSON.parse(run.stdout).hookSpecificOutput.updatedInput.prompt).toContain(
+        "b and c change together",
+      );
+    expect(briefs(root).map((l) => l.skip)).toEqual([null, null, null, null]);
   });
 
   test("a prompt naming only prose files or files without history leaves the prompt alone", () => {
     const { root, home } = project();
 
-    const run = spawn(root, home, "Read README.md and src/a.ts first", SHOWN);
+    const run = spawn(root, home, "Read README.md and src/a.ts first");
 
     expect(run.status).toBe(0);
     expect(run.stdout).toBe("");
     expect(briefs(root)).toEqual([
-      expect.objectContaining({ arm: null, skip: "no-history", ids: [], files: [], leads: [] }),
+      expect.objectContaining({ skip: "no-history", ids: [], files: [], leads: [] }),
     ]);
   });
 });

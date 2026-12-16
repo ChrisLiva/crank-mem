@@ -181,10 +181,7 @@ test("the usage view shows the recall tiles, and a null figure as a dash", async
           shown: { symbols: 4, followed: 1 },
           silent: { symbols: 0, followed: 0 },
         },
-        briefFollowThrough: {
-          shown: { briefs: 2, followed: 1 },
-          silent: { briefs: 0, followed: 0 },
-        },
+        briefFollowThrough: { briefs: 2, followed: 1 },
         topQueries: [],
         surfaced: [],
         neverSurfacedShare: null,
@@ -217,8 +214,7 @@ test("the usage view shows the recall tiles, and a null figure as a dash", async
     expect(labelsBeside("Silent arm")).toEqual(["Edit follow-through", "Silent arm"]);
     expect(tile(page, "Brief follow-through")).toStartWith("50%");
     expect(tile(page, "Brief follow-through")).toContain("2 subagent briefs");
-    expect(tile(page, "Silent briefs")).toStartWith("—");
-    expect(labelsBeside("Silent briefs")).toEqual(["Brief follow-through", "Silent briefs"]);
+    expect(labelsBeside("Brief follow-through")).toEqual(["Brief follow-through"]);
     await unmount();
   } finally {
     dom.history.replaceState(null, "", "?view=health");

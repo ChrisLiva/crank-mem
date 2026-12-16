@@ -142,10 +142,9 @@ When Claude spawns a subagent of any type, the `PreToolUse` hook `pre-agent.ts`
 adds a brief to the end of the subagent's prompt: up to 2 stored memory lines for each of the
 first 4 code files the prompt names, by path or by a symbol they define, in at
 most 1,024 bytes. It leaves out prose files such as `CLAUDE.md`, whose history
-covers every topic. Half the briefs, chosen by a hash of the session and the
-prompt, stay silent so the Usage view can compare the two halves; every spawn
-records one `brief-push` line in `usage.jsonl` either way. The parent session
-does not see the brief. See ADRs 0026 and 0027.
+covers every topic. Every spawn records one `brief-push` line in `usage.jsonl`,
+from which the Usage view shows how often a session went on to the files a brief
+pointed to. The parent session does not see the brief. See ADRs 0026 and 0027.
 
 ### Edit push
 

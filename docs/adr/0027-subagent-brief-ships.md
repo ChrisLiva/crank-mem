@@ -1,4 +1,4 @@
-# 0027 — The subagent brief ships behind a half holdout; the other five replayed pushes stay off
+# 0027 — The subagent brief ships on its replay reading; the other five replayed pushes stay off
 
 Date: 2026-12-15. Status: accepted.
 
@@ -28,17 +28,18 @@ memory fired twice).
 ## Decision
 
 - **The brief ships as `src/hooks/pre-agent.ts`**, PreToolUse on Claude's `Agent` tool, through
-  `updatedInput` (ADR 0026). It misses only the 2× lift over random, by 0.12, and the user
-  accepted that shortfall. The lift is a weak test of this push: a subagent touches many files in
-  its first 40 calls, so a random note often names one of them, and the replay cannot see the
-  brief's own value, which is timing, since a subagent reads a file's history only when it opens
-  the file.
-- **Half the briefs stay silent**, by a hash of session and prompt, and every brief records a
-  `brief-push` usage line with its arm, ids, named files and lead files (the files its rows link
-  beyond those named). `usage-metrics.ts` → `briefFollowThrough` counts a brief as followed when a
-  later line of the session reads or edits a lead file, or opens one of its ids.
-- **The keep rule is the edit push's** (`scripts/graph-metrics.ts` → `armLines`): once each arm
-  holds 100 briefs, shown minus silent must be 10 points or more, or the brief comes out.
+  `updatedInput` (ADR 0026), to every subagent. It misses only the 2× lift over random, by 0.12,
+  and the user accepted the replay's reading as the decision. The lift is a weak test of this
+  push: a subagent touches many files in its first 40 calls, so a random note often names one of
+  them, and the replay cannot see the brief's own value, which is timing, since a subagent reads
+  a file's history only when it opens the file.
+- **No live holdout.** v0.21.0 shipped the brief to half the subagents with a keep rule on
+  the live difference; the user had not asked for a live experiment, and v0.21.1 removed it.
+- **Each spawn records a `brief-push` usage line** with its ids, named files and lead files (the
+  files its rows link beyond those named), or why it showed nothing. `usage-metrics.ts` →
+  `briefFollowThrough` counts a brief as followed when a later line of the session reads or edits
+  a lead file or opens one of its ids, for the dashboard's Usage view and `scripts/graph-metrics.ts`.
+  The figure describes use; no rule acts on it.
 - **The grep push and the other four stay off.** Their code stays in `push-select.ts` for the
   replay.
 
@@ -47,6 +48,8 @@ memory fired twice).
 - The parent's transcript never shows the brief (ADR 0026), so digests of the parent session do
   not record it, and the usage line is the only record of what a subagent was told.
 - A subagent's hook lines carry the parent's session id, so follow-through counts any later line
-  of the session, a sibling subagent's included; both arms share that noise.
+  of the session, a sibling subagent's included.
+- With no withheld half, follow-through cannot say how much of it the brief caused: a subagent
+  told to work on a file often reaches the files linked to it anyway.
 - The brief fires for every subagent type, as the replay measured, not only the types
   `SUBAGENT_MATCHER` gives the SubagentStart excerpt.

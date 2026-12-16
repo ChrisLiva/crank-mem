@@ -61,7 +61,6 @@ export type UsageEvent =
   | {
       channel: "brief-push";
       agentType: string | null;
-      arm: "shown" | "silent" | null;
       skip: string | null;
       ids: number[];
       files: string[];
@@ -245,12 +244,7 @@ function isUsageLine(line: unknown): line is UsageLine {
         )
       );
     case "brief-push":
-      return (
-        (line.arm === "shown" || line.arm === "silent" || line.arm === null) &&
-        isIds(line.ids) &&
-        isStrings(line.files) &&
-        isStrings(line.leads)
-      );
+      return isIds(line.ids) && isStrings(line.files) && isStrings(line.leads);
     case "subagent-start":
     case "outline":
     case "unfold":

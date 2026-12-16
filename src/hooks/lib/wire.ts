@@ -279,11 +279,8 @@ export type UsageMetrics = {
     shown: { symbols: number; followed: number };
     silent: { symbols: number; followed: number };
   };
-  /** Subagent briefs shown or withheld, and how many of them the session then followed: it read or edited a lead file or opened a brief's id. */
-  briefFollowThrough: {
-    shown: { briefs: number; followed: number };
-    silent: { briefs: number; followed: number };
-  };
+  /** Subagent briefs shown, and how many of them the session then followed: it read or edited a lead file or opened a brief's id. */
+  briefFollowThrough: { briefs: number; followed: number };
   topQueries: {
     query: string;
     count: number;
