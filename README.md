@@ -139,13 +139,16 @@ pointer to `crank-mem outline` and `unfold`, and, when the project has a
 readable `memory.db` or digests are running, a recall pointer to
 `crank-mem search`, `timeline` and `get`; custom and plugin agents get nothing. The parent session does not see it. See ADR 0007.
 
-When Claude spawns a subagent of any type, the `PreToolUse` hook `pre-agent.ts`
-adds a brief to the end of the subagent's prompt: up to 2 stored memory lines for each of the
-first 4 code files the prompt names, by path or by a symbol they define, in at
-most 1,024 bytes. It leaves out prose files such as `CLAUDE.md`, whose history
-covers every topic. Every spawn records one `brief-push` line in `usage.jsonl`,
-from which the Usage view shows how often a session went on to the files a brief
-pointed to. The parent session does not see the brief. See ADRs 0026 and 0027.
+When a Claude subagent of any type makes its first tool call, the `PostToolUse`
+hook `subagent-brief.ts` reads the subagent's task from its transcript and adds a
+brief to that call's result: up to 2 stored memory lines for each of the first 4
+code files the task names, by path or by a symbol they define, in at most 1,024
+bytes. It leaves out prose files such as `CLAUDE.md`, whose history covers every
+topic. The hook never changes the `Agent` call itself, so auto mode reviews the
+spawn as Claude wrote it. Every subagent records one `brief-push` line in
+`usage.jsonl`, from which the Usage view shows how often a session went on to the
+files a brief pointed to. The parent session does not see the brief. See ADRs
+0027 and 0029.
 
 ### Edit push
 

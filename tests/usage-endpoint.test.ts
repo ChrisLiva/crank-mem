@@ -6,7 +6,6 @@ import { projectId, registeredCopy, startDashboard } from "./release-fixtures.ts
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
 import {
   claudePostRead,
-  claudePreAgent,
   claudePreEdit,
   claudeSessionStart,
   claudeSubagentStart,
@@ -191,7 +190,8 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
       expect(claude(args).status).toBe(0);
     const preEdit = claudePreEdit(root, path.join(root, "code.ts"), "function one", "function uno");
     expect(hook("src/hooks/pre-edit.ts", preEdit).status).toBe(0);
-    expect(hook("src/hooks/pre-agent.ts", claudePreAgent(root, "Look at a.ts")).status).toBe(0);
+    const subagentCall = claudePostRead(root, path.join(root, "a.ts"), TRANSCRIPT, "a1");
+    expect(hook("src/hooks/subagent-brief.ts", subagentCall).status).toBe(0);
     const manual = runCli(root, ["search", "epsilon"], {
       CLAUDECODE: "",
       CLAUDE_CODE_SESSION_ID: "",

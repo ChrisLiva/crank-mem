@@ -4,6 +4,7 @@ import {
   crankHooks,
   hasCrankHooks,
   isCrankHookCommand,
+  isRetiredHookCommand,
   mergeHooksIntoFile,
   removeAllowRule,
   removeCodexFeatures,
@@ -49,14 +50,15 @@ function removeDuplicateClaudeHooks(
   r.lines.push(`  removed duplicate crank hooks from ${path.relative(root, other)}`);
 }
 
-// Both init and upgrade drop duplicate hooks first, then merge the hooks and
-// the allow rule into the file the git mode wires.
+// Both init and upgrade drop duplicate and retired hooks first, then merge the
+// hooks and the allow rule into the file the git mode wires.
 function ensureClaudeWiring(ctx: InstallContext, r: Report): { merged: boolean; allowed: boolean } {
   const { root, config } = ctx;
   const backup = backupWith(ctx);
   const { wired, other } = claudeSettingsFiles(root, config.git);
   removeDuplicateClaudeHooks(r, root, other, backup);
-  const merged = mergeHooksIntoFile(wired, crankHooks(config.runtime, "claude"), backup);
+  const retired = removeCrankHooksFromFile(wired, isRetiredHookCommand, backup);
+  const merged = mergeHooksIntoFile(wired, crankHooks(config.runtime, "claude"), backup) || retired;
   const allowed = addAllowRule(wired, backup);
   return { merged, allowed };
 }

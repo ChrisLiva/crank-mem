@@ -892,7 +892,7 @@ describe("upgrade", () => {
     settings.hooks.Stop[0].hooks[0].command =
       'bun "$CLAUDE_PROJECT_DIR"/.crank/hooks/stop.ts # mine';
     settings.hooks.PostToolUse = settings.hooks.PostToolUse.filter(
-      (g: { matcher?: string }) => g.matcher !== "Read|Bash",
+      (g: { matcher?: string }) => g.matcher !== "Read|Bash" && g.matcher !== "*",
     );
     fs.writeFileSync(local, JSON.stringify(settings));
     fs.rmSync(path.join(crankDir, "hooks/post-read.ts"));
@@ -914,10 +914,41 @@ describe("upgrade", () => {
     expect(after.PostToolUse.map((g: { matcher?: string }) => g.matcher)).toEqual([
       "Write|Edit|MultiEdit",
       "Read|Bash",
+      "*",
     ]);
     expect(after.PostToolUse).toEqual(wired.PostToolUse);
     expect(fs.existsSync(path.join(crankDir, "hooks/post-read.ts"))).toBe(true);
     expect(sha()).toBe(before);
+  });
+
+  test("removes the retired Agent prompt rewrite and keeps the user's own Agent hook", () => {
+    const root = initedCopy(ALPHA);
+    const local = path.join(root, ".claude/settings.local.json");
+    const settings = JSON.parse(fs.readFileSync(local, "utf-8"));
+    const mine = { type: "command", command: "echo mine" };
+    settings.hooks.PreToolUse.push({
+      matcher: "Agent",
+      hooks: [
+        {
+          type: "command",
+          command:
+            '[ ! -f "$CLAUDE_PROJECT_DIR"/.crank/hooks/pre-agent.ts ] || bun "$CLAUDE_PROJECT_DIR"/.crank/hooks/pre-agent.ts',
+          timeout: 10,
+        },
+        mine,
+      ],
+    });
+    fs.writeFileSync(local, JSON.stringify(settings));
+
+    const run = cli(root, "upgrade");
+
+    expect(run.status).toBe(0);
+    const after = JSON.parse(fs.readFileSync(local, "utf-8")).hooks;
+    expect(JSON.stringify(after)).not.toContain("pre-agent.ts");
+    expect(after.PreToolUse).toEqual([
+      ...crankHooks("bun", "claude").PreToolUse!,
+      { matcher: "Agent", hooks: [mine] },
+    ]);
   });
 
   test("leaves a hooks.json without crank entries alone", () => {

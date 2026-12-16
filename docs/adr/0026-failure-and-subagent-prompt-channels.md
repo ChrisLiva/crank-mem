@@ -1,6 +1,6 @@
 # 0026 — Failed-check and subagent-prompt channels: PostToolUseFailure on Bash, updatedInput on Agent (probe-verified)
 
-Date: 2026-12-15. Status: accepted.
+Date: 2026-12-15. Status: accepted; the `Agent` channel is superseded by ADR 0029, which found that auto mode refuses an `Agent` call a hook rewrote.
 
 ## Context
 

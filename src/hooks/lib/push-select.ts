@@ -183,7 +183,7 @@ export function grepSymbol(db: sqlite.DatabaseSync, name: string): SymbolRef | n
   return { path: row.path, qualified: row.qualified, name: row.name };
 }
 
-/** Option 4: the history of the files and symbols a subagent's prompt names, for its prompt. */
+/** Option 4: the history of the files and symbols a subagent's task names, for its first tool call. */
 export function briefPush(
   m: MemoryReader,
   db: sqlite.DatabaseSync,

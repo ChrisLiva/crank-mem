@@ -11,7 +11,6 @@ import {
 } from "./helpers.ts";
 import {
   claudePostRead,
-  claudePreAgent,
   claudePreEdit,
   claudePostWrite,
   claudeSessionEnd,
@@ -25,7 +24,7 @@ const HOOKS: Array<[string, (bare: string) => Record<string, unknown>]> = [
   ["subagent-start", (bare) => claudeSubagentStart(bare)],
   ["post-write", (bare) => claudePostWrite(bare, "a.ts")],
   ["pre-edit", (bare) => claudePreEdit(bare, "a.ts", "a", "b")],
-  ["pre-agent", (bare) => claudePreAgent(bare, "Change a.ts")],
+  ["subagent-brief", (bare) => claudePostRead(bare, "a.ts", path.join(bare, "t.jsonl"), "a1")],
   ["post-read", (bare) => claudePostRead(bare, "a.ts", path.join(bare, "t.jsonl"))],
   ["stop", (bare) => claudeStop(bare)],
   ["session-end", (bare) => claudeSessionEnd(bare, path.join(bare, "t.jsonl"))],

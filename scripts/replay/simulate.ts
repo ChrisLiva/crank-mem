@@ -35,6 +35,8 @@ const HISTORY_LINES = 5;
 /** About the lines session start's recent-memory section fits in its 1,536 bytes. */
 const START_RECENT_LINES = 10;
 const EDIT_TOOLS = new Set(["Edit", "Write", "NotebookEdit"]);
+/** The tool a subagent ends with (`subagent-brief.ts` → HANDBACK_TOOL). */
+const HANDBACK_TOOL = "SubagentHandback";
 const SYMBOL_KINDS = new Set(["fn", "method", "class"]);
 /** The near baseline reads the rows on at most this many of the latest touched files, and this many rows. */
 const NEAR_FILES = 20;
@@ -134,18 +136,9 @@ export class Replay {
         before: { createdAtMs: agent.startTs, id: 0 },
       }))
         st.shown.add(l.id);
-    } else if (agent.prompt !== null) {
-      this.fire(
-        agent,
-        -1,
-        "brief",
-        agent.startTs,
-        new Set(),
-        st,
-        `subagent prompt: ${agent.prompt}`,
-        () => briefPush(this.m, this.db, agent.prompt!, agent.startTs),
-      );
     }
+    // The brief arrives with the result of a subagent's first call that returns (ADR 0029).
+    let briefDue = agent.agent !== "main" && agent.prompt !== null;
     agent.events.forEach((ev, i) => {
       if (ev.kind === "prompt") {
         this.fire(agent, i, "prompt", ev.ts, new Set(), st, `user message: ${ev.text}`, () =>
@@ -157,6 +150,12 @@ export class Replay {
       const touch = this.touchOf(cwd, ev);
       this.preTriggers(agent, i, ev, touch, st);
       this.postTriggers(agent, i, cwd, ev, st);
+      if (briefDue && !ev.failed && ev.name !== HANDBACK_TOOL) {
+        briefDue = false;
+        this.fire(agent, i, "brief", ev.ts, new Set(), st, `subagent prompt: ${agent.prompt}`, () =>
+          briefPush(this.m, this.db, agent.prompt!, ev.ts),
+        );
+      }
       st.touch(touch, (rel) => this.historyShown(rel, ev.ts, st));
     });
   }

@@ -31,6 +31,21 @@ export function seenFile(stem: string, agent: string): string {
   return path.join(crankHome(), SEEN_DIR, `${stem}-${agent}.seen`);
 }
 
+/**
+ * True for the one caller that first claims `agent`'s brief in a session: an exclusive create, so the
+ * parallel hooks of a subagent's first tool calls deliver it once. False when claimed before or on any error.
+ */
+export function claimBrief(stem: string, agent: string): boolean {
+  const file = path.join(crankHome(), SEEN_DIR, `${stem}-${agent}.brief`);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.closeSync(fs.openSync(file, "wx"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function agentOf(payload: HookPayload): string {
   return typeof payload.agent_id === "string" && /^[\w-]+$/.test(payload.agent_id)
     ? payload.agent_id

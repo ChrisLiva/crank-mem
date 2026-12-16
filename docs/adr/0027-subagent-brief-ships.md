@@ -1,6 +1,6 @@
 # 0027 — The subagent brief ships on its replay reading; the other five replayed pushes stay off
 
-Date: 2026-12-15. Status: accepted.
+Date: 2026-12-15. Status: accepted; the brief's channel is superseded by ADR 0029, which moves it to the subagent's first tool call.
 
 ## Context
 
