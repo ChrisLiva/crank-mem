@@ -27,6 +27,9 @@ and `narrative.md`, which git does not hold.
 | Tuning half, 5 lines | 0.51 (39 of 76) | `kept` 0.53, `ms p95` 41 | `keep PASS` |
 | Held-back half, before any change | 0.29 (22 of 75) | | |
 | Held-back half, once, at the winner | 0.37 (28 of 75) | `kept` 0.38, `ms p95` 39, 0 errors | `keep FAIL` at 0.50 |
+| Tuning half, preview cut only for the hits returned | 0.51 (39 of 76), every line byte-identical | `ms p95` 19, from 138 | `keep PASS` |
+| Tuning half, any-word retry without common words | 0.51 (39 of 76), 1 gained, 1 lost | `kept` 0.53, `ms p95` 17 | `keep PASS`, kept |
+| Held-back half, regression floor, same change | 0.37 (28 of 75), 0 changed | `kept` 0.38, `ms p95` 17, 0 errors | `keep PASS` |
 
 The held-back half was read once as the gate. It read 0.37 against the bar of 0.50, and the
 runner printed `keep FAIL`. The owner then lowered `KEEP.hitMin` to one in three on 2026-12-16,
@@ -65,19 +68,26 @@ Findings that shaped the build, each from a probe run before it:
   and `delete-all` work under bun 1.4.5 (SQLite 3.54.0) and node 26.15.0 (SQLite 3.55.0). The
   purge statements, one `BEGIN IMMEDIATE`, then `VACUUM` and `wal_checkpoint(TRUNCATE)`, left no
   byte of a stored token in the file, and the next `passages` id stayed above every earlier one.
-- Under bun 1.4.5 `… WHERE passages_fts MATCH ? AND rowid = ?` with a bound JS number returns every
-  matching row; `rowid = CAST(? AS INTEGER)` and a join on the passage id return the one row, and
-  node returns the one row in every form. The listing statement joins, so the search never filters
-  on `rowid` against the index.
+- Under bun 1.4.5 `… WHERE passages_fts MATCH ? AND rowid = ?` (or `rowid IN (?)`) with a bound JS
+  number returns every matching row; `rowid = CAST(? AS INTEGER)`, a range `rowid >= ? AND rowid <= ?`
+  and a join on the passage id return the one row, and node returns the one row in every form. The
+  listing statement joins; the preview lookup of one hit filters `rowid` by a range.
+- `snippet()` costs about ten times the ranking: over the frozen text the listing took 125 ms at p95
+  with a snippet per row read (244 rows a query, to reach `LIST_DEPTH` sessions) and 13 ms without.
+  The listing reads no snippet, and `searchPassages` cuts one for each hit it returns.
 - `bm25()` inside a subquery under `GROUP BY` fails with `unable to use function bm25 in the
   requested context`, and a `rank` column read through that subquery is 0 for every row. The
   listing orders by `bm25` in its outer statement and `onePerSession` keeps each session's first
   row in JS.
-- Passages and their index add 17,977,344 bytes to a 9,297,920-byte file and build in 198 ms. The
-  listing statement over the frozen text and 66 recorded searches took 16.3 ms at p95 with
-  `LIMIT 50`, 28.5 ms at 200 (`PASSAGE_ROWS`) and 45.1 ms at 500; 42 of the 66 queries match every
-  word somewhere and 17 yield fewer than 2 sessions, which is why the keyword list falls back to any
-  term when no passage holds them all.
+- Passages and their index add 17,977,344 bytes to a 9,297,920-byte file and build in 198 ms. Of
+  the 66 recorded searches, 42 match every word somewhere and 17 yield fewer than 2 sessions, which
+  is why the keyword list falls back to any term when no passage holds them all. The retry dropped
+  no common word at first, so on a store with many passages it ranked nearly every one: a synthetic
+  store of 40 sessions and 8,000 passages took 2.1 s a search while the listing paged with `OFFSET`.
+  The listing now reads one ranked pass until it holds `LIST_DEPTH` sessions, and the retry keeps
+  only `memory-search.ts` → `contentTerms`, the rule the store's search uses; that store then took
+  8.1 ms. Replaying the 66 recorded searches, 25 take the retry, 4 of them show a different top 5
+  without common words, and none comes back empty.
 - Vectors at 7,073 passages: float32 took 14.5 MB and about 11 ms a scan; one byte a number took
   2.9 MB and 13.5 ms. At 84,876: 174.3 MB and 124 ms against 34.9 MB and 65 ms.
 
@@ -109,6 +119,12 @@ Findings that shaped the build, each from a probe run before it:
   rank: with rank-based scores every row of the baseline gave the second line to the linked
   project's top passage, because the tops tied. A project whose own switch is off contributes
   nothing, and `get` refuses its handles.
+- **The any-word retry drops common words.** When no passage holds every term, the keyword list
+  matches any of the query's `contentTerms` (stop words and punctuation-only terms dropped, each
+  term once, at most 32), as the store's search does; a query of common words alone lists no
+  passage. The eval read no change in hit rate either way (1 gained, 1 lost on the tuning half,
+  none on the held-back half); the rule ships for the bounded cost and the one rule shared with the
+  store's search, at the owner's request.
 - **Vectors did not ship.** The eval printed `vectors DROP`. The vector code stays: `passage_vectors`
   at one signed byte a number, `putPassageVectors`, `unembeddedPassages`, `TextWriter` →
   `unembedded` and `putVectors`, the vector list in `searchPassages`, and the eval's `--vectors`

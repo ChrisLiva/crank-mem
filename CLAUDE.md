@@ -79,7 +79,7 @@ To probe an fs failure path (such as `src/hooks/lib/spool.ts` → `settleEntry`'
 
 Under bun 1.4, `fs.statSync(p, { throwIfNoEntry: false })` still throws `ENOTDIR` when a component of `p` is a regular file (node returns `undefined`), so a stat that must not throw catches per call, as `src/hooks/lib/hook-io.ts` → `isProjectFile` does; `tests/imports.test.ts` → "a specifier through a regular file costs only that specifier" pins it.
 
-Under bun 1.4 (SQLite 3.54.0), a `rowid = ?` or `rowid IN (…)` beside an FTS5 `MATCH` is dropped and the query returns every matching row (node's 3.55.0 keeps the one row), so a lookup of one row's `snippet()` constrains rowid by a range, as `src/daemon/passages.ts` → `searchPassages` does; `tests/passages.test.ts` → "each hit's preview is cut from its own passage" pins it.
+Under bun 1.4 (SQLite 3.54.0), a `rowid = ?` or `rowid IN (?)` bound to a JS number beside an FTS5 `MATCH` is dropped (ADR 0028) and the query returns every matching row (node's 3.55.0 keeps the one row), so a lookup of one row's `snippet()` constrains rowid by a range, as `src/daemon/passages.ts` → `searchPassages` does; `tests/passages.test.ts` → "each hit's preview is cut from its own passage" pins it.
 
 Under bun 1.4, a `readOnly: true` open of a closed WAL store with no `-shm` throws `unable to open database file` (node opens it), so every read of a store or snapshot goes through `src/hooks/lib/memory.ts` (`readStore`, `readStoreSync`, `storeStatus`, `storeVersion`), whose private `openForRead` opens read-write with `query_only` and returns null for a missing file; `tests/helpers.ts` → `plantMemory("newer")` plants a WAL store so `tests/self-update.test.ts` and `tests/snapshots.test.ts` catch a regression.
 

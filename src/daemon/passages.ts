@@ -1,6 +1,6 @@
 import type * as sqlite from "node:sqlite";
 import type { SearchQuery } from "../hooks/lib/memory.ts";
-import { fuse, ftsQuery, LIST_DEPTH } from "../hooks/lib/memory-search.ts";
+import { contentTerms, fuse, ftsQuery, LIST_DEPTH } from "../hooks/lib/memory-search.ts";
 
 /** The most characters one passage holds; the embedding model reads 512 tokens. */
 export const PASSAGE_CHARS = 1500;
@@ -148,8 +148,7 @@ function onePerSession<T extends { session_id: string }>(rows: T[]): T[] {
 function keywordList(db: sqlite.DatabaseSync, text: string, since: string): Row[] {
   const list = db.prepare(LISTING);
   // bm25() fails under a window or GROUP BY, so one ranked pass reads rows until it holds LIST_DEPTH sessions.
-  const run = (joiner: " " | " OR "): Row[] => {
-    const match = ftsQuery(text, joiner);
+  const run = (match: string): Row[] => {
     if (match === "") return [];
     const seen = new Set<string>();
     const rows: Row[] = [];
@@ -161,8 +160,8 @@ function keywordList(db: sqlite.DatabaseSync, text: string, since: string): Row[
     }
     return rows;
   };
-  const all = run(" ");
-  return all.length > 0 ? all : run(" OR ");
+  const all = run(ftsQuery(text, " "));
+  return all.length > 0 ? all : run(ftsQuery(contentTerms(text).join(" "), " OR "));
 }
 
 /** The sum of each stored byte times the query's number at its place; NaN reads as the lowest score. */

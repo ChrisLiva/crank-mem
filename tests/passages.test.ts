@@ -100,6 +100,17 @@ function search(
 }
 
 describe("stored passages", () => {
+  test("when no passage holds every term, a common word alone does not list a passage", () => {
+    const root = storeRoot();
+    seedSessionText(root, [
+      { id: "a", text: filler(3000, { 2000: "the walrus" }) },
+      { id: "b", text: filler(3000, { 2000: "the heron" }) },
+    ]);
+
+    expect(search(root, "the walrus zebra").map((h) => h.sessionId)).toEqual(["a"]);
+    expect(search(root, "how is the")).toEqual([]);
+  });
+
   test("each hit's preview is cut from its own passage", () => {
     const root = storeRoot();
     seedSessionText(root, [
