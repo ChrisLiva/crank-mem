@@ -1,6 +1,14 @@
 import * as path from "node:path";
 import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
+import {
+  passageById,
+  searchPassages,
+  type Passage,
+  type PassageHit,
+  type PassageQuery,
+} from "../daemon/passages.ts";
 import { redact } from "../daemon/redact.ts";
+import { readText, sessionTextOn } from "../daemon/text-store.ts";
 import type { Bullet, BulletKind } from "../hooks/lib/bullet-store.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { anchorStates } from "../hooks/lib/code-graph.ts";
@@ -97,7 +105,7 @@ export async function search(args: string[]): Promise<number> {
     return usage();
   if (limit !== undefined && !/^[1-9]\d*$/.test(limit)) return usage();
   const kinds = type === undefined ? null : searchKinds(type);
-  if (type !== undefined && kinds === null) return usage();
+  if (!typeAllowed(type, kinds, file)) return usage();
   const sinceMs = since === undefined ? null : localMidnight(since);
   if (since !== undefined && sinceMs === null) return usage();
   const project = openNearestProject();
@@ -115,6 +123,19 @@ export async function search(args: string[]): Promise<number> {
     stale: flags.stale === true,
     started,
   });
+}
+
+/** The `--type` value that lists session-text passages alone. */
+const TEXT_TYPE = "text";
+
+/** Whether `--type` is absent, a type `searchKinds` knows, or `text` without `--file`. */
+function typeAllowed(
+  type: string | undefined,
+  kinds: SearchKinds | null,
+  file: string | undefined,
+): boolean {
+  if (type === undefined) return true;
+  return type === TEXT_TYPE ? file === undefined : kinds !== null;
 }
 
 /** What a `--type` value selects: the observation type to search (null for all), whether observations and bullets are searched, and the bullet kind (null for all). */
@@ -159,9 +180,10 @@ type SearchRequest = {
 };
 
 /**
- * Run the search on the scope's stores and print the fused hits. `--project` searches the named store
- * alone, so the current store need not open; the current project always gets its usage line, even when
- * the named store will not open.
+ * Run the search on the scope's stores and print the fused hits, then the lines `shownPassages` picks;
+ * `--type text` prints the passage lines alone. `--project` searches the named store alone, so the current
+ * store need not open; the current project always gets its usage line, even when the named store will not
+ * open.
  */
 async function runSearch(current: string, scope: Scope, req: SearchRequest): Promise<number> {
   const { text, sinceMs, stale } = req;
@@ -187,9 +209,14 @@ async function runSearch(current: string, scope: Scope, req: SearchRequest): Pro
     if ((!embeddable && !modelPresent()) || (embeddable && vector === null)) {
       console.error(KEYWORD_ONLY_NOTE);
     }
-    const { observationType, ...wanted } = req.kinds ?? ALL_KINDS;
-    const query = { text, vector, limit, type: observationType, sinceMs, stale, ...wanted };
-    const hits = await federatedSearch(memory, searched, scope, query);
+    if (type === TEXT_TYPE && !sessionTextOn(searched)) console.error(TEXT_OFF_NOTE);
+    const lines = shownPassages(memory, searched, scope, req, limit, vector);
+    let hits: StoreHit[] = [];
+    if (type !== TEXT_TYPE) {
+      const { observationType, ...wanted } = req.kinds ?? ALL_KINDS;
+      const query = { text, vector, limit, type: observationType, sinceMs, stale, ...wanted };
+      hits = await federatedSearch(memory, searched, scope, query);
+    }
     for (const hit of hits) {
       console.log(
         hit.kind === "bullet"
@@ -197,12 +224,29 @@ async function runSearch(current: string, scope: Scope, req: SearchRequest): Pro
           : hit.name + formatLine(hit.line),
       );
     }
-    recordSearch(current, hits, event(vector === null ? "keyword" : "hybrid"));
+    if (hits.length > 0 && lines.length > 0) console.log();
+    printPassages(lines);
+    recordSearch(current, hits, lines, event(vector === null ? "keyword" : "hybrid"));
     recorded = true;
     return 0;
   });
-  if (!recorded && searched !== current) recordSearch(current, [], event("keyword"));
+  if (!recorded && searched !== current) recordSearch(current, [], [], event("keyword"));
   return status;
+}
+
+/** The passage lines a search prints: up to `limit` for `--type text`, `TEXT_LINES` under a search with no `--type` and no `--file`, none otherwise. */
+function shownPassages(
+  memory: MemoryReader,
+  searched: string,
+  scope: Scope,
+  req: SearchRequest,
+  limit: number,
+  vector: SearchQuery["vector"],
+): PassageLine[] {
+  const only = req.type === TEXT_TYPE;
+  if (!only && (req.type !== undefined || scope.file !== null)) return [];
+  const query = { text: req.text, vector, sinceMs: req.sinceMs, limit: only ? limit : TEXT_LINES };
+  return passageLines(memory, searched, scope.only, query);
 }
 
 /** One store's search hit: `hash` is its dedupe key; a bullet's `handle` is its whole printed prefix. */
@@ -460,13 +504,19 @@ function preferenceHits(query: Omit<StoreQuery, "files" | "related">): StoreHit[
 
 type SearchEvent = Omit<Extract<UsageEvent, { channel: "search" }>, "ids">;
 
-/** One search usage line per store with that store's bare observation ids: the current project's always, each other's when it shows an observation id. */
-function recordSearch(current: string, hits: StoreHit[], event: SearchEvent): void {
+/** One search usage line per store with that store's bare observation ids and, when it showed one, passage ids: the current project's always, each other's when it shows an observation or a passage. */
+function recordSearch(
+  current: string,
+  hits: StoreHit[],
+  lines: PassageLine[],
+  event: SearchEvent,
+): void {
   const shown = hits.filter((hit) => hit.kind === "observation");
-  const roots = new Set([current, ...shown.map((hit) => hit.root)]);
+  const roots = new Set([current, ...shown.map((hit) => hit.root), ...lines.map((l) => l.root)]);
   for (const root of roots) {
     const ids = shown.filter((hit) => hit.root === root).map((hit) => hit.line.id);
-    recordUsage(root, cliActor(), { ...event, ids });
+    const passages = lines.filter((line) => line.root === root).map((line) => line.id);
+    recordUsage(root, cliActor(), { ...event, ids, ...(passages.length > 0 && { passages }) });
   }
 }
 
@@ -486,6 +536,54 @@ export async function queryVector(
   } catch {
     return null;
   }
+}
+
+const PASSAGE_HEADING = "Session text (open one: crank-mem get <id>):";
+
+/** The heading and one `<name>#t<id> <date> <preview>` line per passage; nothing when there is none. */
+function printPassages(lines: PassageLine[]): void {
+  if (lines.length === 0) return;
+  console.log(PASSAGE_HEADING);
+  for (const line of lines) {
+    console.log(`${line.name}#t${line.id} ${localDate(Date.parse(line.endTs))} ${line.preview}`);
+  }
+}
+
+/** How many passage lines a plain search shows. */
+export const TEXT_LINES = 5;
+export type PassageLine = PassageHit & { name: string; root: string };
+
+/** The passages a search shows: the searched project's and its linked projects', best first, one per session. */
+export function passageLines(
+  memory: MemoryReader,
+  current: string,
+  only: Target | null,
+  query: PassageQuery,
+): PassageLine[] {
+  const targets = only
+    ? [only]
+    : [{ name: "", root: current }, ...linkedProjects(memory).filter((l) => l.root !== current)];
+  const lists = targets.map((target) => {
+    const read = readText(target.root, (db) => searchPassages(db, query));
+    return read.status === "open" ? read.value.map((hit) => ({ ...hit, ...target })) : [];
+  });
+  // Each project's lines keep their order; a rank in one project says nothing about a rank in another, so the
+  // next line comes from the project whose next passage has the highest `strength`, the current project on a
+  // tie. `strength` favours the project with more passages.
+  const lines: PassageLine[] = [];
+  const seen = new Set<string>();
+  while (lines.length < query.limit) {
+    const next = lists
+      .filter((list) => list.length > 0)
+      .reduce<PassageLine[] | null>(
+        (best, list) => (best && best[0]!.strength >= list[0]!.strength ? best : list),
+        null,
+      );
+    if (!next) break;
+    const line = next.shift()!;
+    if (!seen.has(line.sessionId) && seen.add(line.sessionId)) lines.push(line);
+  }
+  return lines;
 }
 
 type Handle = NonNullable<ReturnType<typeof parseHandle>>;
@@ -644,17 +742,45 @@ export async function get(args: string[]): Promise<number> {
     blocks.push(...found);
   }
   if (blocks.length === 0) {
-    const bulletsOnly = requested.every((h) => h.kind !== "observation");
-    console.error(`crank-mem: no ${bulletsOnly ? "bullet" : "observation"} found.`);
+    console.error(`crank-mem: no ${notFoundNoun(requested)} found.`);
     return 1;
   }
   console.log(blocks.join("\n\n"));
   return 0;
 }
 
+/** What a get that found nothing names: `passage` when every handle was one, `bullet` when none was an observation, else `observation`. */
+function notFoundNoun(handles: Handle[]): string {
+  if (handles.every((h) => h.kind === "passage")) return "passage";
+  return handles.every((h) => h.kind !== "observation") ? "bullet" : "observation";
+}
+
+const TEXT_OFF_NOTE =
+  "crank-mem: session text is off here; `crank-mem session-text on` shows it again.";
+
+/** The passages `store`'s `t` handles name that its session text holds, by id; the current project's note prints when its text reads off. */
+function readPassages(store: HandleStore, current: string, ids: number[]): Map<number, Passage> {
+  if (ids.length === 0) return new Map();
+  const r = readText(store.root, (db) => ids.map((id) => passageById(db, id)));
+  if (r.status === "off" && store.root === current) console.error(TEXT_OFF_NOTE);
+  const found = r.status === "open" ? r.value.filter((p): p is Passage => p !== null) : [];
+  return new Map(found.map((p) => [p.id, p]));
+}
+
+/** `<name>#t<id> <date> passage <n> of <total> (before …, after …)`, then the text without the blank lines that ended its passage; the parenthesis names only the neighbours there are. */
+function formatPassage(p: Passage, prefix: string): string {
+  const neighbours = [
+    p.before === null ? null : `before ${prefix}${p.before}`,
+    p.after === null ? null : `after ${prefix}${p.after}`,
+  ].filter((n) => n !== null);
+  const near = neighbours.length > 0 ? ` (${neighbours.join(", ")})` : "";
+  const header = `${prefix}${p.id} ${localDate(Date.parse(p.endTs))} passage ${p.position} of ${p.of}${near}`;
+  return `${header}\n${p.text.trimEnd()}`;
+}
+
 /**
  * `store`'s blocks for its handles in the order given, after its usage line, which records observation ids
- * only; null once the current store's note is printed.
+ * and, when it found one, passage ids; null once the current store's note is printed.
  */
 async function getFrom(store: HandleStore, current: string): Promise<string[] | null> {
   if (store.preferences) return getPreferences(store);
@@ -662,7 +788,7 @@ async function getFrom(store: HandleStore, current: string): Promise<string[] | 
     store.handles.filter((h) => h.kind === kind).map((h) => h.id);
   const [observationIds, bulletIds] = [idsOf("observation"), idsOf("bullet")];
   const r =
-    store.handles.length === 0
+    observationIds.length + bulletIds.length === 0
       ? { status: "open" as const, value: { observations: [], bullets: [] } }
       : await readStore(store.root, (memory) => ({
           observations: memory.get(observationIds),
@@ -674,17 +800,21 @@ async function getFrom(store: HandleStore, current: string): Promise<string[] | 
     return null;
   }
   const { observations, bullets } = r.value;
+  const passages = readPassages(store, current, idsOf("passage"));
   recordUsage(store.root, cliActor(), {
     channel: "get",
     requested: observationIds,
     found: observations.map((o) => o.id),
+    ...(passages.size > 0 && { passages: [...passages.keys()] }),
   });
   const observationById = new Map(observations.map((o) => [o.id, o]));
   const bulletById = new Map(bullets.map((b) => [b.id, b]));
   return store.handles.flatMap((h) => {
     const o = h.kind === "observation" ? observationById.get(h.id) : undefined;
     const b = h.kind === "bullet" ? bulletById.get(h.id) : undefined;
+    const p = h.kind === "passage" ? passages.get(h.id) : undefined;
     if (o) return [store.name + formatObservation(o, store.root)];
+    if (p) return [formatPassage(p, `${store.name}#t`)];
     return b ? [formatBullet(b, `${store.name}#b`)] : [];
   });
 }

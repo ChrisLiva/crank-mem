@@ -268,6 +268,8 @@ export function briefFollowThrough(lines: UsageLine[]): BriefResult {
   return result;
 }
 
+const shownCount = (s: Line<"search">) => s.ids.length + (s.passages?.length ?? 0);
+
 /** Searches grouped by normalized query, most run first. */
 function topQueries(searches: Line<"search">[]): UsageMetrics["topQueries"] {
   const groups = new Map<string, Line<"search">[]>();
@@ -282,11 +284,11 @@ function topQueries(searches: Line<"search">[]): UsageMetrics["topQueries"] {
       query,
       count: runs.length,
       lastMs: runs[runs.length - 1]!.ts,
-      meanResults: runs.reduce((n, r) => n + r.ids.length, 0) / runs.length,
+      meanResults: runs.reduce((n, r) => n + shownCount(r), 0) / runs.length,
       runs: runs
         .slice(-RUNS)
         .reverse()
-        .map((r) => ({ ts: r.ts, ids: r.ids })),
+        .map((r) => ({ ts: r.ts, ids: r.ids, passages: r.passages ?? [] })),
     }))
     .sort((a, b) => b.count - a.count || b.lastMs - a.lastMs)
     .slice(0, TOP);
@@ -330,7 +332,7 @@ export function usageMetrics(events: UsageLine[], opts: MetricsOptions): UsageMe
   return {
     perDay,
     searches: searches.length,
-    zeroResultShare: share(searches.filter((s) => s.ids.length === 0).length, searches.length),
+    zeroResultShare: share(searches.filter((s) => shownCount(s) === 0).length, searches.length),
     keywordShare: share(searches.filter((s) => s.mode === "keyword").length, searches.length),
     followThrough: followed,
     recallReach: recallReach(lines),

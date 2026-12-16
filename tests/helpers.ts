@@ -13,6 +13,7 @@ import {
   type DigestInput,
   type Memory,
   type NewObservation,
+  type OwnSession,
   type ProjectRef,
   type Position,
 } from "../src/hooks/lib/memory.ts";
@@ -27,6 +28,7 @@ import { DAEMON_FILE, type DaemonState, type SpoolEntry } from "../src/hooks/lib
 import { registerProject } from "../src/hooks/lib/registry.ts";
 import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import { EMBED_MODEL } from "../src/daemon/embedder.ts";
+import { openTextForWrite, type WithSessions } from "../src/daemon/text-store.ts";
 import { cliVersion } from "../src/cli/version.ts";
 
 export const REPO_ROOT = path.resolve(import.meta.dir, "..");
@@ -41,7 +43,7 @@ export const BROKEN_LOCAL_LINE =
 
 /** What session text keeps: the hand-written oracle for `src/cli/session-text.ts` → `KEPT`. */
 export const KEPT =
-  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem session-text off` stops it.";
+  "It keeps your messages and answers, the agents' replies and web research, the prompts they give subagents, the paths of files they read or change and the patterns they search for, and the reports and messages agents send each other. It leaves out shell commands and their output, file contents, MCP tool results and pasted blocks, except where a reply, report or message quotes them. `crank-mem search` shows parts of it to agents, here and in projects that link to this one. `crank-mem session-text off` stops it.";
 
 /** The prose of `tests/fixtures/transcript.jsonl`, and its part through record u19. */
 export const PROSE = fs.readFileSync(
@@ -637,6 +639,95 @@ export function readSessionText(root: string): {
     coverage: queryFile(file, "SELECT * FROM coverage ORDER BY session_id"),
   };
 }
+
+/** Stores each session's text as one back-filled stretch ending at `endTs` (default 2026-01-02T03:04:05.000Z). */
+export function seedSessionText(
+  root: string,
+  sessions: { id: string; text: string; endTs?: string }[],
+): void {
+  const opened = openTextForWrite(root);
+  if (opened.status !== "open") throw new Error(`expected open, got ${opened.status}`);
+  try {
+    for (const { id, text, endTs } of sessions) {
+      const to = { uuid: `end-${id}`, timestamp: endTs ?? "2026-01-02T03:04:05.000Z" };
+      const written = opened.store.keep({ sessionId: id, from: null, to }, text, null);
+      if (written !== "written") throw new Error(`expected written for ${id}, got ${written}`);
+    }
+  } finally {
+    opened.store.close();
+  }
+}
+
+/** A literal copy of the `sessions.db` tables as the release before passages created them, held apart from `src/` so a later step never changes it. */
+const OLD_SESSION_TEXT_DDL = `
+CREATE TABLE deltas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  start_uuid TEXT,
+  start_ts TEXT,
+  end_uuid TEXT NOT NULL,
+  end_ts TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('digest','backfill')),
+  digest_id INTEGER,
+  digest_created_at INTEGER,
+  created_at INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  UNIQUE (session_id, end_uuid),
+  CHECK ((start_uuid IS NULL) = (start_ts IS NULL)),
+  CHECK ((source = 'digest') = (digest_id IS NOT NULL)),
+  CHECK ((digest_id IS NULL) = (digest_created_at IS NULL))
+);
+CREATE INDEX deltas_digest ON deltas(digest_id) WHERE digest_id IS NOT NULL;
+CREATE TABLE coverage (
+  session_id TEXT PRIMARY KEY,
+  through_uuid TEXT NOT NULL,
+  through_ts TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('kept','unreachable','skipped','purged')),
+  updated_at INTEGER NOT NULL,
+  ahead_of TEXT
+) WITHOUT ROWID;
+`;
+
+/** A sessions.db as the release before passages wrote it: step 1's tables at user_version 1, one stretch per session. */
+export function plantOldSessionText(root: string, sessions: { id: string; text: string }[]): void {
+  const dir = path.join(root, ".crank");
+  fs.mkdirSync(dir, { recursive: true });
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(path.join(dir, "sessions.db"));
+  try {
+    db.exec("PRAGMA journal_mode=WAL");
+    db.exec(OLD_SESSION_TEXT_DDL);
+    const ts = "2026-01-02T03:04:05.000Z";
+    for (const { id, text } of sessions) {
+      db.prepare(
+        "INSERT INTO deltas (session_id, end_uuid, end_ts, source, created_at, text) VALUES (?, ?, ?, 'backfill', 1, ?)",
+      ).run(id, `end-${id}`, ts, text);
+      db.prepare(
+        "INSERT INTO coverage (session_id, through_uuid, through_ts, outcome, updated_at) VALUES (?, ?, ?, 'kept', 1)",
+      ).run(id, `end-${id}`, ts);
+    }
+    db.exec("PRAGMA user_version = 1");
+  } finally {
+    db.close();
+  }
+}
+
+/** Makes the store's recorded passage size `chars`, as a file cut by a build with another size holds. */
+export function plantPassageSize(root: string, chars: number): void {
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const db = new mod.DatabaseSync(path.join(root, ".crank", "sessions.db"), { timeout: 2_000 });
+  try {
+    db.prepare("UPDATE passage_cut SET chars = ?").run(chars);
+  } finally {
+    db.close();
+  }
+}
+
+/** Stands in for `memory.db`'s lock: runs the function over `sessions` with nothing held. */
+export const held =
+  (sessions: OwnSession[]): WithSessions =>
+  (fn) =>
+    fn(sessions);
 
 /** The bytes of `sessions.db`, its `-wal` and its `-shm`, whichever exist, concatenated. */
 export function sessionTextBytes(root: string): Buffer {

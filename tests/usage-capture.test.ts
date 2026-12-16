@@ -18,6 +18,7 @@ import {
   seedBullets,
   seedMemory,
   seedPreferences,
+  seedSessionText,
   tempDir,
 } from "./helpers.ts";
 import { RECALL_BULLET } from "../src/hooks/lib/injection.ts";
@@ -40,6 +41,7 @@ import {
   TRANSCRIPT,
   usageLines,
 } from "./fixtures/usage-lines.ts";
+import { workspace } from "./workspace.ts";
 
 afterEach(cleanup);
 
@@ -516,6 +518,25 @@ describe("usage capture: the search, timeline and get lines", () => {
     expect(usageLines(root)).toEqual([expect.objectContaining({ channel: "search", ids: [1] })]);
   }, 30_000);
 
+  test("a search that shows passages records their ids in each store that held one", () => {
+    const ws = workspace();
+    seedMemory(ws.H, [], { links: ["storefront", "payments-api"] });
+    seedSessionText(ws.H, [
+      { id: "a", text: "[USER]\nsprocket one" },
+      { id: "b", text: "[USER]\nsprocket two" },
+    ]);
+    seedSessionText(ws.storefront, [{ id: "c", text: "[USER]\nsprocket three" }]);
+    seedSessionText(ws.payments, [{ id: "d", text: "[USER]\nunrelated words" }]);
+    const run = claudeCli(ws.H, ["search", "--type", "text", "sprocket"], { CRANK_HOME: ws.home });
+    expect(run.status).toBe(0);
+    const [home] = usageLines(ws.H);
+    const [front] = usageLines(ws.storefront);
+    expect(home).toMatchObject({ channel: "search", type: "text", ids: [] });
+    expect([...home!.passages].sort()).toEqual([1, 2]);
+    expect(front).toMatchObject({ channel: "search", ids: [], passages: [1] });
+    expect(lineCount(ws.payments)).toBe(0);
+  }, 30_000);
+
   test("a search records its shell's actor, and writes no line before its store opens", () => {
     const root = makeCrankProject();
     seedMemory(root, [{ title: "Beta note" }]);
@@ -550,6 +571,24 @@ describe("usage capture: the search, timeline and get lines", () => {
     expect(both).toMatchObject({ channel: "get", requested: [first], found: [first] });
     expect(onlyBullet).toMatchObject({ channel: "get", requested: [], found: [] });
   });
+
+  test("a get of a passage records its id beside the observation ids", () => {
+    const root = makeCrankProject();
+    const [first] = seedMemory(root, [{ title: "Gamma" }]);
+    seedSessionText(root, [{ id: "s1", text: "[USER]\nsprocket" }]);
+    expect(claudeCli(root, ["get", "t1", String(first), "t9"]).status).toBe(0);
+    expect(claudeCli(root, ["get", String(first)]).status).toBe(0);
+    expect(claudeCli(root, ["get", "t9", String(first)]).status).toBe(0);
+    const [withPassage, without, missed] = usageLines(root);
+    expect(withPassage).toMatchObject({
+      channel: "get",
+      requested: [first],
+      found: [first],
+      passages: [1],
+    });
+    expect(without).not.toHaveProperty("passages");
+    expect(missed).not.toHaveProperty("passages");
+  }, 30_000);
 
   test("timeline and get record their anchor or ids and what they printed", () => {
     const root = makeCrankProject();

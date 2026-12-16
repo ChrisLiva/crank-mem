@@ -639,17 +639,20 @@ export function formatBulletLine(bullet: Bullet, handle: string): string {
   return `${handle} ${localDate(bullet.createdAtMs)} ${BULLET_TYPES[bullet.kind]} ${bullet.text}`;
 }
 
-const HANDLE = /^(?:(?<project>[A-Za-z0-9._-]+)?#)?(?<kind>[bu])?(?<id>\d+)$/;
+const HANDLE = /^(?:(?<project>[A-Za-z0-9._-]+)?#)?(?<kind>[but])?(?<id>\d+)$/;
 
-const HANDLE_KINDS = { b: "bullet", u: "preference" } as const;
+const HANDLE_KINDS = { b: "bullet", u: "preference", t: "passage" } as const;
 
 /**
  * The one parser of a row handle: `209` and `#209` name the current project (`""`), `<name>#209` names `<name>`;
- * a `b` before the id makes a bullet handle and a `u` a user-preference handle, which names no project; else null.
+ * a `b` before the id makes a bullet handle, a `t` a session-text passage handle and a `u` a user-preference
+ * handle, which names no project; else null.
  */
-export function parseHandle(
-  text: string,
-): { project: string; id: number; kind: "observation" | "bullet" | "preference" } | null {
+export function parseHandle(text: string): {
+  project: string;
+  id: number;
+  kind: "observation" | "bullet" | "preference" | "passage";
+} | null {
   const m = HANDLE.exec(text);
   if (!m?.groups) return null;
   const { project = "", kind, id } = m.groups;
@@ -657,7 +660,7 @@ export function parseHandle(
   return {
     project,
     id: Number(id),
-    kind: kind === undefined ? "observation" : HANDLE_KINDS[kind as "b" | "u"],
+    kind: kind === undefined ? "observation" : HANDLE_KINDS[kind as keyof typeof HANDLE_KINDS],
   };
 }
 

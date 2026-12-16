@@ -286,7 +286,8 @@ export type UsageMetrics = {
     count: number;
     lastMs: number;
     meanResults: number;
-    runs: { ts: number; ids: number[] }[];
+    /** `passages` holds the session-text passage ids the run showed. */
+    runs: { ts: number; ids: number[]; passages: number[] }[];
   }[];
   surfaced: { id: number; count: number; title: string }[];
   neverSurfacedShare: number | null;

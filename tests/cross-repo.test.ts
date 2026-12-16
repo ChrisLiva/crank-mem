@@ -39,6 +39,7 @@ import {
   seedBullets,
   seedMemory,
   seedPreferences,
+  seedSessionText,
   setMtime,
   stopDigests,
   userRecord,
@@ -1492,6 +1493,27 @@ describe("cross-repo memory", () => {
     expect(plain.status).toBe(0);
     expect(plain.stdout).not.toContain(title);
     expect(search(["--project", "payments-api"]).stdout).toContain(title);
+  });
+
+  test("--type text reads the text of the stores this store links, never of a store that links it, and skips a linked store whose switch is off", () => {
+    const ws = workspace();
+    seedMemory(ws.H, [], { links: ["storefront"] });
+    seedMemory(ws.payments, [], { links: ["H"] });
+    seedSessionText(ws.H, [{ id: "home", text: "[USER]\nzanzibar from home" }]);
+    seedSessionText(ws.storefront, [{ id: "front", text: "[USER]\nzanzibar from storefront" }]);
+    seedSessionText(ws.payments, [{ id: "pay", text: "[USER]\nzanzibar from payments" }]);
+    const search = () =>
+      runCli(ws.H, ["search", "--type", "text", "zanzibar"], sessionless(ws)).stdout;
+
+    const both = search();
+    expect(both).toMatch(/^#t1 \S+ .*home$/m);
+    expect(both).toMatch(/^storefront#t1 \S+ .*storefront$/m);
+    expect(both).not.toContain("payments");
+
+    expect(runCli(ws.storefront, ["session-text", "off"], sessionless(ws)).status).toBe(0);
+    const homeOnly = search();
+    expect(homeOnly).toMatch(/^#t1 \S+ .*home$/m);
+    expect(homeOnly).not.toContain("storefront");
   });
 
   test("stats counts cited paths as the excerpt tags them, with and without the store", () => {

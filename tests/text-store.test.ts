@@ -8,11 +8,10 @@ import {
   openTextForWrite,
   sessionTextOn,
   type TextWriter,
-  type WithSessions,
 } from "../src/daemon/text-store.ts";
-import type { OwnSession, Position } from "../src/hooks/lib/memory.ts";
+import type { Position } from "../src/hooks/lib/memory.ts";
 import { FIXTURE } from "./fake-claude.ts";
-import { cleanup, readSessionText, sessionTextBytes, tempDir } from "./helpers.ts";
+import { cleanup, held, readSessionText, sessionTextBytes, tempDir } from "./helpers.ts";
 
 afterEach(cleanup);
 
@@ -159,12 +158,6 @@ const session = (id: string, nn: number) => ({
 });
 
 const localConfig = (root: string) => path.join(root, ".crank", "config.local.json");
-
-/** Stands in for `memory.db`'s lock: runs the function over `sessions` with nothing held. */
-const held =
-  (sessions: OwnSession[]): WithSessions =>
-  (fn) =>
-    fn(sessions);
 
 describe("turnOn", () => {
   test("marks possibly-behind sessions skipped, then writes the switch on", () => {

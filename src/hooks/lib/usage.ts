@@ -76,10 +76,11 @@ export type UsageEvent =
       stale: boolean;
       mode: "hybrid" | "keyword";
       ids: number[];
+      passages?: number[];
       ms: number;
     }
   | { channel: "timeline"; anchor: number; depth: number; ids: number[] | null }
-  | { channel: "get"; requested: number[]; found: number[] }
+  | { channel: "get"; requested: number[]; found: number[]; passages?: number[] }
   | {
       channel: "outline";
       path: string | null;
@@ -218,7 +219,11 @@ function isUsageLine(line: unknown): line is UsageLine {
     case "session-start":
       return isIds(line.ids);
     case "search":
-      return isIds(line.ids) && typeof line.query === "string";
+      return (
+        isIds(line.ids) &&
+        typeof line.query === "string" &&
+        (line.passages === undefined || isIds(line.passages))
+      );
     case "timeline":
       return line.ids === null || isIds(line.ids);
     case "get":

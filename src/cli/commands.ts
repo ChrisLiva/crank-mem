@@ -41,7 +41,7 @@ export const COMMANDS = {
     bool: ["yes"],
   },
   search: {
-    summary: "Search stored memory by meaning or keyword",
+    summary: "Search stored memory and session text by meaning or keyword",
     usage:
       "Usage: crank-mem search <query> [--limit n] [--type t] [--since YYYY-MM-DD] [--file path] [--project name] [--stale]",
     value: ["limit", "type", "since", "file", "project", "model-host"],
@@ -55,7 +55,7 @@ export const COMMANDS = {
     bool: [],
   },
   get: {
-    summary: "Print stored observations and bullets in full",
+    summary: "Print stored observations, bullets and passages in full",
     usage: "Usage: crank-mem get <id...>",
     value: [],
     bool: [],

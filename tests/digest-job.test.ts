@@ -1239,6 +1239,13 @@ describe("parseHandle", () => {
     for (const bad of ["foo#u3", "bb12", "B12", "#b", "b", "u", "web#b"])
       expect(parseHandle(bad)).toBeNull();
   });
+
+  test("a t names a passage in the current or a named project", () => {
+    expect(parseHandle("t7")).toEqual({ project: "", id: 7, kind: "passage" });
+    expect(parseHandle("#t7")).toEqual({ project: "", id: 7, kind: "passage" });
+    expect(parseHandle("storefront#t7")).toEqual({ project: "storefront", id: 7, kind: "passage" });
+    for (const bad of ["t", "#t", "tt7", "T7", "web#t"]) expect(parseHandle(bad)).toBeNull();
+  });
 });
 
 describe("digestRequest", () => {
