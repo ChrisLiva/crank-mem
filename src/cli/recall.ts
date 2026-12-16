@@ -491,7 +491,7 @@ export async function queryVector(
 }
 
 /** How many passage lines a plain search shows. */
-export const TEXT_LINES = 2;
+export const TEXT_LINES = 5;
 export type PassageLine = PassageHit & { name: string; root: string };
 
 /** The passages a search shows: the searched project's and its linked projects', best first, one per session. */
