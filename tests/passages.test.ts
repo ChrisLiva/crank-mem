@@ -112,6 +112,10 @@ describe("stored passages", () => {
     const hits = search(root, "zanzibar");
 
     expect(hits.map((h) => h.sessionId).sort()).toEqual(["a", "b"]);
+    const alone = storeRoot();
+    seedSessionText(alone, [{ id: "a", text: a }]);
+    // A session's second matching passage adds nothing to its score: the best session scores as a lone one does.
+    expect(hits[0]!.score).toBe(search(alone, "zanzibar")[0]!.score);
     const hitA = hits.find((h) => h.sessionId === "a")!;
     expect(hitA.preview).toMatch(/^[^\n]{1,160}$/);
     expect(hitA.preview).toContain("zanzibar");
