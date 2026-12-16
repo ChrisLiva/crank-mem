@@ -12,10 +12,12 @@ import {
 import { openTextForWrite, readCoverage, readText } from "../src/daemon/text-store.ts";
 import {
   cleanup,
+  held,
   plantOldSessionText,
   plantPassageSize,
   readSessionText,
   seedSessionText,
+  sessionTextBytes,
   tempDir,
 } from "./helpers.ts";
 
@@ -236,5 +238,34 @@ describe("an older session text file", () => {
     const again = search(root, "zanzibar");
     expect(again.map((h) => h.sessionId)).toEqual(["a"]);
     expect(again[0]!.id).toBeGreaterThan(old.value.highest);
+  });
+});
+
+describe("purge", () => {
+  test("purge and compact leave no passage, no index term and none of the text's bytes", () => {
+    const root = storeRoot();
+    seedSessionText(root, [{ id: "s1", text: filler(9500, { 4000: "zyqvantaplex" }) }]);
+    expect(search(root, "zyqvantaplex").map((h) => h.sessionId)).toEqual(["s1"]);
+    expect(sessionTextBytes(root).includes("zyqvanta")).toBe(true);
+
+    const opened = openTextForWrite(root);
+    if (opened.status !== "open") throw new Error(opened.status);
+    try {
+      opened.store.purge(
+        held([
+          {
+            id: "s1",
+            transcriptPath: "/t/s1.jsonl",
+            position: { uuid: "end-s1", timestamp: "2026-01-02T03:04:05.000Z" },
+          },
+        ]),
+      );
+      opened.store.compact();
+    } finally {
+      opened.store.close();
+    }
+
+    expect(search(root, "zyqvantaplex")).toEqual([]);
+    expect(sessionTextBytes(root).includes("zyqvanta")).toBe(false);
   });
 });

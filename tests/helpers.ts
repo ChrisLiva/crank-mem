@@ -13,6 +13,7 @@ import {
   type DigestInput,
   type Memory,
   type NewObservation,
+  type OwnSession,
   type ProjectRef,
   type Position,
 } from "../src/hooks/lib/memory.ts";
@@ -27,7 +28,7 @@ import { DAEMON_FILE, type DaemonState, type SpoolEntry } from "../src/hooks/lib
 import { registerProject } from "../src/hooks/lib/registry.ts";
 import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import { EMBED_MODEL } from "../src/daemon/embedder.ts";
-import { openTextForWrite } from "../src/daemon/text-store.ts";
+import { openTextForWrite, type WithSessions } from "../src/daemon/text-store.ts";
 import { cliVersion } from "../src/cli/version.ts";
 
 export const REPO_ROOT = path.resolve(import.meta.dir, "..");
@@ -721,6 +722,12 @@ export function plantPassageSize(root: string, chars: number): void {
     db.close();
   }
 }
+
+/** Stands in for `memory.db`'s lock: runs the function over `sessions` with nothing held. */
+export const held =
+  (sessions: OwnSession[]): WithSessions =>
+  (fn) =>
+    fn(sessions);
 
 /** The bytes of `sessions.db`, its `-wal` and its `-shm`, whichever exist, concatenated. */
 export function sessionTextBytes(root: string): Buffer {
