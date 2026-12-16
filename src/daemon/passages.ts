@@ -98,7 +98,6 @@ export function cutIsCurrent(db: sqlite.DatabaseSync): boolean {
 }
 
 const PREVIEW_CHARS = 160;
-const PASSAGE_ROWS = 200;
 
 export type PassageQuery = {
   text: string;
@@ -130,7 +129,7 @@ SELECT p.id AS id, d.session_id AS session_id, d.end_ts AS end_ts,
        snippet(passages_fts, 0, '', '', '…', 24) AS preview, -bm25(passages_fts) AS strength
 FROM passages_fts JOIN passages p ON p.id = passages_fts.rowid JOIN deltas d ON d.id = p.delta_id
 WHERE passages_fts MATCH ? AND d.end_ts >= ?
-ORDER BY bm25(passages_fts), d.end_ts DESC, p.id DESC LIMIT ? OFFSET ?`;
+ORDER BY bm25(passages_fts), d.end_ts DESC, p.id DESC`;
 
 const VECTORS = `
 SELECT p.id AS id, d.session_id AS session_id, d.end_ts AS end_ts, v.vector AS vector
@@ -149,19 +148,19 @@ function onePerSession<T extends { session_id: string }>(rows: T[]): T[] {
 
 function keywordList(db: sqlite.DatabaseSync, text: string, since: string): Row[] {
   const list = db.prepare(LISTING);
-  // bm25() and snippet() fail under a window or GROUP BY, so the listing pages until it holds LIST_DEPTH sessions.
+  // bm25() and snippet() fail under a window or GROUP BY, so one ranked pass reads rows until it holds LIST_DEPTH sessions.
   const run = (joiner: " " | " OR "): Row[] => {
     const match = ftsQuery(text, joiner);
     if (match === "") return [];
+    const seen = new Set<string>();
     const rows: Row[] = [];
-    for (let offset = 0; ; offset += PASSAGE_ROWS) {
-      const page = list.all(match, since, PASSAGE_ROWS, offset) as Row[];
-      rows.push(...page);
-      const sessions = onePerSession(rows);
-      if (page.length < PASSAGE_ROWS || sessions.length >= LIST_DEPTH) {
-        return sessions.slice(0, LIST_DEPTH);
-      }
+    for (const row of list.iterate(match, since) as Iterable<Row>) {
+      if (seen.has(row.session_id)) continue;
+      seen.add(row.session_id);
+      rows.push(row);
+      if (rows.length >= LIST_DEPTH) break;
     }
+    return rows;
   };
   const all = run(" ");
   return all.length > 0 ? all : run(" OR ");
