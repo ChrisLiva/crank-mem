@@ -180,10 +180,10 @@ type SearchRequest = {
 };
 
 /**
- * Run the search on the scope's stores and print the fused hits, then the passage lines of a search with
- * no `--type` and no `--file`. `--project` searches the named store
- * alone, so the current store need not open; the current project always gets its usage line, even when
- * the named store will not open.
+ * Run the search on the scope's stores and print the fused hits, then the lines `shownPassages` picks;
+ * `--type text` prints the passage lines alone. `--project` searches the named store alone, so the current
+ * store need not open; the current project always gets its usage line, even when the named store will not
+ * open.
  */
 async function runSearch(current: string, scope: Scope, req: SearchRequest): Promise<number> {
   const { text, sinceMs, stale } = req;

@@ -14,7 +14,7 @@ import { readCodeDb } from "../src/hooks/lib/code-db.ts";
 import { readStore, type MemoryReader } from "../src/hooks/lib/memory.ts";
 import { PUSH_KINDS, type PushKind } from "../src/hooks/lib/push-select.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
-import { evalFlags, quantile } from "./eval/runner.ts";
+import { evalFlags, mean, quantile } from "./eval/runner.ts";
 import { readAgents, type Ev } from "./replay/sessions.ts";
 import { openedIds, Replay, type Counts, type Trial } from "./replay/simulate.ts";
 
@@ -116,8 +116,6 @@ function baselineDraws(t: Trial, pools: Pools, baseline: Baseline): (number | st
   return Array.from({ length: DRAWS }, () => draw(pool, n, next));
 }
 
-const mean = (values: number[]) =>
-  values.length === 0 ? 0 : values.reduce((a, b) => a + b, 0) / values.length;
 const f2 = (n: number) => n.toFixed(2);
 const lift = (hit: number, base: number) =>
   base === 0 ? (hit === 0 ? "-" : "inf") : f2(hit / base);

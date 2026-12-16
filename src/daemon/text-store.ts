@@ -27,9 +27,10 @@ import {
 import { placeOf } from "./transcript.ts";
 
 // A project's session text: `<storeDir>/sessions.db`, the prose of each digested stretch of a session in
-// `deltas` and, in `coverage`, how far each session is accounted for. Every move of a session's coverage is a
-// compare-and-set against the position the writer started from, or runs under the write lock that `on` and
-// `purge` hold, so two writers never both move coverage from one position and coverage never skips a gap.
+// `deltas` and, in `coverage`, how far each session is accounted for; each stretch is also cut into passages
+// (`passages.ts`), written in the same transaction. Every move of a session's coverage is a compare-and-set
+// against the position the writer started from, or runs under the write lock that `on` and `purge` hold, so
+// two writers never both move coverage from one position and coverage never skips a gap.
 
 export const SESSION_TEXT_FILE = "sessions.db";
 /** How long a write waits on another process holding `sessions.db`. */
@@ -108,9 +109,9 @@ export type TextWriter = {
   mark(stretch: Stretch, outcome: "unreachable" | "skipped"): Written;
   /** Records that coverage stands past the stretch's end, under the same switch read and compare-and-set. */
   markAhead(stretch: Stretch): Written;
-  /** Passages with no vector for `model`, oldest first; none while the switch is off. */
+  /** `unembeddedPassages`; none while the switch is off. */
   unembedded(model: string, limit: number): { id: number; text: string }[];
-  /** Stores each passage's vector; a passage that no longer exists is skipped, and nothing is stored while the switch is off. */
+  /** `putPassageVectors`; nothing is stored while the switch is off. */
   putVectors(model: string, rows: { id: number; vector: Float32Array }[]): void;
   /** Writes the switch off inside a write transaction, so a write that holds the lock finishes first and none starts after. */
   turnOff(): void;
@@ -144,9 +145,9 @@ export function failedOpen(err: unknown): "busy" | "damaged" | "unreadable" {
 
 /**
  * The project's `sessions.db` opened to write, created first; the caller closes it. A store at the current
- * version opens with no write transaction, unless its recorded passage size is not `PASSAGE_CHARS`, which it
- * re-cuts in one, so a store another process is writing still opens; `busy` means another process held the
- * lock for `busyMs`, and nothing is deleted.
+ * version and passage size opens with no write transaction, so a store another process is writing still
+ * opens; one cut at another size than `PASSAGE_CHARS` is re-cut in one. `busy` means another process held
+ * the lock for `busyMs`, and nothing is deleted.
  */
 export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
@@ -321,8 +322,12 @@ function coverageOf(db: sqlite.DatabaseSync): Map<string, Covered> {
   );
 }
 
-/** Every session's coverage in the project's `sessions.db`; "missing" when the file is absent or holds no tables yet. */
-export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
+/** `fn`'s answer over the project's `sessions.db`: "missing" when the file is absent or holds no tables yet, "older" below `minVersion`. */
+function readAt<T>(
+  root: string,
+  fn: (db: sqlite.DatabaseSync) => T,
+  minVersion: number,
+): StoreRead<T> {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
   if (!mod) return { status: "unreadable" };
   let db: sqlite.DatabaseSync | null = null;
@@ -331,28 +336,7 @@ export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
     if (db === null) return { status: "missing" };
     const v = userVersion(db);
     if (v === 0) return { status: "missing" };
-    if (v > SCHEMA_VERSION) return { status: "newer" };
-    return { status: "open", value: coverageOf(db) };
-  } catch (err) {
-    return db === null ? { status: "unreadable" } : unreadableOr(err);
-  } finally {
-    db?.close();
-  }
-}
-
-export type TextRead<T> = StoreRead<T> | { status: "off" };
-
-/** `fn`'s answer over the project's session text; "off" while the switch is off, "older" until a write open has cut it. */
-export function readText<T>(root: string, fn: (db: sqlite.DatabaseSync) => T): TextRead<T> {
-  if (!sessionTextOn(root)) return { status: "off" };
-  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
-  if (!mod) return { status: "unreadable" };
-  let db: sqlite.DatabaseSync | null = null;
-  try {
-    db = openForRead(mod, sessionTextPath(root));
-    const v = db === null ? 0 : userVersion(db);
-    if (db === null || v === 0) return { status: "missing" };
-    if (v < SCHEMA_VERSION) return { status: "older" };
+    if (v < minVersion) return { status: "older" };
     if (v > SCHEMA_VERSION) return { status: "newer" };
     return { status: "open", value: fn(db) };
   } catch (err) {
@@ -360,6 +344,19 @@ export function readText<T>(root: string, fn: (db: sqlite.DatabaseSync) => T): T
   } finally {
     db?.close();
   }
+}
+
+/** Every session's coverage in the project's `sessions.db`, from a file at any version this code knows. */
+export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
+  return readAt(root, coverageOf, 1);
+}
+
+export type TextRead<T> = StoreRead<T> | { status: "off" };
+
+/** `fn`'s answer over the project's session text; "off" while the switch is off, "older" until a write open has cut it. */
+export function readText<T>(root: string, fn: (db: sqlite.DatabaseSync) => T): TextRead<T> {
+  if (!sessionTextOn(root)) return { status: "off" };
+  return readAt(root, fn, SCHEMA_VERSION);
 }
 
 /** True when coverage may move to the stretch's end: there is none yet, or the transcript does not put the end before it; a transcript that cannot be read or lacks the end counts as behind. */

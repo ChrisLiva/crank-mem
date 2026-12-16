@@ -268,7 +268,6 @@ export function briefFollowThrough(lines: UsageLine[]): BriefResult {
   return result;
 }
 
-/** How many observations and passages a search showed. */
 const shownCount = (s: Line<"search">) => s.ids.length + (s.passages?.length ?? 0);
 
 /** Searches grouped by normalized query, most run first. */
