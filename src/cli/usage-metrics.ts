@@ -330,7 +330,10 @@ export function usageMetrics(events: UsageLine[], opts: MetricsOptions): UsageMe
   return {
     perDay,
     searches: searches.length,
-    zeroResultShare: share(searches.filter((s) => s.ids.length === 0).length, searches.length),
+    zeroResultShare: share(
+      searches.filter((s) => s.ids.length === 0 && !s.passages?.length).length,
+      searches.length,
+    ),
     keywordShare: share(searches.filter((s) => s.mode === "keyword").length, searches.length),
     followThrough: followed,
     recallReach: recallReach(lines),

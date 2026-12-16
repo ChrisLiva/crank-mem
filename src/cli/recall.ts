@@ -8,7 +8,7 @@ import {
   type PassageQuery,
 } from "../daemon/passages.ts";
 import { redact } from "../daemon/redact.ts";
-import { readText } from "../daemon/text-store.ts";
+import { readText, sessionTextOn } from "../daemon/text-store.ts";
 import type { Bullet, BulletKind } from "../hooks/lib/bullet-store.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { anchorStates } from "../hooks/lib/code-graph.ts";
@@ -105,7 +105,7 @@ export async function search(args: string[]): Promise<number> {
     return usage();
   if (limit !== undefined && !/^[1-9]\d*$/.test(limit)) return usage();
   const kinds = type === undefined ? null : searchKinds(type);
-  if (type !== undefined && kinds === null) return usage();
+  if (!typeAllowed(type, kinds, file)) return usage();
   const sinceMs = since === undefined ? null : localMidnight(since);
   if (since !== undefined && sinceMs === null) return usage();
   const project = openNearestProject();
@@ -123,6 +123,19 @@ export async function search(args: string[]): Promise<number> {
     stale: flags.stale === true,
     started,
   });
+}
+
+/** The `--type` value that lists session-text passages alone. */
+const TEXT_TYPE = "text";
+
+/** Whether `--type` is absent, a type `searchKinds` knows, or `text` without `--file`. */
+function typeAllowed(
+  type: string | undefined,
+  kinds: SearchKinds | null,
+  file: string | undefined,
+): boolean {
+  if (type === undefined) return true;
+  return type === TEXT_TYPE ? file === undefined : kinds !== null;
 }
 
 /** What a `--type` value selects: the observation type to search (null for all), whether observations and bullets are searched, and the bullet kind (null for all). */
@@ -195,9 +208,16 @@ async function runSearch(current: string, scope: Scope, req: SearchRequest): Pro
     if ((!embeddable && !modelPresent()) || (embeddable && vector === null)) {
       console.error(KEYWORD_ONLY_NOTE);
     }
-    const { observationType, ...wanted } = req.kinds ?? ALL_KINDS;
-    const query = { text, vector, limit, type: observationType, sinceMs, stale, ...wanted };
-    const hits = await federatedSearch(memory, searched, scope, query);
+    let hits: StoreHit[] = [];
+    let lines: PassageLine[] = [];
+    if (type === TEXT_TYPE) {
+      if (!sessionTextOn(searched)) console.error(TEXT_OFF_NOTE);
+      lines = passageLines(memory, searched, scope.only, { text, vector, sinceMs, limit });
+    } else {
+      const { observationType, ...wanted } = req.kinds ?? ALL_KINDS;
+      const query = { text, vector, limit, type: observationType, sinceMs, stale, ...wanted };
+      hits = await federatedSearch(memory, searched, scope, query);
+    }
     for (const hit of hits) {
       console.log(
         hit.kind === "bullet"
@@ -205,11 +225,12 @@ async function runSearch(current: string, scope: Scope, req: SearchRequest): Pro
           : hit.name + formatLine(hit.line),
       );
     }
-    recordSearch(current, hits, event(vector === null ? "keyword" : "hybrid"));
+    printPassages(lines);
+    recordSearch(current, hits, lines, event(vector === null ? "keyword" : "hybrid"));
     recorded = true;
     return 0;
   });
-  if (!recorded && searched !== current) recordSearch(current, [], event("keyword"));
+  if (!recorded && searched !== current) recordSearch(current, [], [], event("keyword"));
   return status;
 }
 
@@ -468,13 +489,19 @@ function preferenceHits(query: Omit<StoreQuery, "files" | "related">): StoreHit[
 
 type SearchEvent = Omit<Extract<UsageEvent, { channel: "search" }>, "ids">;
 
-/** One search usage line per store with that store's bare observation ids: the current project's always, each other's when it shows an observation id. */
-function recordSearch(current: string, hits: StoreHit[], event: SearchEvent): void {
+/** One search usage line per store with that store's bare observation ids and, when it showed one, passage ids: the current project's always, each other's when it shows an observation or a passage. */
+function recordSearch(
+  current: string,
+  hits: StoreHit[],
+  lines: PassageLine[],
+  event: SearchEvent,
+): void {
   const shown = hits.filter((hit) => hit.kind === "observation");
-  const roots = new Set([current, ...shown.map((hit) => hit.root)]);
+  const roots = new Set([current, ...shown.map((hit) => hit.root), ...lines.map((l) => l.root)]);
   for (const root of roots) {
     const ids = shown.filter((hit) => hit.root === root).map((hit) => hit.line.id);
-    recordUsage(root, cliActor(), { ...event, ids });
+    const passages = lines.filter((line) => line.root === root).map((line) => line.id);
+    recordUsage(root, cliActor(), { ...event, ids, ...(passages.length > 0 && { passages }) });
   }
 }
 
@@ -493,6 +520,17 @@ export async function queryVector(
     return { model: EMBED_MODEL, values: values! };
   } catch {
     return null;
+  }
+}
+
+const PASSAGE_HEADING = "Session text (open one: crank-mem get <id>):";
+
+/** The heading and one `<name>#t<id> <date> <preview>` line per passage; nothing when there is none. */
+function printPassages(lines: PassageLine[]): void {
+  if (lines.length === 0) return;
+  console.log(PASSAGE_HEADING);
+  for (const line of lines) {
+    console.log(`${line.name}#t${line.id} ${localDate(Date.parse(line.endTs))} ${line.preview}`);
   }
 }
 

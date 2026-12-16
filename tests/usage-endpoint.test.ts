@@ -212,6 +212,7 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
       { channel: "file-history", shown: [], empty: [] },
       { channel: "session-start", ids: [true] },
       { channel: "search", query: "q", ids: [[1]] },
+      { channel: "search", query: "q", ids: [], passages: ["1"] },
       { channel: "timeline", anchor: hit, ids: ["1"] },
       { channel: "get", requested: [hit], found: [{}] },
       { channel: "file-history", shown: [{ ids: [null] }], empty: [] },

@@ -41,6 +41,7 @@ import {
   TRANSCRIPT,
   usageLines,
 } from "./fixtures/usage-lines.ts";
+import { workspace } from "./workspace.ts";
 
 afterEach(cleanup);
 
@@ -515,6 +516,25 @@ describe("usage capture: the search, timeline and get lines", () => {
     expect(printedIds(run.stdout)).toEqual([1]);
     expect(run.stdout).toStartWith("#b1 ");
     expect(usageLines(root)).toEqual([expect.objectContaining({ channel: "search", ids: [1] })]);
+  }, 30_000);
+
+  test("a search that shows passages records their ids in each store that held one", () => {
+    const ws = workspace();
+    seedMemory(ws.H, [], { links: ["storefront", "payments-api"] });
+    seedSessionText(ws.H, [
+      { id: "a", text: "[USER]\nsprocket one" },
+      { id: "b", text: "[USER]\nsprocket two" },
+    ]);
+    seedSessionText(ws.storefront, [{ id: "c", text: "[USER]\nsprocket three" }]);
+    seedSessionText(ws.payments, [{ id: "d", text: "[USER]\nunrelated words" }]);
+    const run = claudeCli(ws.H, ["search", "--type", "text", "sprocket"], { CRANK_HOME: ws.home });
+    expect(run.status).toBe(0);
+    const [home] = usageLines(ws.H);
+    const [front] = usageLines(ws.storefront);
+    expect(home).toMatchObject({ channel: "search", type: "text", ids: [] });
+    expect([...home!.passages].sort()).toEqual([1, 2]);
+    expect(front).toMatchObject({ channel: "search", ids: [], passages: [1] });
+    expect(lineCount(ws.payments)).toBe(0);
   }, 30_000);
 
   test("a search records its shell's actor, and writes no line before its store opens", () => {

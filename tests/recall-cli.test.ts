@@ -697,6 +697,81 @@ describe("get prints passages", () => {
   });
 });
 
+describe("search --type text", () => {
+  const PASSAGE_LINE = /^#t(\d+) (\d{4}-\d{2}-\d{2}) .*quokka/;
+  const HEADING = "Session text (open one: crank-mem get <id>):";
+  /** Two blocks of about 1,000 characters, each of which is one passage and each of which matches. */
+  const long = ["[USER]", "[ASSISTANT]"]
+    .map((role) => `${role}\n${"quokka ledger ".repeat(72).trimEnd()}`)
+    .join("\n\n");
+  const SESSIONS = [
+    { id: "old", text: long, endTs: "2026-01-02T23:30:00.000Z" },
+    { id: "mid", text: "[USER]\nquokka ledger", endTs: "2026-01-10T12:00:00.000Z" },
+    { id: "new", text: "[USER]\nquokka ledger", endTs: "2026-01-20T12:00:00.000Z" },
+  ];
+  const dayIn = (TZ: string, ts: string) =>
+    new Date(ts).toLocaleDateString("en-CA", { timeZone: TZ });
+  const lines = (stdout: string) => stdout.trimEnd().split("\n");
+
+  test("lists one passage per session up to --limit, dated in the local zone, and --since narrows by the conversation's date", () => {
+    const root = initedCopy();
+    seedMemory(root, []);
+    seedSessionText(root, SESSIONS);
+    for (const TZ of ZONES) {
+      const all = runCli(root, ["search", "--type", "text", "quokka"], { TZ });
+      expect(all.status).toBe(0);
+      const [heading, ...rows] = lines(all.stdout);
+      expect(heading).toBe(HEADING);
+      const dates = rows.map((row) => PASSAGE_LINE.exec(row)![2]);
+      expect(dates.sort()).toEqual(SESSIONS.map((s) => dayIn(TZ, s.endTs)).sort());
+
+      const limited = runCli(root, ["search", "--type", "text", "quokka", "--limit", "2"], { TZ });
+      expect(lines(limited.stdout)).toHaveLength(3);
+
+      const recent = runCli(root, ["search", "--type", "text", "quokka", "--since", "2026-01-05"], {
+        TZ,
+      });
+      expect(
+        lines(recent.stdout)
+          .slice(1)
+          .map((row) => PASSAGE_LINE.exec(row)![2])
+          .sort(),
+      ).toEqual([dayIn(TZ, SESSIONS[1]!.endTs), dayIn(TZ, SESSIONS[2]!.endTs)]);
+    }
+    expect(dayIn(ZONES[0]!, SESSIONS[0]!.endTs)).not.toBe(dayIn(ZONES[1]!, SESSIONS[0]!.endTs));
+  });
+
+  test("--type text with --file is a usage error", () => {
+    const root = initedCopy();
+    seedMemory(root, []);
+    seedSessionText(root, SESSIONS);
+    const run = runCli(root, ["search", "--type", "text", "quokka", "--file", "src/a.ts"]);
+    expect(run).toMatchObject({ status: 1, stdout: "" });
+    expect(run.stderr).toContain(SEARCH_USAGE);
+  });
+
+  test("--type text prints nothing where no text matches or the switch is off", () => {
+    const root = initedCopy();
+    seedMemory(root, []);
+    expect(runCli(root, ["search", "--type", "text", "quokka"])).toMatchObject({
+      status: 0,
+      stdout: "",
+    });
+    seedSessionText(root, SESSIONS);
+    expect(runCli(root, ["search", "--type", "text", "zzzunmatched"])).toMatchObject({
+      status: 0,
+      stdout: "",
+    });
+    expect(runCli(root, ["search", "--type", "text", "quokka"]).stdout).toStartWith(HEADING);
+    expect(runCli(root, ["session-text", "off"], PERSON).status).toBe(0);
+    const off = runCli(root, ["search", "--type", "text", "quokka"]);
+    expect(off).toMatchObject({ status: 0, stdout: "" });
+    expect(off.stderr).toContain(
+      "crank-mem: session text is off here; `crank-mem session-text on` shows it again.\n",
+    );
+  });
+});
+
 describe("where the commands run", () => {
   const COMMANDS = [
     ["search", "anchor"],

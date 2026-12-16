@@ -166,6 +166,20 @@ describe("usageMetrics (in-process)", () => {
     );
   });
 
+  test("a search that showed only passages is not a zero-result search", () => {
+    const T = NOW - D;
+    const body = metricsOf(
+      [
+        { ...searchLine(T, "claude", "s1", "found a passage", []), passages: [3] },
+        searchLine(T + 1_000, "claude", "s1", "found nothing", []),
+        searchLine(T + 2_000, "claude", "s1", "found an observation", [1]),
+      ],
+      7,
+    );
+    expect(body.searches).toBe(3);
+    expect(body.zeroResultShare).toBeCloseTo(1 / 3);
+  });
+
   test("recall reach counts Claude sessions with a session start that ran search, timeline or get", () => {
     const T = NOW - D;
     const at = (i: number) => T + i * 1_000;
