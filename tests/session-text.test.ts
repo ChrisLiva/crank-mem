@@ -1034,7 +1034,9 @@ describe("upgrade", () => {
     expect(runCli(root, ["upgrade"], PERSON).status).toBe(0);
 
     const read = readText(root, (db) =>
-      searchPassages(db, { text: "zanzibar", sinceMs: null, limit: 5 }).map((hit) => hit.sessionId),
+      searchPassages(db, { text: "zanzibar", vector: null, sinceMs: null, limit: 5 }).map(
+        (hit) => hit.sessionId,
+      ),
     );
     expect(read).toEqual({ status: "open", value: ["a"] });
   });

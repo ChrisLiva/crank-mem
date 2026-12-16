@@ -1,5 +1,6 @@
 import type * as sqlite from "node:sqlite";
-import { fuse, ftsQuery } from "../hooks/lib/memory-search.ts";
+import type { SearchQuery } from "../hooks/lib/memory.ts";
+import { fuse, ftsQuery, LIST_DEPTH } from "../hooks/lib/memory-search.ts";
 
 /** The most characters one passage holds; the embedding model reads 512 tokens. */
 export const PASSAGE_CHARS = 1500;
@@ -99,7 +100,12 @@ export function cutIsCurrent(db: sqlite.DatabaseSync): boolean {
 const PREVIEW_CHARS = 160;
 const PASSAGE_ROWS = 200;
 
-export type PassageQuery = { text: string; sinceMs: number | null; limit: number };
+export type PassageQuery = {
+  text: string;
+  vector: SearchQuery["vector"];
+  sinceMs: number | null;
+  limit: number;
+};
 export type PassageHit = {
   id: number;
   sessionId: string;
@@ -108,7 +114,8 @@ export type PassageHit = {
   preview: string;
 };
 
-type Row = { id: number; session_id: string; end_ts: string; preview: string };
+/** A passage standing for its session; `preview` is null for one only the vector list found. */
+type Row = { id: number; session_id: string; end_ts: string; preview: string | null };
 
 const LISTING = `
 SELECT p.id AS id, d.session_id AS session_id, d.end_ts AS end_ts,
@@ -117,30 +124,116 @@ FROM passages_fts JOIN passages p ON p.id = passages_fts.rowid JOIN deltas d ON 
 WHERE passages_fts MATCH ? AND d.end_ts >= ?
 ORDER BY bm25(passages_fts), d.end_ts DESC, p.id DESC LIMIT ?`;
 
-/** The best passage of each session that matches, best session first, at most `limit`. */
-export function searchPassages(db: sqlite.DatabaseSync, query: PassageQuery): PassageHit[] {
-  const since = query.sinceMs === null ? "" : new Date(query.sinceMs).toISOString();
+const VECTORS = `
+SELECT p.id AS id, d.session_id AS session_id, d.end_ts AS end_ts, v.vector AS vector
+FROM passage_vectors v JOIN passages p ON p.id = v.passage_id JOIN deltas d ON d.id = p.delta_id
+WHERE v.model = ? AND d.end_ts >= ?`;
+
+/** The first row of each session, in order. */
+function onePerSession<T extends { session_id: string }>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    if (seen.has(row.session_id)) return false;
+    seen.add(row.session_id);
+    return true;
+  });
+}
+
+function keywordList(db: sqlite.DatabaseSync, text: string, since: string): Row[] {
   const list = db.prepare(LISTING);
   const run = (joiner: " " | " OR ") => {
-    const match = ftsQuery(query.text, joiner);
+    const match = ftsQuery(text, joiner);
     return match === "" ? [] : (list.all(match, since, PASSAGE_ROWS) as Row[]);
   };
   const all = run(" ");
-  const found = all.length > 0 ? all : run(" OR ");
+  return onePerSession(all.length > 0 ? all : run(" OR "));
+}
+
+/** The sum of each stored byte times the query's number at its place; NaN reads as the lowest score. */
+function byteDot(bytes: Uint8Array, values: Float32Array): number {
+  const stored = new Int8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let sum = 0;
+  for (let i = 0; i < Math.min(stored.length, values.length); i++) sum += stored[i]! * values[i]!;
+  return Number.isNaN(sum) ? -Infinity : sum;
+}
+
+function newestFirst(a: { end_ts: string; id: number }, b: { end_ts: string; id: number }): number {
+  if (a.end_ts !== b.end_ts) return a.end_ts < b.end_ts ? 1 : -1;
+  return b.id - a.id;
+}
+
+function vectorList(db: sqlite.DatabaseSync, vector: SearchQuery["vector"], since: string): Row[] {
+  if (vector === null) return [];
+  const rows = db.prepare(VECTORS).all(vector.model, since) as (Row & { vector: Uint8Array })[];
+  const scored = rows
+    .map((row) => ({ ...row, preview: null, score: byteDot(row.vector, vector.values) }))
+    .sort((a, b) => b.score - a.score || newestFirst(a, b));
+  return onePerSession(scored).slice(0, LIST_DEPTH);
+}
+
+function preview(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, PREVIEW_CHARS);
+}
+
+/** The best passage of each session that matches, best session first, at most `limit`. */
+export function searchPassages(db: sqlite.DatabaseSync, query: PassageQuery): PassageHit[] {
+  const since = query.sinceMs === null ? "" : new Date(query.sinceMs).toISOString();
+  const keyword = keywordList(db, query.text, since);
+  const vector = vectorList(db, query.vector, since);
   const sessions = new Map<string, number>();
-  const rows = found.filter((row) => {
-    if (sessions.has(row.session_id)) return false;
-    sessions.set(row.session_id, sessions.size);
-    return true;
-  });
-  const fused = fuse([{ rows, weight: 1 }], (row) => sessions.get(row.session_id)!);
+  for (const { session_id } of [...keyword, ...vector]) {
+    if (!sessions.has(session_id)) sessions.set(session_id, sessions.size);
+  }
+  const fused = fuse(
+    [
+      { rows: keyword, weight: 1 },
+      { rows: vector, weight: 1 },
+    ],
+    (row) => sessions.get(row.session_id)!,
+  );
+  fused.sort((a, b) => b.score - a.score || newestFirst(a.row, b.row));
+  const start = db.prepare("SELECT text FROM passages WHERE id = ?");
   return fused.slice(0, query.limit).map(({ row, score }) => ({
     id: row.id,
     sessionId: row.session_id,
     endTs: row.end_ts,
     score,
-    preview: row.preview.replace(/\s+/g, " ").trim().slice(0, PREVIEW_CHARS),
+    preview: preview(row.preview ?? (start.get(row.id) as { text: string }).text),
   }));
+}
+
+/** Passages with no vector for `model`, oldest first. */
+export function unembeddedPassages(
+  db: sqlite.DatabaseSync,
+  model: string,
+  limit: number,
+): { id: number; text: string }[] {
+  return db
+    .prepare(
+      `SELECT p.id AS id, p.text AS text FROM passages p
+       WHERE NOT EXISTS (SELECT 1 FROM passage_vectors v WHERE v.passage_id = p.id AND v.model = ?)
+       ORDER BY p.id LIMIT ?`,
+    )
+    .all(model, limit) as { id: number; text: string }[];
+}
+
+/** Stores each vector at one signed byte a number; a passage that no longer exists is skipped. */
+export function putPassageVectors(
+  db: sqlite.DatabaseSync,
+  model: string,
+  rows: { id: number; vector: Float32Array }[],
+): void {
+  const put = db.prepare(
+    `INSERT OR REPLACE INTO passage_vectors (passage_id, model, vector)
+     SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM passages WHERE id = ?)`,
+  );
+  for (const { id, vector } of rows) {
+    const bytes = new Int8Array(vector.length);
+    vector.forEach((x, i) => {
+      bytes[i] = Math.max(-127, Math.min(127, Math.round(x * 127)));
+    });
+    put.run(id, model, new Uint8Array(bytes.buffer), id);
+  }
 }
 
 export type Passage = {

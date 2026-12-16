@@ -8,8 +8,14 @@ import {
   PASSAGE_CHARS,
   searchPassages,
   type PassageHit,
+  type PassageQuery,
 } from "../src/daemon/passages.ts";
-import { openTextForWrite, readCoverage, readText } from "../src/daemon/text-store.ts";
+import {
+  openTextForWrite,
+  readCoverage,
+  readText,
+  type TextWriter,
+} from "../src/daemon/text-store.ts";
 import {
   cleanup,
   held,
@@ -82,8 +88,13 @@ function filler(chars: number, words: Record<number, string> = {}): string {
   );
 }
 
-function search(root: string, text: string, sinceMs: number | null = null): PassageHit[] {
-  const read = readText(root, (db) => searchPassages(db, { text, sinceMs, limit: 10 }));
+function search(
+  root: string,
+  text: string,
+  sinceMs: number | null = null,
+  vector: PassageQuery["vector"] = null,
+): PassageHit[] {
+  const read = readText(root, (db) => searchPassages(db, { text, vector, sinceMs, limit: 10 }));
   if (read.status !== "open") throw new Error(read.status);
   return read.value;
 }
@@ -214,7 +225,12 @@ describe("an older session text file", () => {
     const root = storeRoot();
     seedSessionText(root, [{ id: "a", text: filler(4000, { 2000: "zanzibar" }) }]);
     const old = readText(root, (db) => {
-      const hit = searchPassages(db, { text: "zanzibar", sinceMs: null, limit: 10 })[0]!;
+      const hit = searchPassages(db, {
+        text: "zanzibar",
+        vector: null,
+        sinceMs: null,
+        limit: 10,
+      })[0]!;
       let last = passageById(db, hit.id)!;
       let highest = last.id;
       while (last.after !== null) {
@@ -267,5 +283,129 @@ describe("purge", () => {
 
     expect(search(root, "zyqvantaplex")).toEqual([]);
     expect(sessionTextBytes(root).includes("zyqvanta")).toBe(false);
+  });
+});
+
+const MODEL = "test-model";
+
+/** A 384-number vector that is `value` on `axis` and 0 elsewhere. */
+function axis(at: number, value = 1): Float32Array {
+  const vector = new Float32Array(384);
+  vector[at] = value;
+  return vector;
+}
+
+/** 384 numbers alternating 90/127 and 60/127, which store as the bytes 5A 3C repeated. */
+function patterned(): Float32Array {
+  return Float32Array.from({ length: 384 }, (_, i) => (i % 2 === 0 ? 90 : 60) / 127);
+}
+const PATTERN = Buffer.from([0x5a, 0x3c, 0x5a, 0x3c, 0x5a, 0x3c, 0x5a, 0x3c]);
+
+function withWriter<T>(root: string, fn: (store: TextWriter) => T): T {
+  const opened = openTextForWrite(root);
+  if (opened.status !== "open") throw new Error(opened.status);
+  try {
+    return fn(opened.store);
+  } finally {
+    opened.store.close();
+  }
+}
+
+/** Gives each passage whose text holds a word of `vectors`' keys that key's vector. */
+function embed(root: string, vectors: Record<string, Float32Array>): void {
+  withWriter(root, (store) => {
+    const rows = store.unembedded(MODEL, 100).flatMap(({ id, text }) => {
+      const word = Object.keys(vectors).find((w) => text.includes(w));
+      return word === undefined ? [] : [{ id, vector: vectors[word]! }];
+    });
+    store.putVectors(MODEL, rows);
+  });
+}
+
+const query = (vector: Float32Array) => ({ model: MODEL, values: vector });
+
+describe("passage vectors", () => {
+  test("a passage that shares no word with the query is found by its vector", () => {
+    const root = storeRoot();
+    seedSessionText(root, [
+      { id: "far", text: "[USER]\nthe ledger is kept in a tin box" },
+      { id: "near", text: "[USER]\nthe harbour opens at dawn" },
+    ]);
+    embed(root, { ledger: axis(0, -1), harbour: axis(1) });
+
+    const hits = search(root, "qqqq", null, query(axis(0, -1)));
+
+    expect(hits.map((h) => h.sessionId)).toEqual(["far", "near"]);
+    expect(hits[0]!.preview).toBe("[USER] the ledger is kept in a tin box");
+  });
+
+  test("a session both lists hold outranks one only a list holds", () => {
+    const root = storeRoot();
+    seedSessionText(root, [
+      { id: "x", text: "zebra zebra zebra" },
+      { id: "y", text: `zebra ${"lorem ipsum ".repeat(30)}` },
+      { id: "z", text: "giraffe only" },
+    ]);
+    embed(root, { lorem: axis(0), giraffe: axis(0, 0.5) });
+
+    expect(search(root, "zebra").map((h) => h.sessionId)).toEqual(["x", "y"]);
+    expect(search(root, "zebra", null, query(axis(0))).map((h) => h.sessionId)).toEqual([
+      "y",
+      "x",
+      "z",
+    ]);
+    expect(
+      search(root, "zebra", null, { model: "other", values: axis(0) }).map((h) => h.sessionId),
+    ).toEqual(["x", "y"]);
+  });
+
+  test("a vector embedded for a passage that was purged or re-cut meanwhile is not stored", () => {
+    const root = storeRoot();
+    seedSessionText(root, [{ id: "s1", text: "[USER]\nfirst conversation" }]);
+    withWriter(root, (store) => {
+      const old = store.unembedded(MODEL, 10).map(({ id }) => ({ id, vector: patterned() }));
+      expect(old).toHaveLength(1);
+      store.purge(held([]));
+      store.putVectors(MODEL, old);
+      expect(store.unembedded(MODEL, 10)).toEqual([]);
+      store.compact();
+    });
+    expect(sessionTextBytes(root).includes(PATTERN)).toBe(false);
+
+    seedSessionText(root, [{ id: "s2", text: "[USER]\nsecond conversation" }]);
+    const stale = withWriter(root, (store) => store.unembedded(MODEL, 10).map(({ id }) => id));
+    plantPassageSize(root, 999);
+    withWriter(root, (store) => {
+      store.putVectors(
+        MODEL,
+        stale.map((id) => ({ id, vector: patterned() })),
+      );
+      const current = store.unembedded(MODEL, 10).map(({ id }) => id);
+      expect(current).toHaveLength(1);
+      expect(current[0]).toBeGreaterThan(stale[0]!);
+      store.compact();
+    });
+    expect(sessionTextBytes(root).includes(PATTERN)).toBe(false);
+    expect(search(root, "qqqq", null, query(patterned()))).toEqual([]);
+  });
+
+  test("purge and compact leave no vector bytes", () => {
+    const root = storeRoot();
+    seedSessionText(root, [{ id: "s1", text: "[USER]\nsome words" }]);
+    withWriter(root, (store) => {
+      store.putVectors(
+        MODEL,
+        store.unembedded(MODEL, 10).map(({ id }) => ({ id, vector: patterned() })),
+      );
+    });
+    expect(sessionTextBytes(root).includes(PATTERN)).toBe(true);
+    expect(search(root, "qqqq", null, query(patterned())).map((h) => h.sessionId)).toEqual(["s1"]);
+
+    withWriter(root, (store) => {
+      store.purge(held([]));
+      store.compact();
+    });
+
+    expect(sessionTextBytes(root).includes(PATTERN)).toBe(false);
   });
 });

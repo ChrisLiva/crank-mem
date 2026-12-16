@@ -15,7 +15,15 @@ import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { isDamaged } from "../hooks/lib/store-upkeep.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
-import { PASSAGES_DDL, clearPassages, cutIsCurrent, recut, storePassages } from "./passages.ts";
+import {
+  PASSAGES_DDL,
+  clearPassages,
+  cutIsCurrent,
+  putPassageVectors,
+  recut,
+  storePassages,
+  unembeddedPassages,
+} from "./passages.ts";
 import { placeOf } from "./transcript.ts";
 
 // A project's session text: `<storeDir>/sessions.db`, the prose of each digested stretch of a session in
@@ -100,6 +108,10 @@ export type TextWriter = {
   mark(stretch: Stretch, outcome: "unreachable" | "skipped"): Written;
   /** Records that coverage stands past the stretch's end, under the same switch read and compare-and-set. */
   markAhead(stretch: Stretch): Written;
+  /** Passages with no vector for `model`, oldest first; none while the switch is off. */
+  unembedded(model: string, limit: number): { id: number; text: string }[];
+  /** Stores each passage's vector; a passage that no longer exists is skipped, and nothing is stored while the switch is off. */
+  putVectors(model: string, rows: { id: number; vector: Float32Array }[]): void;
   /** Writes the switch off inside a write transaction, so a write that holds the lock finishes first and none starts after. */
   turnOff(): void;
   /**
@@ -169,6 +181,14 @@ export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite
           transaction(open, () => (sessionTextOn(root) ? mark(open, stretch, outcome) : "off")),
         markAhead: (stretch) =>
           transaction(open, () => (sessionTextOn(root) ? markAhead(open, stretch) : "off")),
+        unembedded: (model, limit) =>
+          transaction(open, () =>
+            sessionTextOn(root) ? unembeddedPassages(open, model, limit) : [],
+          ),
+        putVectors: (model, rows) =>
+          transaction(open, () => {
+            if (sessionTextOn(root)) putPassageVectors(open, model, rows);
+          }),
         turnOff: () => transaction(open, () => setSessionText(storeDir(root), false)),
         turnOn: (withSessions) => turnOn(open, root, withSessions),
         purge: (withSessions) => purge(open, withSessions),
