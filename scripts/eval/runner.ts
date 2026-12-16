@@ -266,7 +266,7 @@ export function quantile(values: number[], q: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]!;
 }
 
-const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+export const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
 
 /** The half-width of the 95% interval of `values`' mean (normal approximation); 0 for fewer than 2 values. */
 export function halfWidth(values: number[]): number {

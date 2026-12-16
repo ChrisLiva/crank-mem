@@ -22,6 +22,7 @@ import {
   closingLines,
   evalFlags,
   halfWidth,
+  mean,
   quantile,
   runCases,
   withTempHome,
@@ -110,19 +111,38 @@ function linkedSources(dir: string): string[] | string {
   }
 }
 
-/** Copies each source's `.crank` under `into`, in a directory named for the project, and lists the copies in the temp home's registry. */
-function copyProjects(sources: string[], into: string): Project[] {
-  return sources.map((source) => {
+const STORE_FILE = /\.db(?:-wal|-shm|-journal)?$/;
+
+/**
+ * Copies each source's `.crank` under `into`, in a directory named for the project, and lists the copies in the temp
+ * home's registry. A daemon may be writing a store, so each `.db` file is copied through SQLite's backup, never byte
+ * by byte beside its log.
+ */
+async function copyProjects(sources: string[], into: string): Promise<Project[]> {
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite;
+  const projects: Project[] = [];
+  for (const source of sources) {
     const name = projectName(source);
     const root = path.join(into, name);
     const crank = path.join(source, ".crank");
     fs.cpSync(crank, path.join(root, ".crank"), {
       recursive: true,
-      filter: (from) => !NOT_COPIED.has(path.relative(crank, from).split(path.sep)[0]!),
+      filter: (from) =>
+        !NOT_COPIED.has(path.relative(crank, from).split(path.sep)[0]!) && !STORE_FILE.test(from),
     });
+    for (const file of fs.readdirSync(crank).filter((f) => f.endsWith(".db"))) {
+      const db = new mod.DatabaseSync(path.join(crank, file));
+      try {
+        db.exec("PRAGMA query_only = ON");
+        await mod.backup(db, path.join(root, ".crank", file));
+      } finally {
+        db.close();
+      }
+    }
     registerProject(root);
-    return { name, root };
-  });
+    projects.push({ name, root });
+  }
+  return projects;
 }
 
 /** Passage vectors by the hash of the model and the text, in a SQLite file that outlives the run. */
@@ -317,8 +337,7 @@ function vectorsKeep(rows: Row[]): boolean {
     .filter((row) => groupOf(row) === KEEP.group)
     .map((row) => (row.grade.hit_v ?? 0) - (row.grade.hit ?? 0));
   if (diffs.length < 2) return false;
-  const mean = diffs.reduce((a, d) => a + d, 0) / diffs.length;
-  return mean > halfWidth(diffs) && p95(rows, "ms_v") <= KEEP.msP95Max;
+  return mean(diffs) > halfWidth(diffs) && p95(rows, "ms_v") <= KEEP.msP95Max;
 }
 
 /** PASS or FAIL when the errors in the keep group could not change it, counted all misses or all hits; else UNJUDGED. */
@@ -362,7 +381,10 @@ type Plan = {
 /** The pass over copies of the stores in the temp home, or the stderr text for a store that cannot be used. */
 async function evaluate(plan: Plan): Promise<Pass | string> {
   const home = fs.realpathSync(crankHome());
-  const [own, ...others] = copyProjects([plan.root, ...plan.linked], path.join(home, "copies"));
+  const [own, ...others] = await copyProjects(
+    [plan.root, ...plan.linked],
+    path.join(home, "copies"),
+  );
   const projects = new Map([own!, ...others].map((p) => [p.name, p]));
   if (plan.vectors !== undefined) {
     fs.symlinkSync(plan.models, path.join(home, "models"));
