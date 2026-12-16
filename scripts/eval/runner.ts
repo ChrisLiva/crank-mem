@@ -268,6 +268,14 @@ export function quantile(values: number[], q: number): number {
 
 const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
 
+/** The half-width of the 95% interval of `values`' mean (normal approximation); 0 for fewer than 2 values. */
+export function halfWidth(values: number[]): number {
+  if (values.length < 2) return 0;
+  const m = mean(values);
+  const spread = Math.sqrt(values.reduce((a, v) => a + (v - m) ** 2, 0) / (values.length - 1));
+  return (1.96 * spread) / Math.sqrt(values.length);
+}
+
 /**
  * The metric's mean over cases, each case's reps averaged first, with the half-width of its 95%
  * interval (normal approximation), then the error lines counted by class when there are any.
@@ -283,9 +291,9 @@ export function closingLines(metric: string, pass: Pass): string[] {
     lines.push(`${metric} no rows`);
   } else {
     const m = mean(means);
-    const spread = Math.sqrt(means.reduce((a, v) => a + (v - m) ** 2, 0) / (means.length - 1));
-    const half = means.length > 1 ? (1.96 * spread) / Math.sqrt(means.length) : 0;
-    lines.push(`${metric} ${m.toFixed(2)} ±${half.toFixed(2)} (${pass.rows.length} rows)`);
+    lines.push(
+      `${metric} ${m.toFixed(2)} ±${halfWidth(means).toFixed(2)} (${pass.rows.length} rows)`,
+    );
   }
   if (pass.errors.length > 0) {
     const counts = new Map<string, number>();
