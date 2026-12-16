@@ -115,18 +115,17 @@ export type PassageHit = {
   preview: string;
 };
 
-/** A passage standing for its session; `preview` is null for one only the vector list found. */
+/** A passage standing for its session; `match` is the FTS query that found it, null for one only the vector list found. */
 type Row = {
   id: number;
   session_id: string;
   end_ts: string;
-  preview: string | null;
+  match: string | null;
   strength: number;
 };
 
 const LISTING = `
-SELECT p.id AS id, d.session_id AS session_id, d.end_ts AS end_ts,
-       snippet(passages_fts, 0, '', '', '…', 24) AS preview, -bm25(passages_fts) AS strength
+SELECT p.id AS id, d.session_id AS session_id, d.end_ts AS end_ts, -bm25(passages_fts) AS strength
 FROM passages_fts JOIN passages p ON p.id = passages_fts.rowid JOIN deltas d ON d.id = p.delta_id
 WHERE passages_fts MATCH ? AND d.end_ts >= ?
 ORDER BY bm25(passages_fts), d.end_ts DESC, p.id DESC`;
@@ -148,16 +147,16 @@ function onePerSession<T extends { session_id: string }>(rows: T[]): T[] {
 
 function keywordList(db: sqlite.DatabaseSync, text: string, since: string): Row[] {
   const list = db.prepare(LISTING);
-  // bm25() and snippet() fail under a window or GROUP BY, so one ranked pass reads rows until it holds LIST_DEPTH sessions.
+  // bm25() fails under a window or GROUP BY, so one ranked pass reads rows until it holds LIST_DEPTH sessions.
   const run = (joiner: " " | " OR "): Row[] => {
     const match = ftsQuery(text, joiner);
     if (match === "") return [];
     const seen = new Set<string>();
     const rows: Row[] = [];
-    for (const row of list.iterate(match, since) as Iterable<Row>) {
+    for (const row of list.iterate(match, since) as Iterable<Omit<Row, "match">>) {
       if (seen.has(row.session_id)) continue;
       seen.add(row.session_id);
-      rows.push(row);
+      rows.push({ ...row, match });
       if (rows.length >= LIST_DEPTH) break;
     }
     return rows;
@@ -185,7 +184,7 @@ function vectorList(db: sqlite.DatabaseSync, vector: SearchQuery["vector"], sinc
   const scored = rows
     .map((row) => ({
       ...row,
-      preview: null,
+      match: null,
       strength: 0,
       score: byteDot(row.vector, vector.values),
     }))
@@ -214,6 +213,11 @@ export function searchPassages(db: sqlite.DatabaseSync, query: PassageQuery): Pa
     (row) => sessions.get(row.session_id)!,
   );
   fused.sort((a, b) => b.score - a.score || newestFirst(a.row, b.row));
+  // snippet() costs far more than the ranking, so only the returned hits get one. Bun's SQLite 3.54.0 drops a
+  // `rowid = ?` or `rowid IN` beside an FTS5 MATCH and returns every match; a range keeps the one row.
+  const snippet = db.prepare(
+    "SELECT snippet(passages_fts, 0, '', '', '…', 24) AS preview FROM passages_fts WHERE passages_fts MATCH ? AND rowid >= ? AND rowid <= ?",
+  );
   const start = db.prepare("SELECT text FROM passages WHERE id = ?");
   return fused.slice(0, query.limit).map(({ row, score }) => ({
     id: row.id,
@@ -221,7 +225,11 @@ export function searchPassages(db: sqlite.DatabaseSync, query: PassageQuery): Pa
     endTs: row.end_ts,
     score,
     strength: row.strength,
-    preview: preview(row.preview ?? (start.get(row.id) as { text: string }).text),
+    preview: preview(
+      row.match === null
+        ? (start.get(row.id) as { text: string }).text
+        : (snippet.get(row.match, row.id, row.id) as { preview: string }).preview,
+    ),
   }));
 }
 

@@ -100,6 +100,27 @@ function search(
 }
 
 describe("stored passages", () => {
+  test("each hit's preview is cut from its own passage", () => {
+    const root = storeRoot();
+    seedSessionText(root, [
+      { id: "a", text: filler(3000, { 2000: "zanzibar walrus" }) },
+      { id: "b", text: filler(3000, { 2000: "zanzibar heron" }) },
+      { id: "c", text: filler(3000, { 2000: "zanzibar otter" }) },
+    ]);
+
+    const hits = search(root, "zanzibar");
+
+    expect(
+      Object.fromEntries(
+        hits.map((h) => [h.sessionId, h.preview.match(/walrus|heron|otter/)?.[0]]),
+      ),
+    ).toEqual({
+      a: "walrus",
+      b: "heron",
+      c: "otter",
+    });
+  });
+
   test("a kept stretch is found by its words, one hit per session, and its passages walk back to the stored text", () => {
     const root = storeRoot();
     const a = filler(4000, { 2000: "zanzibar" });
