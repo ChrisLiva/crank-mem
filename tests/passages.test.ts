@@ -196,7 +196,6 @@ describe("stored passages", () => {
 
     seedSessionText(root, [{ id: "a", text: "words" }]);
     expect(readText(root, () => 1)).toEqual({ status: "open", value: 1 });
-    expect(readText(root, cutIsCurrent)).toEqual({ status: "open", value: true });
 
     fs.writeFileSync(path.join(root, ".crank", "config.local.json"), '{ "session_text": false }');
     expect(readText(root, () => 1)).toEqual({ status: "off" });

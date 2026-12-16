@@ -111,7 +111,7 @@ export type PassageHit = {
   sessionId: string;
   endTs: string;
   score: number;
-  /** How strongly the passage's own words match the query, comparable across stores; 0 for one only the vector list found. */
+  /** How strongly the passage's own words match the query, as its store's `bm25` weighs them: a term counts for more in a store with more passages, so a larger store's passage outscores an equal match in a smaller one; 0 for one only the vector list found. */
   strength: number;
   preview: string;
 };

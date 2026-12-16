@@ -34,8 +34,7 @@ const USAGE =
 const DEFAULT_SET = path.join(".crank", "eval", "text-search-set.jsonl");
 const MIN_CASES = 30;
 const EMBED_BATCH = 64;
-/** The section ships on `keep PASS`: this hit rate over the group's cases, the passage part of a search inside this time. */
-// The owner set the rate at one in three on 2026-12-16, after the held-back half read 0.37 against the first bar of 0.5.
+/** The floor a change to the passage search must hold (ADR 0028): this hit rate over the group's cases, the passage part of a search inside this time. */
 const KEEP = { group: "lost", hitMin: 1 / 3, msP95Max: 100 };
 /** Left out of each project's copy: no passage search reads them and they can be large. */
 const NOT_COPIED = new Set(["backups", "hooks"]);

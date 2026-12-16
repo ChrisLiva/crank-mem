@@ -568,7 +568,8 @@ export function passageLines(
     return read.status === "open" ? read.value.map((hit) => ({ ...hit, ...target })) : [];
   });
   // Each project's lines keep their order; a rank in one project says nothing about a rank in another, so the
-  // next line comes from the project whose next passage matches the words best, the current project on a tie.
+  // next line comes from the project whose next passage has the highest `strength`, the current project on a
+  // tie. `strength` favours the project with more passages.
   const lines: PassageLine[] = [];
   const seen = new Set<string>();
   while (lines.length < query.limit) {

@@ -34,7 +34,7 @@ and the same rows read `keep PASS`. The rate was lowered after the reading; it w
 before it. It is a regression floor, not a test the search passed: each rate carries ±0.11 over
 75 cases, so 0.37 cannot be told from one in three, and the tuning half's 0.51 against the held-back
 0.37 is the cost of choosing the line count on that half plus the two halves' noise. The measured gain is the paired one:
-+0.08 ±0.06 over the code before round 1 on the held-back half, 6 cases gained and none lost.
++0.08 ±0.06 on the held-back half over the code as it stood before the merge by match strength, 6 cases gained and none lost.
 
 Other readings:
 
@@ -89,7 +89,7 @@ Findings that shaped the build, each from a probe run before it:
   `--since` read the stretch's `end_ts`, when the conversation happened, because 95 of the 105
   stretches in this repo were stored by the back-fill on one day. `--type` of another kind and
   `--file` leave the section out; `--type text` lists only passages, up to `--limit`, one per
-  session. The plan said 2 lines; the tuning half chose 5, and the owner accepted it.
+  session. The first design showed 2 lines; the tuning half chose 5, and the owner accepted it.
 - **`crank-mem get '#t<id>'` opens a passage in full** with its position among its session's
   passages and the handles of the passages before and after it. A handle holds until the next
   re-cut and then answers as not found: `passages.id` is `AUTOINCREMENT`, so no later passage takes

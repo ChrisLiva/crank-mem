@@ -102,13 +102,13 @@ function scoredSet(): { root: string; cases: Case[] } {
   return { root, cases };
 }
 
-/** The timing line varies run to run; every other line is fixed. */
 /** The `lines wrong` line when `misses` cases each show `TEXT_LINES` decoys and `hits` cases each show their one gold line. */
 const linesWrong = (misses: number, hits: number) => {
   const wrong = misses * TEXT_LINES;
   return `lines wrong ${(wrong / (wrong + hits)).toFixed(2)} (${wrong} of ${wrong + hits})\n`;
 };
 
+/** The timing line varies run to run; every other line is fixed. */
 const unTimed = (stdout: string) => stdout.replace(/^ms p95 \d+$/m, "ms p95 N");
 
 describe("text-search-eval", () => {
