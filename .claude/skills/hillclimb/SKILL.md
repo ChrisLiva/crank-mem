@@ -34,6 +34,11 @@ Each check has wrecked a run somewhere; none is skipped.
   shipping (`audit.md` § 5). A floor above either one means more cases, more reps or a finer
   metric before any round.
 - **The mechanism is wired.** Switch off the thing being tuned and the score drops.
+- **The lever reaches real use.** Count the real cases the change can move: replay the real
+  searches, requests or hook payloads of past sessions with the lever at both ends and count the
+  outputs that differ. A set written by a model can show a gain that real use does not hold (the
+  graph weight moved 1 real search in 10, and a blind read of those found no gain). With few real
+  cases, put them side by side for the user, blinded, before round 1.
 - **The headline recomputes** from the rows of `baseline/results.jsonl`, by a script that prints
   ids, grades and timing only: a row also holds its case text and judge reason, and you do not
   read those for test cases.
