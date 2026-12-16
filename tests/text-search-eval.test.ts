@@ -137,10 +137,10 @@ describe("text-search-eval", () => {
   test("a quote the stored text does not hold is an error line, and errors that could hide a pass leave keep unjudged", () => {
     const root = initedCopy();
     seedMemory(root, [{ title: "anchor", narrative: "plain" }]);
-    seedSessionText(root, [...Array.from({ length: 14 }, (_, i) => own(i)), ...DECOYS, BURIED]);
+    seedSessionText(root, [...Array.from({ length: 9 }, (_, i) => own(i)), ...DECOYS, BURIED]);
     const cases: Case[] = [
-      ...Array.from({ length: 14 }, (_, i) => ownCase(i, "lost")),
-      ...Array.from({ length: 14 }, (_, n) => missCase(n, "lost")),
+      ...Array.from({ length: 9 }, (_, i) => ownCase(i, "lost")),
+      ...Array.from({ length: 19 }, (_, n) => missCase(n, "lost")),
       ...[0, 1].map((n) => ({ ...missCase(100 + n, "lost"), quote: "a sentence nobody said" })),
     ];
     writeSet(path.join(root, "set.jsonl"), cases);
@@ -150,11 +150,11 @@ describe("text-search-eval", () => {
     expect(unTimed(run.stdout)).toBe(
       "30 cases × 1 reps\n" +
         "mode keyword\n" +
-        "lost hit 0.50 (14 of 28) session 0.50\n" +
-        linesWrong(14, 14) +
+        "lost hit 0.32 (9 of 28) session 0.32\n" +
+        linesWrong(19, 9) +
         "ms p95 N\n" +
         "keep UNJUDGED\n" +
-        "hit 0.50 ±0.19 (28 rows)\n" +
+        "hit 0.32 ±0.18 (28 rows)\n" +
         "errors 2 (harness 2)\n",
     );
   });
