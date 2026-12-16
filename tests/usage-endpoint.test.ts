@@ -6,6 +6,7 @@ import { projectId, registeredCopy, startDashboard } from "./release-fixtures.ts
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
 import {
   claudePostRead,
+  claudePreAgent,
   claudePreEdit,
   claudeSessionStart,
   claudeSubagentStart,
@@ -77,6 +78,10 @@ describe("usage window: the usage endpoint aggregates the log", () => {
       editFollowThrough: {
         shown: { symbols: 0, followed: 0 },
         silent: { symbols: 0, followed: 0 },
+      },
+      briefFollowThrough: {
+        shown: { briefs: 0, followed: 0 },
+        silent: { briefs: 0, followed: 0 },
       },
       topQueries: [],
       surfaced: [],
@@ -189,6 +194,7 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
       expect(claude(args).status).toBe(0);
     const preEdit = claudePreEdit(root, path.join(root, "code.ts"), "function one", "function uno");
     expect(hook("src/hooks/pre-edit.ts", preEdit).status).toBe(0);
+    expect(hook("src/hooks/pre-agent.ts", claudePreAgent(root, "Look at a.ts")).status).toBe(0);
     const manual = runCli(root, ["search", "epsilon"], {
       CLAUDECODE: "",
       CLAUDE_CODE_SESSION_ID: "",
@@ -244,6 +250,7 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
         "subagent-start": 1,
         "file-history": 1,
         "edit-push": 1,
+        "brief-push": 1,
         search: 3,
         timeline: 1,
         get: 1,
@@ -256,10 +263,13 @@ describe("usage capture: the journey's lines reach the usage endpoint", () => {
       }),
     );
     expect(all.zeroResultShare).toBeCloseTo(1 / 3);
+    // A withheld brief records the ids it would have shown, which no agent saw.
     const lists = (l: Record<string, any>): number[][] =>
-      [l.ids, l.found, ...(l.shown ?? []).map((s: { ids: number[] }) => s.ids)].filter(
-        Array.isArray,
-      );
+      l.arm === "silent"
+        ? []
+        : [l.ids, l.found, ...(l.shown ?? []).map((s: { ids: number[] }) => s.ids)].filter(
+            Array.isArray,
+          );
     const listing = lines.filter((l) => lists(l).some((ids) => ids.includes(hit)));
     expect(all.surfaced.find((s: { id: number }) => s.id === hit).count).toBe(listing.length);
     expect(all).toMatchObject({ recallReach: 1, surfacedFollowThrough: 0.5 });

@@ -59,6 +59,15 @@ export type UsageEvent =
       symbols: EditPushSymbol[];
     }
   | {
+      channel: "brief-push";
+      agentType: string | null;
+      arm: "shown" | "silent" | null;
+      skip: string | null;
+      ids: number[];
+      files: string[];
+      leads: string[];
+    }
+  | {
       channel: "search";
       query: string;
       limit: number;
@@ -234,6 +243,13 @@ function isUsageLine(line: unknown): line is UsageLine {
             isStrings(s.files) &&
             (s.arm === "shown" || s.arm === "silent" || s.arm === null),
         )
+      );
+    case "brief-push":
+      return (
+        (line.arm === "shown" || line.arm === "silent" || line.arm === null) &&
+        isIds(line.ids) &&
+        isStrings(line.files) &&
+        isStrings(line.leads)
       );
     case "subagent-start":
     case "outline":

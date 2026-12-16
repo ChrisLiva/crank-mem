@@ -40,6 +40,7 @@ export const D = 86_400_000;
 export const X = 999_999;
 export const CHANNELS = [
   "anatomy",
+  "brief-push",
   "callees",
   "callers",
   "edit-push",

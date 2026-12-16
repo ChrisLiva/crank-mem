@@ -90,7 +90,10 @@ describe("init → uninstall round-trip", () => {
     expect(codexHooks.hooks.PostToolUse[0].matcher).toBe("apply_patch");
     expect(settings.hooks.PreToolUse[0].matcher).toBe("Edit|Write");
     expect(settings.hooks.PreToolUse[0].hooks[0].command).toContain(".crank/hooks/pre-edit.ts");
+    expect(settings.hooks.PreToolUse[1].matcher).toBe("Agent");
+    expect(settings.hooks.PreToolUse[1].hooks[0].command).toContain(".crank/hooks/pre-agent.ts");
     expect(codexHooks.hooks.PreToolUse[0].matcher).toBe("apply_patch");
+    expect(codexHooks.hooks.PreToolUse).toHaveLength(1);
     expect(codexHooks.hooks.PreToolUse[0].hooks[0].command).toContain(".crank/hooks/pre-edit.ts");
     expect(fs.existsSync(path.join(root, ".codex/config.toml"))).toBe(false);
     expect(fs.readFileSync(path.join(root, ".git/info/exclude"), "utf-8")).toContain(".crank/");

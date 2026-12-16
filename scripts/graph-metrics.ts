@@ -17,8 +17,8 @@ import { contractPeers, readCodeWithin } from "../src/hooks/lib/linked.ts";
 import { specifierShare } from "../src/hooks/lib/imports.ts";
 import { projectName } from "../src/hooks/lib/owner.ts";
 import { installedStores } from "../src/hooks/lib/registry.ts";
-import { readUsage, type UsageLine } from "../src/hooks/lib/usage.ts";
-import { editFollowThrough } from "../src/cli/usage-metrics.ts";
+import { readUsage } from "../src/hooks/lib/usage.ts";
+import { briefFollowThrough, editFollowThrough } from "../src/cli/usage-metrics.ts";
 
 const TOP_LEVEL_SYMBOLS = `SELECT id, path, parent_id AS parentId, qualified_name AS qualified, name,
   kind, start_line AS start, end_line AS end FROM symbols WHERE parent_id IS NULL`;
@@ -195,18 +195,18 @@ function figureLines(db: sqlite.DatabaseSync, root: string): string[] {
   ];
 }
 
-const KEEP_MIN_SYMBOLS = 100;
+const KEEP_MIN_PUSHES = 100;
 const KEEP_MIN_POINTS = 10;
 
-/** The pooled edit-push line, and the keep rule once each arm holds KEEP_MIN_SYMBOLS symbols. */
-function editPushLines(lines: UsageLine[]): string[] {
-  const { shown, silent } = editFollowThrough(lines);
-  const arm = (a: { symbols: number; followed: number }) =>
-    `${a.followed} of ${a.symbols} (${percent(a.followed, a.symbols)})`;
-  const out = [`edit push: shown ${arm(shown)}, silent ${arm(silent)}`];
-  if (shown.symbols >= KEEP_MIN_SYMBOLS && silent.symbols >= KEEP_MIN_SYMBOLS) {
+type Arm = { pushes: number; followed: number };
+
+/** A push's pooled line, and its keep rule once each arm holds KEEP_MIN_PUSHES pushes. */
+function armLines(label: string, shown: Arm, silent: Arm): string[] {
+  const arm = (a: Arm) => `${a.followed} of ${a.pushes} (${percent(a.followed, a.pushes)})`;
+  const out = [`${label}: shown ${arm(shown)}, silent ${arm(silent)}`];
+  if (shown.pushes >= KEEP_MIN_PUSHES && silent.pushes >= KEEP_MIN_PUSHES) {
     const points = Math.round(
-      (100 * shown.followed) / shown.symbols - (100 * silent.followed) / silent.symbols,
+      (100 * shown.followed) / shown.pushes - (100 * silent.followed) / silent.pushes,
     );
     out.push(
       `keep rule: shown minus silent = ${points} points (keep at ${KEEP_MIN_POINTS} or more)`,
@@ -224,8 +224,20 @@ for (const { root } of stores) {
 }
 
 // A session's follow can land in another store, so the figure pools every store's lines.
+const pooled = stores.flatMap(({ storeDir }) => readUsage(storeDir)).sort((a, b) => a.ts - b.ts);
+const edits = editFollowThrough(pooled);
+const briefs = briefFollowThrough(pooled);
+const perSymbol = (a: { symbols: number; followed: number }) => ({
+  pushes: a.symbols,
+  followed: a.followed,
+});
+const perBrief = (a: { briefs: number; followed: number }) => ({
+  pushes: a.briefs,
+  followed: a.followed,
+});
 console.log(
-  editPushLines(
-    stores.flatMap(({ storeDir }) => readUsage(storeDir)).sort((a, b) => a.ts - b.ts),
-  ).join("\n"),
+  [
+    ...armLines("edit push", perSymbol(edits.shown), perSymbol(edits.silent)),
+    ...armLines("brief push", perBrief(briefs.shown), perBrief(briefs.silent)),
+  ].join("\n"),
 );

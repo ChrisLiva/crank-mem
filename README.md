@@ -117,7 +117,7 @@ Requires bun, or node >= 23.6 (runs TypeScript directly).
 consolidation removed or replaced stays in it with its reason and is never injected or searched), `sessions.db` (the session text: the conversation of each digested stretch and how far each session is covered, kept out of git), `config.json` (with the project's `id`: its first root commit, or a random UUID in a folder outside git), `config.local.json` (the per-checkout digest switch, the project's session-text switch and announcement, and the clone's `clone_root`, kept out of git), `hooks/` (vendored), `backups/` (init/upgrade backups,
 plus `backups/imported/`: the `cerebrum.md` and `cerebrum-archive.md` that `upgrade` moved into `memory.db`, and `backups/memory/`: the daily snapshots of
 `memory.db`), `usage.jsonl` (the always-on usage log, kept out of git: one line
-per session start, subagent start, file read and edit of an indexed file the hooks handle, and per
+per session start, subagent start, subagent spawn, file read and edit of an indexed file the hooks handle, and per
 `search`, `timeline`, `get`, `outline`, `unfold`, `callers`, `callees`, `impact` and `anatomy` run; at 4 MiB it rotates
 to `usage.1.jsonl`, replacing the older one). A `journal.md` from an earlier
 release stays on disk, but nothing reads or writes it.
@@ -137,6 +137,15 @@ the user's own preferences, project conventions and the newest memory bullets, a
 pointer to `crank-mem outline` and `unfold`, and, when the project has a
 readable `memory.db` or digests are running, a recall pointer to
 `crank-mem search`, `timeline` and `get`; custom and plugin agents get nothing. The parent session does not see it. See ADR 0007.
+
+When Claude spawns a subagent of any type, the `PreToolUse` hook `pre-agent.ts`
+adds a brief to the end of the subagent's prompt: up to 2 stored memory lines for each of the
+first 4 code files the prompt names, by path or by a symbol they define, in at
+most 1,024 bytes. It leaves out prose files such as `CLAUDE.md`, whose history
+covers every topic. Half the briefs, chosen by a hash of the session and the
+prompt, stay silent so the Usage view can compare the two halves; every spawn
+records one `brief-push` line in `usage.jsonl` either way. The parent session
+does not see the brief. See ADRs 0026 and 0027.
 
 ### Edit push
 

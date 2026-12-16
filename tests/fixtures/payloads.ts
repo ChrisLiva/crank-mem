@@ -150,6 +150,24 @@ function claudePreBase(cwd: string, opts: ClaudePreOpts | undefined): Record<str
   };
 }
 
+/** A PreToolUse payload for Claude's Agent tool, with the tool_input keys ADR 0026 records. */
+export function claudePreAgent(
+  cwd: string,
+  prompt: string,
+  opts?: ClaudePreOpts,
+): Record<string, unknown> {
+  return {
+    ...claudePreBase(cwd, opts),
+    tool_name: "Agent",
+    tool_input: {
+      description: "Survey the code",
+      prompt,
+      subagent_type: "Explore",
+      run_in_background: false,
+    },
+  };
+}
+
 export function claudePreEdit(
   cwd: string,
   filePath: string,

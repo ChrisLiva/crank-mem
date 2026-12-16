@@ -124,6 +124,13 @@ export function emitAdditionalContext(hookEventName: string, context: string): v
   );
 }
 
+/** A PreToolUse rewrite of the tool's input, with no permission decision, so it never skips a prompt (ADR 0026). */
+export function emitUpdatedInput(updatedInput: Record<string, unknown>): void {
+  process.stdout.write(
+    JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput } }),
+  );
+}
+
 /**
  * Run a hook's entry point under the advisory-only contract: errors are
  * reported to stderr (human/debug-only) and the process always exits 0.

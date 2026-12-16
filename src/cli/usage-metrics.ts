@@ -49,6 +49,8 @@ function shownIds(line: UsageLine): Set<number> {
       return new Set(line.found);
     case "file-history":
       return new Set(line.shown.flatMap((s) => s.ids));
+    case "brief-push":
+      return new Set(line.arm === "shown" ? line.ids : []);
     default:
       return new Set();
   }
@@ -174,6 +176,7 @@ function pairCount<T>(map: Map<string, Set<T>>): number {
 function surfacedIds(l: UsageLine): number[] {
   if (l.channel === "session-start") return l.ids;
   if (l.channel === "file-history") return l.shown.flatMap((s) => s.ids);
+  if (l.channel === "brief-push" && l.arm === "shown") return l.ids;
   return [];
 }
 
@@ -232,6 +235,37 @@ export function editFollowThrough(lines: UsageLine[]): EditResult {
       pair.arm.followed++;
     }
     if (l.channel === "edit-push") pairs.push(...openedPairs(l, counted, result));
+    pairsOf.set(l.session, pairs);
+  }
+  return result;
+}
+
+type BriefResult = UsageMetrics["briefFollowThrough"];
+type BriefPair = { leads: string[]; ids: number[]; arm: BriefResult["shown"]; followed: boolean };
+
+/** Whether `l` read or edited one of a brief's lead files or opened one of its ids. */
+function followsBrief(l: UsageLine, pair: BriefPair): boolean {
+  return touchesFile(l, pair.leads) || openedIds(l).some((id) => pair.ids.includes(id));
+}
+
+/** Of the subagent briefs shown or withheld in Claude sessions, how many a later line of the same session followed: it read or edited a lead file, or opened one of the brief's ids. */
+export function briefFollowThrough(lines: UsageLine[]): BriefResult {
+  const result: BriefResult = {
+    shown: { briefs: 0, followed: 0 },
+    silent: { briefs: 0, followed: 0 },
+  };
+  const pairsOf = new Map<string, BriefPair[]>();
+  for (const l of lines) {
+    if (l.agent !== "claude" || l.session === null) continue;
+    const pairs = pairsOf.get(l.session) ?? [];
+    for (const pair of pairs.filter((p) => !p.followed && followsBrief(l, p))) {
+      pair.followed = true;
+      pair.arm.followed++;
+    }
+    if (l.channel === "brief-push" && l.arm !== null && l.ids.length > 0) {
+      result[l.arm].briefs++;
+      pairs.push({ leads: l.leads, ids: l.ids, arm: result[l.arm], followed: false });
+    }
     pairsOf.set(l.session, pairs);
   }
   return result;
@@ -305,6 +339,7 @@ export function usageMetrics(events: UsageLine[], opts: MetricsOptions): UsageMe
     recallReach: recallReach(lines),
     surfacedFollowThrough: surfacedFollowThrough(lines),
     editFollowThrough: editFollowThrough(lines),
+    briefFollowThrough: briefFollowThrough(lines),
     topQueries: queries,
     surfaced,
     neverSurfacedShare: share(opts.observationCount - titles.size, opts.observationCount),

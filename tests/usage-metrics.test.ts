@@ -310,6 +310,65 @@ describe("usageMetrics (in-process)", () => {
     });
   });
 
+  test("brief follow-through counts shown and withheld briefs whose lead files or ids the session then reached", () => {
+    const T = NOW - D;
+    const line = (ts: number, session: string, rest: object, agent = "claude") => ({
+      v: 1,
+      agent,
+      session,
+      ts,
+      ...rest,
+    });
+    const brief = (
+      ts: number,
+      session: string,
+      arm: string | null,
+      ids: number[],
+      leads: string[],
+      agent = "claude",
+    ) =>
+      line(
+        ts,
+        session,
+        {
+          channel: "brief-push",
+          agentType: "Explore",
+          arm,
+          skip: null,
+          ids,
+          files: ["named.ts"],
+          leads,
+        },
+        agent,
+      );
+    const read = (ts: number, session: string, path: string) =>
+      line(ts, session, {
+        channel: "file-history",
+        tool: "Read",
+        shown: [{ path, ids: [] }],
+        empty: [],
+        seen: [],
+        cut: [],
+        bytes: 1,
+      });
+    const lines = [
+      read(T - 60_000, "S1", "lead.ts"),
+      brief(T, "S1", "shown", [1], ["lead.ts"]),
+      brief(T + 10_000, "S1", "shown", [2], ["other.ts"]),
+      brief(T + 20_000, "S1", "silent", [3], ["quiet.ts"]),
+      brief(T + 25_000, "S1", null, [], []),
+      read(T + 30_000, "S2", "other.ts"),
+      read(T + 40_000, "S1", "lead.ts"),
+      line(T + 50_000, "S1", { channel: "get", requested: [3], found: [3] }),
+      brief(T + 60_000, "C1", "shown", [4], ["lead.ts"], "codex"),
+      read(T + 70_000, "C1", "lead.ts"),
+    ];
+    expect(metricsOf(lines, 7).briefFollowThrough).toEqual({
+      shown: { briefs: 2, followed: 1 },
+      silent: { briefs: 1, followed: 1 },
+    });
+  });
+
   test("a child started after a zone test runs in the system zone, or the zone it is given", () => {
     inZone("Asia/Tokyo", () => undefined);
     const zoneOf = (env: NodeJS.ProcessEnv) =>

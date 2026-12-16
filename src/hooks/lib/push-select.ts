@@ -218,6 +218,13 @@ export function briefPush(
   };
 }
 
+/** The files a brief's observations link beyond the files it names: where it could lead the subagent. */
+export function briefLeads(m: MemoryReader, picked: Picked): string[] {
+  const named = new Set(picked.files);
+  const linked = m.get(picked.ids).flatMap((o) => [...o.filesRead, ...o.filesModified]);
+  return [...new Set(linked)].filter((f) => !named.has(f));
+}
+
 /** Option 5: `rel`'s co-change partners (`code-graph.ts` → `changesWith`) that this session has not touched. */
 export function cochangePush(
   partners: { path: string; shared: number }[],

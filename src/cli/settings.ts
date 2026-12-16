@@ -93,13 +93,15 @@ export function crankHooks(runtime: CrankConfig["runtime"], agent: Agent): Hooks
   map.PreToolUse = [
     { matcher: agent === "claude" ? "Edit|Write" : "apply_patch", hooks: [entry("pre-edit.ts")] },
   ];
-  // File history, Stop, SessionEnd and SubagentStart are Claude-only; Codex has no digests.
+  // File history, Stop, SessionEnd, SubagentStart and the brief are Claude-only; Codex has no digests.
   if (agent === "claude") {
     // After the write group, so PostToolUse[0] stays the write matcher.
     map.PostToolUse!.push({ matcher: "Read|Bash", hooks: [entry("post-read.ts")] });
     map.Stop = [{ hooks: [entry("stop.ts")] }];
     map.SessionEnd = [{ hooks: [entry("session-end.ts")] }];
     map.SubagentStart = [{ matcher: SUBAGENT_MATCHER, hooks: [entry("subagent-start.ts")] }];
+    // After the edit group, so PreToolUse[0] stays the edit matcher.
+    map.PreToolUse.push({ matcher: "Agent", hooks: [entry("pre-agent.ts")] });
   }
   return map;
 }

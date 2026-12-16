@@ -32,7 +32,7 @@ const KINDS: { key: string; label: string; color: string; channels: UsageChannel
     key: "injected",
     label: "Injected",
     color: "var(--series-1)",
-    channels: ["session-start", "subagent-start", "file-history", "edit-push"],
+    channels: ["session-start", "subagent-start", "file-history", "edit-push", "brief-push"],
   },
   {
     key: "recall",
@@ -165,6 +165,7 @@ function Shares({ metrics: m }: { metrics: UsageMetrics }) {
     <div className="grid gap-3">
       <RecallShares metrics={m} />
       <EditShares metrics={m} />
+      <BriefShares metrics={m} />
     </div>
   );
 }
@@ -184,6 +185,26 @@ function EditShares({ metrics: m }: { metrics: UsageMetrics }) {
         label="Silent arm"
         value={share(silent)}
         detail={`${silent.symbols.toLocaleString()} withheld symbols`}
+      />
+    </div>
+  );
+}
+
+function BriefShares({ metrics: m }: { metrics: UsageMetrics }) {
+  const { shown, silent } = m.briefFollowThrough;
+  const share = (arm: { briefs: number; followed: number }) =>
+    percent(arm.briefs === 0 ? null : arm.followed / arm.briefs);
+  return (
+    <div className={STAT_GRID}>
+      <Stat
+        label="Brief follow-through"
+        value={share(shown)}
+        detail={`${shown.briefs.toLocaleString()} subagent briefs`}
+      />
+      <Stat
+        label="Silent briefs"
+        value={share(silent)}
+        detail={`${silent.briefs.toLocaleString()} withheld briefs`}
       />
     </div>
   );

@@ -291,7 +291,7 @@ Said of an observation that crank-mem has shown to an agent.
 _Avoid_: Hit, returned
 
 **Usage channel**:
-One of the routes by which project memory reaches an agent, which the usage log counts: an injection, file history, the edit push, or a recall or code-reading command.
+One of the routes by which project memory reaches an agent, which the usage log counts: an injection, file history, the edit push, the subagent brief, or a recall or code-reading command.
 _Avoid_: Channel (unqualified), source
 
 **Usage log**:
@@ -313,6 +313,14 @@ _Avoid_: Impact hint, pre-edit nudge
 **Edit follow-through**:
 The share of symbols shown an edit push to a Claude session after which the session read or edited one of the pushed files.
 _Avoid_: Push rate, caller follow-through
+
+**Subagent brief**:
+The stored history of the code files a subagent's prompt names, added to the end of that prompt before the subagent starts.
+_Avoid_: Brief push (outside the usage log), task context
+
+**Brief follow-through**:
+The share of subagent briefs after which the session read or edited a file the brief's memory links beyond the files it names, or opened one of its observations.
+_Avoid_: Brief hit rate
 
 ### Install
 

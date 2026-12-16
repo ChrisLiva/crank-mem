@@ -253,6 +253,7 @@ export const USAGE_CHANNELS = [
   "subagent-start",
   "file-history",
   "edit-push",
+  "brief-push",
   "search",
   "timeline",
   "get",
@@ -277,6 +278,11 @@ export type UsageMetrics = {
   editFollowThrough: {
     shown: { symbols: number; followed: number };
     silent: { symbols: number; followed: number };
+  };
+  /** Subagent briefs shown or withheld, and how many of them the session then followed: it read or edited a lead file or opened a brief's id. */
+  briefFollowThrough: {
+    shown: { briefs: number; followed: number };
+    silent: { briefs: number; followed: number };
   };
   topQueries: {
     query: string;

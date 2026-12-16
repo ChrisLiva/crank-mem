@@ -58,7 +58,7 @@ function snapshot(root: string): Record<string, Buffer | null> {
 const model = (table: string, cls: string) =>
   `from base import Base\n\n\nclass ${cls}(Base):\n    __table__ = "${table}"\n`;
 
-test("prints files, import edges, the import specifier share, the resolved call share, the paired rpc contracts and the paired table contracts of each registered project, with the share of a hand-checked rpc list and of a hand-checked table list its pairs match, then the pooled edit push follow-through, and writes nothing", () => {
+test("prints files, import edges, the import specifier share, the resolved call share, the paired rpc contracts and the paired table contracts of each registered project, with the share of a hand-checked rpc list and of a hand-checked table list its pairs match, then the pooled edit push and brief push follow-through, and writes nothing", () => {
   const home = makeCrankHome();
   const root = fs.realpathSync(initedCopy(FILES));
   buildGraph(root);
@@ -128,6 +128,16 @@ test("prints files, import edges, the import specifier share, the resolved call 
   });
   const planted = [
     {
+      ts: 0,
+      channel: "brief-push",
+      agentType: "Explore",
+      arm: "shown",
+      skip: null,
+      ids: [1],
+      files: ["src/main.ts"],
+      leads: ["src/util.ts"],
+    },
+    {
       ts: 1,
       channel: "edit-push",
       path: "src/main.ts",
@@ -165,6 +175,7 @@ test("prints files, import edges, the import specifier share, the resolved call 
   );
   expect(run.stdout).toContain(`${providerName}\n  files 3\n`);
   expect(run.stdout).toContain("edit push: shown 1 of 1 (100%), silent 0 of 1 (0%)\n");
+  expect(run.stdout).toContain("brief push: shown 1 of 1 (100%), silent 0 of 0 (0%)\n");
   expect(run.stdout).not.toContain("keep rule");
   expect(run.stdout).toContain(`${brokenName}: code graph not readable\n`);
   expect(snapshot(root)).toEqual(before);
