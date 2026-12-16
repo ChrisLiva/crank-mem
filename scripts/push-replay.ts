@@ -7,7 +7,6 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { parseArgs, stringFlag } from "../src/cli/args.ts";
 import { claudeTranscripts } from "../src/cli/digest.ts";
 import { openNearestProject } from "../src/cli/project.ts";
 import { askClaude } from "../src/daemon/gateway.ts";
@@ -15,6 +14,7 @@ import { readCodeDb } from "../src/hooks/lib/code-db.ts";
 import { readStore, type MemoryReader } from "../src/hooks/lib/memory.ts";
 import { PUSH_KINDS, type PushKind } from "../src/hooks/lib/push-select.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
+import { evalFlags } from "./eval/runner.ts";
 import { readAgents, type Ev } from "./replay/sessions.ts";
 import { openedIds, Replay, type Counts, type Trial } from "./replay/simulate.ts";
 
@@ -354,19 +354,12 @@ function positive(flag: string | undefined, fallback: number, name: string): num
   return n;
 }
 
-const FLAG_NAMES = ["root", "transcripts", "since", "window", "judge", "samples"] as const;
-const { flags } = parseArgs(process.argv.slice(2), [...FLAG_NAMES]);
-const named: Partial<Record<(typeof FLAG_NAMES)[number], string>> = {};
-for (const k of FLAG_NAMES) {
-  const value = stringFlag(flags[k]);
-  if (value === null) {
-    process.stderr.write(
-      "push-replay: usage: push-replay.ts [--root <dir>] [--transcripts <dir>] [--since <YYYY-MM-DD>] [--window <n>] [--judge <n> [--samples <file>]]\n",
-    );
-    process.exit(1);
-  }
-  if (value !== undefined) named[k] = value;
-}
+const named = evalFlags(
+  process.argv.slice(2),
+  ["root", "transcripts", "since", "window", "judge", "samples"],
+  "push-replay: usage: push-replay.ts [--root <dir>] [--transcripts <dir>] [--since <YYYY-MM-DD>] [--window <n>] [--judge <n> [--samples <file>]]",
+);
+if (named === null) process.exit(1);
 const found = named.root ?? openNearestProject()?.root;
 if (!found) process.exit(1);
 const root: string = found;

@@ -98,12 +98,12 @@ function call(
   ];
 }
 
-function replay(root: string, transcripts: string) {
-  return spawnSync(process.execPath, [SCRIPT, "--root", root, "--transcripts", transcripts], {
-    cwd: root,
-    env: childEnv(),
-    encoding: "utf-8",
-  });
+function replay(root: string, transcripts: string, extra: string[] = []) {
+  return spawnSync(
+    process.execPath,
+    [SCRIPT, "--root", root, "--transcripts", transcripts, ...extra],
+    { cwd: root, env: childEnv(), encoding: "utf-8" },
+  );
 }
 
 describe("push-replay", () => {
@@ -189,5 +189,20 @@ describe("push-replay", () => {
     expect(run.stdout.split("\n")).toContain(
       "failure triggers 1 fires 0 sessions 0 per100calls 0.00",
     );
+  });
+
+  test("a flag it does not know, a flag without its value or a bare argument prints usage and replays nothing", () => {
+    const root = initedCopy(FILES);
+    const dir = tempDir("push-replay-");
+    // zsh passes an unquoted variable holding a flag and its value as one argument.
+    for (const extra of [["--sinse", "2026-01-01"], ["--since 2026-01-01"], ["--window"], ["x"]]) {
+      const run = replay(root, dir, extra);
+      expect({ extra, status: run.status, stdout: run.stdout }).toEqual({
+        extra,
+        status: 1,
+        stdout: "",
+      });
+      expect(run.stderr).toStartWith("push-replay: usage: ");
+    }
   });
 });

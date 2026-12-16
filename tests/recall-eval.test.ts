@@ -187,6 +187,10 @@ describe("recall-eval", () => {
     failed(evalRun(tempDir("crank-noproj-"), []), "not initialized here");
     failed(evalRun(empty, ["--root"]), "usage");
     failed(evalRun(empty, ["--set"]), "usage");
+    // zsh passes an unquoted variable holding a flag and its value as one argument.
+    failed(evalRun(empty, ["--root", empty, "--set set.jsonl"]), "usage");
+    failed(evalRun(empty, ["--root", empty, "--sett", "set.jsonl"]), "usage");
+    failed(evalRun(empty, ["--root", empty, "set.jsonl"]), "usage");
     failed(evalRun(empty, ["--root", empty, "--set", "nope.jsonl"]), "cannot read nope.jsonl");
     failed(evalRun(empty, ["--root", empty, "--set", empty]), `cannot read ${empty}`);
 

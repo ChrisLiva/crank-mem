@@ -5,7 +5,6 @@
 
 import * as fs from "node:fs";
 import type * as sqlite from "node:sqlite";
-import { parseArgs, stringFlag } from "../src/cli/args.ts";
 import { openNearestProject } from "../src/cli/project.ts";
 import { queryVector } from "../src/cli/recall.ts";
 import { readCodeDb } from "../src/hooks/lib/code-db.ts";
@@ -17,6 +16,7 @@ import {
 } from "../src/hooks/lib/memory.ts";
 import { relatedFiles } from "../src/hooks/lib/related-files.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
+import { evalFlags } from "./eval/runner.ts";
 
 type Query = { label: number; text: string; relevant: Set<number> };
 type Arm = { at5: number; at10: number; rr: number; top10: number[] };
@@ -185,16 +185,15 @@ async function replaySet(root: string, memory: MemoryReader, set: Question[]): P
   ];
 }
 
-const { flags } = parseArgs(process.argv.slice(2), ["root", "set"]);
-const rootFlag = stringFlag(flags.root);
-const setFlag = stringFlag(flags.set);
-if (rootFlag === null || setFlag === null) {
-  process.stderr.write("recall-eval: usage: recall-eval.ts [--root <dir>] [--set <file>]\n");
-  process.exit(1);
-}
-const root = rootFlag ?? openNearestProject()?.root;
+const flags = evalFlags(
+  process.argv.slice(2),
+  ["root", "set"],
+  "recall-eval: usage: recall-eval.ts [--root <dir>] [--set <file>]",
+);
+if (flags === null) process.exit(1);
+const root = flags.root ?? openNearestProject()?.root;
 if (!root) process.exit(1);
-const set = setFlag === undefined ? undefined : readSet(setFlag);
+const set = flags.set === undefined ? undefined : readSet(flags.set);
 if (typeof set === "string") {
   process.stderr.write(`${set}\n`);
   process.exit(1);

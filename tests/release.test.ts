@@ -117,6 +117,16 @@ describe("pack-release", () => {
       expect(fs.existsSync(path.join(run.out, "crank-mem.tar.gz"))).toBe(false);
     }
   });
+
+  test("a flag it does not know is refused, so a misspelt one never packs on a default", () => {
+    const run = pack(path.join(dashboardFixture(cliVersion()), "dist"), [
+      "--release-at",
+      "2026-01-02T03:04:05.000Z",
+    ]);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("usage: pack-release.ts");
+    expect(fs.existsSync(path.join(run.out, "crank-mem.tar.gz"))).toBe(false);
+  });
 });
 
 const V = "1.0.0";
