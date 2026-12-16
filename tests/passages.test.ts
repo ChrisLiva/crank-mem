@@ -1,5 +1,18 @@
-import { describe, expect, test } from "bun:test";
-import { cutPassages, PASSAGE_CHARS } from "../src/daemon/passages.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import {
+  cutIsCurrent,
+  cutPassages,
+  passageById,
+  PASSAGE_CHARS,
+  searchPassages,
+  type PassageHit,
+} from "../src/daemon/passages.ts";
+import { openTextForWrite, readText } from "../src/daemon/text-store.ts";
+import { cleanup, seedSessionText, tempDir } from "./helpers.ts";
+
+afterEach(cleanup);
 
 describe("cutPassages", () => {
   test("a passage ends before a block start, and the passages join back to the text", () => {
@@ -41,5 +54,127 @@ describe("cutPassages", () => {
       expect(p.length).toBeLessThanOrEqual(7);
       expect(Buffer.from(p, "utf8").toString("utf8")).toBe(p);
     }
+  });
+});
+
+function storeRoot(): string {
+  const root = tempDir("crank-passages-");
+  fs.mkdirSync(path.join(root, ".crank"));
+  return root;
+}
+
+/** About `chars` characters of filler with `word` at `at`. */
+function filler(chars: number, words: Record<number, string> = {}): string {
+  const out = "lorem ipsum ".repeat(Math.ceil(chars / 12)).slice(0, chars);
+  return Object.entries(words).reduce(
+    (text, [at, word]) =>
+      text.slice(0, Number(at)) + ` ${word} ` + text.slice(Number(at) + word.length + 2),
+    out,
+  );
+}
+
+function search(root: string, text: string, sinceMs: number | null = null): PassageHit[] {
+  const read = readText(root, (db) => searchPassages(db, { text, sinceMs, limit: 10 }));
+  if (read.status !== "open") throw new Error(read.status);
+  return read.value;
+}
+
+describe("stored passages", () => {
+  test("a kept stretch is found by its words, one hit per session, and its passages walk back to the stored text", () => {
+    const root = storeRoot();
+    const a = filler(4000, { 2000: "zanzibar" });
+    const b = filler(3500, { 200: "zanzibar", 2600: "zanzibar" });
+    seedSessionText(root, [
+      { id: "a", text: a },
+      { id: "b", text: b },
+    ]);
+
+    const hits = search(root, "zanzibar");
+
+    expect(hits.map((h) => h.sessionId).sort()).toEqual(["a", "b"]);
+    const hitA = hits.find((h) => h.sessionId === "a")!;
+    expect(hitA.preview).toMatch(/^[^\n]{1,160}$/);
+    expect(hitA.preview).toContain("zanzibar");
+    const read = readText(root, (db) => {
+      const first = passageById(db, hitA.id)!;
+      expect(first.text).toContain("zanzibar");
+      const before: string[] = [];
+      for (let p = first; p.before !== null;) {
+        p = passageById(db, p.before)!;
+        before.unshift(p.text);
+      }
+      const after: string[] = [];
+      for (let p = first; p.after !== null;) {
+        p = passageById(db, p.after)!;
+        after.push(p.text);
+      }
+      expect(first.position).toBe(before.length + 1);
+      expect(first.of).toBe(before.length + 1 + after.length);
+      return [...before, first.text, ...after].join("");
+    });
+    expect(read).toEqual({ status: "open", value: a });
+    expect(readText(root, (db) => passageById(db, 1_000_000))).toEqual({
+      status: "open",
+      value: null,
+    });
+  });
+
+  test("a word matches by its stem, since narrows by the conversation's date, and nothing matches nothing", () => {
+    const root = storeRoot();
+    seedSessionText(root, [
+      { id: "old", text: "the dog barks loudly", endTs: "2026-01-01T00:00:00.000Z" },
+      { id: "new", text: "the dog barks again", endTs: "2026-03-01T00:00:00.000Z" },
+    ]);
+
+    expect(search(root, "barking").map((h) => h.sessionId)).toEqual(["new", "old"]);
+    expect(
+      search(root, "barking", Date.parse("2026-02-01T00:00:00.000Z")).map((h) => h.sessionId),
+    ).toEqual(["new"]);
+    expect(search(root, "unicorn")).toEqual([]);
+    expect(search(root, " ")).toEqual([]);
+    expect(search(root, "")).toEqual([]);
+  });
+
+  test("when no passage holds every word, a passage holding any is found", () => {
+    const root = storeRoot();
+    seedSessionText(root, [{ id: "a", text: "a zebra stands here" }]);
+
+    expect(search(root, "zebra giraffe").map((h) => h.sessionId)).toEqual(["a"]);
+  });
+
+  test("a stretch whose end is already stored adds no passage", () => {
+    const root = storeRoot();
+    const text = filler(4000);
+    const at = (n: number) => ({ uuid: `u${n}`, timestamp: `2026-01-02T03:04:0${n}.000Z` });
+    const opened = openTextForWrite(root);
+    if (opened.status !== "open") throw new Error(opened.status);
+    const ofFirst = () => {
+      const hit = search(root, "lorem")[0]!;
+      const read = readText(root, (db) => passageById(db, hit.id)!.of);
+      return read.status === "open" ? read.value : read.status;
+    };
+    try {
+      opened.store.keep({ sessionId: "s", from: null, to: at(9) }, text, null);
+      expect(ofFirst()).toBe(3);
+      opened.store.mark({ sessionId: "s", from: at(9), to: at(8) }, "skipped");
+      expect(opened.store.keep({ sessionId: "s", from: at(8), to: at(9) }, text, null)).toBe(
+        "written",
+      );
+    } finally {
+      opened.store.close();
+    }
+    expect(ofFirst()).toBe(3);
+  });
+
+  test("the text reads missing before any write and off while the switch is off", () => {
+    const root = storeRoot();
+    expect(readText(root, () => 1)).toEqual({ status: "missing" });
+
+    seedSessionText(root, [{ id: "a", text: "words" }]);
+    expect(readText(root, () => 1)).toEqual({ status: "open", value: 1 });
+    expect(readText(root, cutIsCurrent)).toEqual({ status: "open", value: true });
+
+    fs.writeFileSync(path.join(root, ".crank", "config.local.json"), '{ "session_text": false }');
+    expect(readText(root, () => 1)).toEqual({ status: "off" });
   });
 });

@@ -27,6 +27,7 @@ import { DAEMON_FILE, type DaemonState, type SpoolEntry } from "../src/hooks/lib
 import { registerProject } from "../src/hooks/lib/registry.ts";
 import { STOP_FILE } from "../src/hooks/lib/user-state.ts";
 import { EMBED_MODEL } from "../src/daemon/embedder.ts";
+import { openTextForWrite } from "../src/daemon/text-store.ts";
 import { cliVersion } from "../src/cli/version.ts";
 
 export const REPO_ROOT = path.resolve(import.meta.dir, "..");
@@ -636,6 +637,24 @@ export function readSessionText(root: string): {
     deltas: queryFile(file, "SELECT * FROM deltas ORDER BY id"),
     coverage: queryFile(file, "SELECT * FROM coverage ORDER BY session_id"),
   };
+}
+
+/** Stores each session's text as one back-filled stretch ending at `endTs` (default 2026-01-02T03:04:05.000Z). */
+export function seedSessionText(
+  root: string,
+  sessions: { id: string; text: string; endTs?: string }[],
+): void {
+  const opened = openTextForWrite(root);
+  if (opened.status !== "open") throw new Error(`expected open, got ${opened.status}`);
+  try {
+    for (const { id, text, endTs } of sessions) {
+      const to = { uuid: `end-${id}`, timestamp: endTs ?? "2026-01-02T03:04:05.000Z" };
+      const written = opened.store.keep({ sessionId: id, from: null, to }, text, null);
+      if (written !== "written") throw new Error(`expected written for ${id}, got ${written}`);
+    }
+  } finally {
+    opened.store.close();
+  }
 }
 
 /** The bytes of `sessions.db`, its `-wal` and its `-shm`, whichever exist, concatenated. */

@@ -15,6 +15,7 @@ import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { isDamaged } from "../hooks/lib/store-upkeep.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
+import { PASSAGES_DDL, clearPassages, recut, storePassages } from "./passages.ts";
 import { placeOf } from "./transcript.ts";
 
 // A project's session text: `<storeDir>/sessions.db`, the prose of each digested stretch of a session in
@@ -23,7 +24,6 @@ import { placeOf } from "./transcript.ts";
 // `purge` hold, so two writers never both move coverage from one position and coverage never skips a gap.
 
 export const SESSION_TEXT_FILE = "sessions.db";
-const SCHEMA_VERSION = 1;
 /** How long a write waits on another process holding `sessions.db`. */
 export const TEXT_BUSY_MS = 10_000;
 
@@ -55,6 +55,15 @@ CREATE TABLE coverage (
   ahead_of TEXT
 ) WITHOUT ROWID;
 `;
+
+const STEPS: ((db: sqlite.DatabaseSync) => void)[] = [
+  (db) => db.exec(DDL),
+  (db) => {
+    db.exec(PASSAGES_DDL);
+    recut(db);
+  },
+];
+const SCHEMA_VERSION = STEPS.length;
 
 export function sessionTextPath(root: string): string {
   return path.join(storeDir(root), SESSION_TEXT_FILE);
@@ -167,12 +176,12 @@ export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite
   }
 }
 
-/** Creates the tables under a write lock that re-reads the version a racing process may have moved. */
+/** Applies the schema steps above the file's version under a write lock that re-reads the version a racing process may have moved. */
 function migrate(db: sqlite.DatabaseSync): "newer" | null {
   return transaction(db, () => {
     const v = userVersion(db);
     if (v >= SCHEMA_VERSION) return v > SCHEMA_VERSION ? "newer" : null;
-    db.exec(DDL);
+    for (const step of STEPS.slice(v)) step(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return null;
   });
@@ -220,21 +229,24 @@ function keep(
   if (!standsAt(db, sessionId, from)) return "missed";
   const now = Date.now();
   if (text !== "" && !stored(db, sessionId, to)) {
-    db.prepare(
-      `INSERT INTO deltas (session_id, start_uuid, start_ts, end_uuid, end_ts, source, digest_id,
+    const inserted = db
+      .prepare(
+        `INSERT INTO deltas (session_id, start_uuid, start_ts, end_uuid, end_ts, source, digest_id,
          digest_created_at, created_at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      sessionId,
-      from?.uuid ?? null,
-      from?.timestamp ?? null,
-      to.uuid,
-      to.timestamp,
-      link ? "digest" : "backfill",
-      link?.id ?? null,
-      link?.createdAt ?? null,
-      now,
-      text,
-    );
+      )
+      .run(
+        sessionId,
+        from?.uuid ?? null,
+        from?.timestamp ?? null,
+        to.uuid,
+        to.timestamp,
+        link ? "digest" : "backfill",
+        link?.id ?? null,
+        link?.createdAt ?? null,
+        now,
+        text,
+      );
+    storePassages(db, Number(inserted.lastInsertRowid), text);
   }
   moveCoverage(db, sessionId, to, "kept", now);
   return "written";
@@ -294,6 +306,28 @@ export function readCoverage(root: string): StoreRead<Map<string, Covered>> {
     const v = userVersion(db);
     if (v !== SCHEMA_VERSION) return { status: v === 0 ? "missing" : "newer" };
     return { status: "open", value: coverageOf(db) };
+  } catch (err) {
+    return db === null ? { status: "unreadable" } : unreadableOr(err);
+  } finally {
+    db?.close();
+  }
+}
+
+export type TextRead<T> = StoreRead<T> | { status: "off" };
+
+/** `fn`'s answer over the project's session text; "off" while the switch is off, "older" until a write open has cut it. */
+export function readText<T>(root: string, fn: (db: sqlite.DatabaseSync) => T): TextRead<T> {
+  if (!sessionTextOn(root)) return { status: "off" };
+  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
+  if (!mod) return { status: "unreadable" };
+  let db: sqlite.DatabaseSync | null = null;
+  try {
+    db = openForRead(mod, sessionTextPath(root));
+    const v = db === null ? 0 : userVersion(db);
+    if (db === null || v === 0) return { status: "missing" };
+    if (v < SCHEMA_VERSION) return { status: "older" };
+    if (v > SCHEMA_VERSION) return { status: "newer" };
+    return { status: "open", value: fn(db) };
   } catch (err) {
     return db === null ? { status: "unreadable" } : unreadableOr(err);
   } finally {
@@ -361,6 +395,7 @@ function purge(db: sqlite.DatabaseSync, withSessions: WithSessions): number {
         n: number;
       };
       db.exec("DELETE FROM deltas");
+      clearPassages(db);
       moveBehind(db, sessions, "purged");
       db.prepare("UPDATE coverage SET outcome = 'purged', updated_at = ?").run(Date.now());
       return Number(held.n);
