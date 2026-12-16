@@ -9,11 +9,14 @@ import {
   gitCommit,
   localDate,
   makeCrankHome,
+  PERSON,
   plantMemory,
+  plantPassageSize,
   runCli,
   runHook,
   seedBullets,
   seedMemory,
+  seedSessionText,
   stopDigests,
   tempDir,
   ZONES,
@@ -588,7 +591,7 @@ describe("get prints bullets", () => {
   test("timeline takes an observation id only", () => {
     const root = initedCopy();
     seedBullets(root, [STYLE]);
-    for (const handle of ["b12", "#b12"]) {
+    for (const handle of ["b12", "#b12", "#t1"]) {
       expect(runCli(root, ["timeline", handle]), handle).toMatchObject({
         status: 1,
         stdout: "",
@@ -597,9 +600,99 @@ describe("get prints bullets", () => {
     }
   });
 
-  test("the command list describes get as printing observations and bullets", () => {
+  test("the command list describes get as printing observations, bullets and passages", () => {
     expect(runCli(initedCopy(), []).stdout).toContain(
-      "get             Print stored observations and bullets in full\n",
+      "get             Print stored observations, bullets and passages in full\n",
+    );
+  });
+});
+
+describe("get prints passages", () => {
+  const END_TS = "2026-01-02T23:30:00.000Z";
+  /** Three blocks of about 1,000 characters, each of which is one passage. */
+  const block = (role: string, word: string) =>
+    `[${role}]\n${`${word} `.repeat(Math.ceil(1000 / (word.length + 1)))}`.trimEnd();
+  const SESSION = [
+    block("USER", "alpha"),
+    block("ASSISTANT", "bravo"),
+    block("USER", "charlie"),
+  ].join("\n\n");
+  const dayIn = (TZ: string) => new Date(END_TS).toLocaleDateString("en-CA", { timeZone: TZ });
+
+  test("a passage prints its header in the local zone, its place in the session and its neighbours, then its text", () => {
+    const root = initedCopy();
+    seedSessionText(root, [{ id: "s1", text: SESSION, endTs: END_TS }]);
+    for (const TZ of ZONES) {
+      const day = dayIn(TZ);
+      const [first, middle, last] = ["#t1", "t2", "#t3"].map((h) =>
+        runCli(root, ["get", h], { TZ }),
+      );
+      expect(first).toMatchObject({ status: 0 });
+      expect(first!.stdout).toStartWith(
+        `#t1 ${day} passage 1 of 3 (after #t2)\n[USER]\nalpha alpha `,
+      );
+      expect(middle!.stdout).toStartWith(
+        `#t2 ${day} passage 2 of 3 (before #t1, after #t3)\n[ASSISTANT]\nbravo `,
+      );
+      expect(last!.stdout).toStartWith(`#t3 ${day} passage 3 of 3 (before #t2)\n[USER]\ncharlie `);
+      expect(last!.stdout.endsWith("charlie\n")).toBe(true);
+    }
+    expect(dayIn(ZONES[0]!)).not.toBe(dayIn(ZONES[1]!));
+  });
+
+  test("a lone passage has no parenthesis, and handles mix with observations in the order given", () => {
+    const root = initedCopy();
+    seedMemory(root, [{ title: "Gizmo today" }]);
+    seedSessionText(root, [{ id: "s1", text: "[USER]\nonly one", endTs: END_TS }]);
+    const run = runCli(root, ["get", "t1", "1", "t9"]);
+    expect(run.status).toBe(0);
+    expect(run.stdout.trimEnd().split("\n\n")).toEqual([
+      expect.stringMatching(/^#t1 \d{4}-\d{2}-\d{2} passage 1 of 1\n\[USER\]\nonly one$/),
+      expect.stringMatching(/^#1 \S+ discovery Gizmo today\nsession: /),
+    ]);
+  });
+
+  test("another project's passage opens under its project name, and a handle no passage holds is not found", () => {
+    const ws = workspace();
+    seedSessionText(ws.storefront, [{ id: "front", text: SESSION, endTs: END_TS }]);
+    seedSessionText(ws.H, [{ id: "home", text: "[USER]\nhome text", endTs: END_TS }]);
+    const run = runCli(ws.H, ["get", "storefront#t2", "t1"], { CRANK_HOME: ws.home });
+    expect(run.status).toBe(0);
+    expect(run.stdout.trimEnd().split("\n\n")).toEqual([
+      expect.stringMatching(
+        /^storefront#t2 \S+ passage 2 of 3 \(before storefront#t1, after storefront#t3\)\n\[ASSISTANT\]/,
+      ),
+      expect.stringMatching(/^#t1 \S+ passage 1 of 1\n\[USER\]\nhome text$/),
+    ]);
+
+    expect(runCli(ws.H, ["get", "#t99"], { CRANK_HOME: ws.home })).toMatchObject({
+      status: 1,
+      stdout: "",
+      stderr: "crank-mem: no passage found.\n",
+    });
+
+    const root = initedCopy();
+    seedSessionText(root, [{ id: "s1", text: SESSION, endTs: END_TS }]);
+    expect(runCli(root, ["get", "#t1"]).status).toBe(0);
+    plantPassageSize(root, 999);
+    // The next write open cuts the stored text again, so the old ids answer as not found.
+    seedSessionText(root, [{ id: "s2", text: "[USER]\nlater", endTs: END_TS }]);
+    expect(runCli(root, ["get", "#t1"])).toMatchObject({
+      status: 1,
+      stdout: "",
+      stderr: "crank-mem: no passage found.\n",
+    });
+  });
+
+  test("get refuses a passage while session text is off", () => {
+    const root = initedCopy();
+    seedSessionText(root, [{ id: "s1", text: SESSION, endTs: END_TS }]);
+    expect(runCli(root, ["session-text", "off"], PERSON).status).toBe(0);
+    const run = runCli(root, ["get", "#t1"]);
+    expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toStartWith(
+      "crank-mem: session text is off here; `crank-mem session-text on` shows it again.\n",
     );
   });
 });

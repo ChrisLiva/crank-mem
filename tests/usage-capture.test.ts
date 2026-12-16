@@ -18,6 +18,7 @@ import {
   seedBullets,
   seedMemory,
   seedPreferences,
+  seedSessionText,
   tempDir,
 } from "./helpers.ts";
 import { RECALL_BULLET } from "../src/hooks/lib/injection.ts";
@@ -550,6 +551,24 @@ describe("usage capture: the search, timeline and get lines", () => {
     expect(both).toMatchObject({ channel: "get", requested: [first], found: [first] });
     expect(onlyBullet).toMatchObject({ channel: "get", requested: [], found: [] });
   });
+
+  test("a get of a passage records its id beside the observation ids", () => {
+    const root = makeCrankProject();
+    const [first] = seedMemory(root, [{ title: "Gamma" }]);
+    seedSessionText(root, [{ id: "s1", text: "[USER]\nsprocket" }]);
+    expect(claudeCli(root, ["get", "t1", String(first), "t9"]).status).toBe(0);
+    expect(claudeCli(root, ["get", String(first)]).status).toBe(0);
+    expect(claudeCli(root, ["get", "t9", String(first)]).status).toBe(0);
+    const [withPassage, without, missed] = usageLines(root);
+    expect(withPassage).toMatchObject({
+      channel: "get",
+      requested: [first],
+      found: [first],
+      passages: [1],
+    });
+    expect(without).not.toHaveProperty("passages");
+    expect(missed).not.toHaveProperty("passages");
+  }, 30_000);
 
   test("timeline and get record their anchor or ids and what they printed", () => {
     const root = makeCrankProject();

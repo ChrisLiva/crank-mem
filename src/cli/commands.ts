@@ -55,7 +55,7 @@ export const COMMANDS = {
     bool: [],
   },
   get: {
-    summary: "Print stored observations and bullets in full",
+    summary: "Print stored observations, bullets and passages in full",
     usage: "Usage: crank-mem get <id...>",
     value: [],
     bool: [],

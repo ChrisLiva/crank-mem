@@ -79,7 +79,7 @@ export type UsageEvent =
       ms: number;
     }
   | { channel: "timeline"; anchor: number; depth: number; ids: number[] | null }
-  | { channel: "get"; requested: number[]; found: number[] }
+  | { channel: "get"; requested: number[]; found: number[]; passages?: number[] }
   | {
       channel: "outline";
       path: string | null;

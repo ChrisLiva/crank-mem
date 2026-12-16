@@ -1,6 +1,12 @@
 import * as path from "node:path";
 import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
-import { searchPassages, type PassageHit, type PassageQuery } from "../daemon/passages.ts";
+import {
+  passageById,
+  searchPassages,
+  type Passage,
+  type PassageHit,
+  type PassageQuery,
+} from "../daemon/passages.ts";
 import { redact } from "../daemon/redact.ts";
 import { readText } from "../daemon/text-store.ts";
 import type { Bullet, BulletKind } from "../hooks/lib/bullet-store.ts";
@@ -682,17 +688,45 @@ export async function get(args: string[]): Promise<number> {
     blocks.push(...found);
   }
   if (blocks.length === 0) {
-    const bulletsOnly = requested.every((h) => h.kind !== "observation");
-    console.error(`crank-mem: no ${bulletsOnly ? "bullet" : "observation"} found.`);
+    console.error(`crank-mem: no ${notFoundNoun(requested)} found.`);
     return 1;
   }
   console.log(blocks.join("\n\n"));
   return 0;
 }
 
+/** What a get that found nothing names: `passage` when every handle was one, `bullet` when none was an observation, else `observation`. */
+function notFoundNoun(handles: Handle[]): string {
+  if (handles.every((h) => h.kind === "passage")) return "passage";
+  return handles.every((h) => h.kind !== "observation") ? "bullet" : "observation";
+}
+
+const TEXT_OFF_NOTE =
+  "crank-mem: session text is off here; `crank-mem session-text on` shows it again.";
+
+/** The passages `store`'s `t` handles name that its session text holds, by id; the current project's note prints when its text reads off. */
+function readPassages(store: HandleStore, current: string, ids: number[]): Map<number, Passage> {
+  if (ids.length === 0) return new Map();
+  const r = readText(store.root, (db) => ids.map((id) => passageById(db, id)));
+  if (r.status === "off" && store.root === current) console.error(TEXT_OFF_NOTE);
+  const found = r.status === "open" ? r.value.filter((p): p is Passage => p !== null) : [];
+  return new Map(found.map((p) => [p.id, p]));
+}
+
+/** `<name>#t<id> <date> passage <n> of <total> (before …, after …)`, then the text without the blank lines that ended its passage; the parenthesis names only the neighbours there are. */
+function formatPassage(p: Passage, prefix: string): string {
+  const neighbours = [
+    p.before === null ? null : `before ${prefix}${p.before}`,
+    p.after === null ? null : `after ${prefix}${p.after}`,
+  ].filter((n) => n !== null);
+  const near = neighbours.length > 0 ? ` (${neighbours.join(", ")})` : "";
+  const header = `${prefix}${p.id} ${localDate(Date.parse(p.endTs))} passage ${p.position} of ${p.of}${near}`;
+  return `${header}\n${p.text.trimEnd()}`;
+}
+
 /**
  * `store`'s blocks for its handles in the order given, after its usage line, which records observation ids
- * only; null once the current store's note is printed.
+ * and, when it found one, passage ids; null once the current store's note is printed.
  */
 async function getFrom(store: HandleStore, current: string): Promise<string[] | null> {
   if (store.preferences) return getPreferences(store);
@@ -700,7 +734,7 @@ async function getFrom(store: HandleStore, current: string): Promise<string[] | 
     store.handles.filter((h) => h.kind === kind).map((h) => h.id);
   const [observationIds, bulletIds] = [idsOf("observation"), idsOf("bullet")];
   const r =
-    store.handles.length === 0
+    observationIds.length + bulletIds.length === 0
       ? { status: "open" as const, value: { observations: [], bullets: [] } }
       : await readStore(store.root, (memory) => ({
           observations: memory.get(observationIds),
@@ -712,17 +746,21 @@ async function getFrom(store: HandleStore, current: string): Promise<string[] | 
     return null;
   }
   const { observations, bullets } = r.value;
+  const passages = readPassages(store, current, idsOf("passage"));
   recordUsage(store.root, cliActor(), {
     channel: "get",
     requested: observationIds,
     found: observations.map((o) => o.id),
+    ...(passages.size > 0 && { passages: [...passages.keys()] }),
   });
   const observationById = new Map(observations.map((o) => [o.id, o]));
   const bulletById = new Map(bullets.map((b) => [b.id, b]));
   return store.handles.flatMap((h) => {
     const o = h.kind === "observation" ? observationById.get(h.id) : undefined;
     const b = h.kind === "bullet" ? bulletById.get(h.id) : undefined;
+    const p = h.kind === "passage" ? passages.get(h.id) : undefined;
     if (o) return [store.name + formatObservation(o, store.root)];
+    if (p) return [formatPassage(p, `${store.name}#t`)];
     return b ? [formatBullet(b, `${store.name}#b`)] : [];
   });
 }
