@@ -33,6 +33,7 @@ import { scanCompleteLine, startParsing, writeFileFacts } from "./scan.ts";
 import { ensureDaemon } from "../hooks/lib/spool.ts";
 import { readStopState } from "../hooks/lib/user-state.ts";
 import { textDue } from "../daemon/text-fill.ts";
+import { openTextForWrite, sessionTextOn, sessionTextPath } from "../daemon/text-store.ts";
 import { announceSessionText } from "./session-text.ts";
 
 // Non-interactive. Once per run it installs the tool's packages and, in a
@@ -132,11 +133,16 @@ export async function repairProject(
 }
 
 /**
- * For a project with digests on, announces session text until `sessionTextAnnounced` and starts the daemon
- * when `textDue`. A throw costs only this step.
+ * Opens an existing `sessions.db` to write while session text is on, so an older file is cut; then, for a
+ * project with digests on, announces session text until `sessionTextAnnounced` and starts the daemon when
+ * `textDue`. A throw costs only this step.
  */
 function sessionTextStep(root: string, crankDir: string): void {
   try {
+    if (fs.existsSync(sessionTextPath(root)) && sessionTextOn(root)) {
+      const opened = openTextForWrite(root);
+      if (opened.status === "open") opened.store.close();
+    }
     const config = loadConfig(crankDir);
     if (!config.digest) return;
     if (!sessionTextAnnounced(storeDir(root))) announceSessionText(root, "upgrade");

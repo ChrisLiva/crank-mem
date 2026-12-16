@@ -3,9 +3,10 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import { CRANK_DIR } from "../src/hooks/lib/config.ts";
+import { CRANK_DIR, markSessionTextAnnounced } from "../src/hooks/lib/config.ts";
 import { readStoreSync, type Position } from "../src/hooks/lib/memory.ts";
-import { openTextForWrite } from "../src/daemon/text-store.ts";
+import { searchPassages } from "../src/daemon/passages.ts";
+import { openTextForWrite, readText } from "../src/daemon/text-store.ts";
 import {
   BROKEN_LOCAL,
   BROKEN_LOCAL_LINE,
@@ -23,6 +24,7 @@ import {
   gitCommit,
   makeCrankHome,
   makeCrankProject,
+  plantOldSessionText,
   readSessionText,
   runCli,
   seedMemory,
@@ -1022,6 +1024,19 @@ describe("upgrade", () => {
     const person = runCli(root, ["upgrade"], PERSON);
     expect(person.stdout).toContain(LINE);
     expect(readLocal(root).session_text_announced).toBe(true);
+  });
+
+  test("upgrade cuts the stored text of a file from before passages", () => {
+    const root = digestProject({}, temps);
+    markSessionTextAnnounced(path.join(root, CRANK_DIR));
+    plantOldSessionText(root, [{ id: "a", text: "[USER]\nwhere is the zanzibar ledger kept" }]);
+
+    expect(runCli(root, ["upgrade"], PERSON).status).toBe(0);
+
+    const read = readText(root, (db) =>
+      searchPassages(db, { text: "zanzibar", sinceMs: null, limit: 5 }).map((hit) => hit.sessionId),
+    );
+    expect(read).toEqual({ status: "open", value: ["a"] });
   });
 
   test("an agent's digest on prints the line and records nothing, and the next person's run prints it again and records it", () => {
