@@ -374,6 +374,37 @@ describe("upgrade --all", () => {
     expect(run.status).toBe(1);
   });
 
+  test("a single-project upgrade waits for a held repair lock, then reports busy and changes nothing", () => {
+    const { home, a } = twoProjects();
+    const config = path.join(a, ".crank/config.json");
+    const before = fs.readFileSync(config);
+    fs.writeFileSync(
+      path.join(a, ".crank/repair.lock"),
+      JSON.stringify({ pid: process.pid, hostname: os.hostname(), acquiredAt: Date.now() }),
+    );
+    const run = runCli(a, ["upgrade"], {
+      CRANK_HOME: home,
+      PATH: `${fakeTool("bun", 0).dir}:${process.env.PATH}`,
+    });
+    expect(run.stderr).toContain(
+      `crank-mem: another crank-mem run is repairing ${a}; run crank-mem upgrade again when it finishes`,
+    );
+    expect(fs.readFileSync(config)).toEqual(before);
+    expect(run.status).toBe(1);
+  }, 20_000);
+
+  test("a single-project upgrade prints no repairing heading and leaves no repair lock", () => {
+    const { home, a } = twoProjects();
+    const run = runCli(a, ["upgrade"], {
+      CRANK_HOME: home,
+      PATH: `${fakeTool("bun", 0).dir}:${process.env.PATH}`,
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toContain("crank-mem: repairing");
+    expect(vendored(a)).toBe(cliVersion());
+    expect(fs.existsSync(path.join(a, ".crank/repair.lock"))).toBe(false);
+  });
+
   test("a project whose scan throws does not stop the next one", () => {
     const { home, a, b } = twoProjects();
     const storeIn = (root: string) => path.join(root, ".crank/code.db");

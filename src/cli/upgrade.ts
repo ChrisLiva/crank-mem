@@ -37,10 +37,10 @@ import { openTextForWrite, sessionTextOn, sessionTextPath } from "../daemon/text
 import { announceSessionText } from "./session-text.ts";
 
 // Non-interactive. Once per run it installs the tool's packages and, in a
-// clone, rebuilds a dashboard not built for this version. `--all` repairs every
-// registered project, each under its repair lock. Of config.json it updates
-// only vendored_version, a missing codex and a missing name, and it moves
-// clone_root to config.local.json; it brings code.db's file facts current and
+// clone, rebuilds a dashboard not built for this version. Every repair runs
+// under its project's repair lock; `--all` repairs every registered project.
+// Of config.json it updates only vendored_version, a missing codex and a missing
+// name, and it moves clone_root to config.local.json; it brings code.db's file facts current and
 // deletes the retired anatomy files, announces session text once and starts the
 // daemon for digested sessions that lack their text; a `config.local.json` that
 // does not parse fails the repair.
@@ -57,8 +57,13 @@ export async function run(args: string[]): Promise<number> {
   const project = openProject();
   if (!project) return 1;
   const toolFailed = upgradeTool();
-  const repaired = await repairProject(project.root, { lock: false });
-  return repaired === "failed" || toolFailed ? 1 : 0;
+  const repaired = await repairProject(project.root, { heading: false });
+  if (repaired === "busy") {
+    console.error(
+      `crank-mem: another crank-mem run is repairing ${project.root}; run crank-mem upgrade again when it finishes`,
+    );
+  }
+  return repaired !== "ok" || toolFailed ? 1 : 0;
 }
 
 /**
@@ -94,20 +99,20 @@ function importPreferencesFile(): boolean {
   return false;
 }
 
-/** The lock `--all` holds while it repairs a project, so two repairs of one project never overlap. */
+/** The lock every repair holds on its project, so two repairs of one project never overlap. */
 export const REPAIR_LOCK_FILE = "repair.lock";
 
 /** The files the anatomy kept before code.db; `upgrade` deletes them. */
 const RETIRED_ANATOMY_FILES = ["anatomy.md", "anatomy-index.json", "anatomy-index.lock"];
 
 /**
- * Repairs the project at `root`; `"missing"` when it has no config. With
- * `lock`, the repair runs under its repair lock, headed by the root it
- * repairs, and a lock not won within the CLI budget is `"busy"`.
+ * Repairs the project at `root` under its repair lock; `"missing"` when it has
+ * no config, `"busy"` when the lock is not won within the CLI budget. With
+ * `heading`, the repair first prints the root it repairs.
  */
 export async function repairProject(
   root: string,
-  opts: { lock: boolean },
+  opts: { heading: boolean },
 ): Promise<"ok" | "failed" | "busy" | "missing"> {
   const crankDir = path.join(root, CRANK_DIR);
   if (!fs.existsSync(path.join(crankDir, CONFIG_FILE))) return "missing";
@@ -121,17 +126,15 @@ export async function repairProject(
     }
   };
   // withLock's callback is synchronous, so the whole repair stays inside it.
-  const result = opts.lock
-    ? withLock(
-        crankDir,
-        CLI_LOCK_BUDGET_MS,
-        () => {
-          console.log(`crank-mem: repairing ${root}`);
-          return repair();
-        },
-        REPAIR_LOCK_FILE,
-      )
-    : repair();
+  const result = withLock(
+    crankDir,
+    CLI_LOCK_BUDGET_MS,
+    () => {
+      if (opts.heading) console.log(`crank-mem: repairing ${root}`);
+      return repair();
+    },
+    REPAIR_LOCK_FILE,
+  );
   if (result === null) return "busy";
   refreshCodeFacts(root, crankDir);
   removeRetiredFiles(crankDir);
@@ -201,7 +204,7 @@ function removeRetiredFiles(crankDir: string): void {
 export async function repairAll(): Promise<number> {
   let status = 0;
   for (const root of registeredRoots()) {
-    const result = await repairProject(root, { lock: true });
+    const result = await repairProject(root, { heading: true });
     if (result === "missing") console.log(`${root}: missing, skipped`);
     else if (result === "busy") console.log(`${root}: busy, skipped`);
     else if (result === "failed") status = 1;
