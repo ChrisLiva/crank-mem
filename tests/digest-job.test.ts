@@ -623,6 +623,32 @@ describe("digest job user attribution (black-box)", () => {
 describe("digest job failure classes (black-box)", () => {
   const ok = () => ({ lines: okStream(SAMPLE_DIGEST) });
 
+  test("a symbol check that throws stores the paid digest without symbols and settles the entry", () => {
+    const root = digestProject({}, temps);
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export function run() {}\n");
+    const opened = openCodeDb(root, "write");
+    refreshFileFacts(root, loadConfig(path.join(root, CRANK_DIR)), opened.db!, Infinity);
+    opened.db!.exec(
+      "CREATE TRIGGER refuse_parse BEFORE UPDATE OF parsed_size ON files " +
+        "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    opened.db!.close();
+
+    const scripted = structuredClone(SAMPLE_DIGEST);
+    scripted.observations[1]!.symbols = [{ file: "src/a.ts", name: "run" }];
+    const { job, fake, spool } = journey(root, [{ lines: okStream(scripted) }]);
+
+    expect(job.status).toBe(0);
+    expect(fake.calls().length).toBe(1);
+    expect(spool).toEqual([]);
+    expect(job.stderr).toMatch(/crank-mem: symbol check for \S+ skipped \(/);
+    expect(search(root, "EEXIST")).toMatch(/ bugfix Lock file writes retry on EEXIST\n$/);
+    const got = runCli(root, ["get", "1", "2", "3"]);
+    expect(got.status).toBe(0);
+    expect(got.stdout).not.toContain("\nsymbols:\n");
+  }, 30_000);
+
   test.each([
     ["logged out", AUTH_LOGGED_OUT, "login"],
     ["an oauth token", AUTH_OAUTH_TOKEN, "credential"],

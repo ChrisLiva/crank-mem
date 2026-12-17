@@ -215,8 +215,7 @@ async function anchorShare<S extends Share>(share: S): Promise<S> {
     ...new Set(share.observations.flatMap((o) => (o.symbols ?? []).map((s) => s.path))),
   ];
   if (paths.length === 0) return share;
-  const config = loadConfig(path.join(share.root, CRANK_DIR));
-  const status = await parseNamed(share.root, config, paths, { busyMs: CODE_DB_BUSY_MS });
+  const status = await parseShareFiles(share.root, paths);
   const resolved =
     status !== "open"
       ? null
@@ -234,6 +233,20 @@ async function anchorShare<S extends Share>(share: S): Promise<S> {
     ...share,
     observations: share.observations.map((o, i) => ({ ...o, symbols: resolved?.[i] ?? [] })),
   };
+}
+
+/** `parseNamed`'s status for the share's named files; a throw prints one line and reads as `unreadable`. */
+async function parseShareFiles(
+  root: string,
+  paths: string[],
+): Promise<Awaited<ReturnType<typeof parseNamed>>> {
+  try {
+    const config = loadConfig(path.join(root, CRANK_DIR));
+    return await parseNamed(root, config, paths, { busyMs: CODE_DB_BUSY_MS });
+  } catch (err) {
+    console.error(`crank-mem: symbol check for ${projectName(root)} skipped (${errorCode(err)}).`);
+    return "unreadable";
+  }
 }
 
 /**
