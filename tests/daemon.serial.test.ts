@@ -294,6 +294,19 @@ describe("daemon ownership (real processes)", () => {
     expect(daemonPid(e.home)).toBe(winner.proc.pid);
   }, 30_000);
 
+  test("a daemon that cannot create daemon.json says why and exits 1, not as a second daemon", () => {
+    const e = setup();
+    fs.chmodSync(e.home, 0o500);
+    let run: ReturnType<typeof runCli>;
+    try {
+      run = runCli(e.home, ["daemon", "--once"], e.env);
+    } finally {
+      fs.chmodSync(e.home, 0o700);
+    }
+    expect(run.stderr).toContain("crank-mem: could not start the daemon (EACCES");
+    expect(run.status).toBe(1);
+  });
+
   test("a daemon whose file names another pid exits 0 at its next sweep and leaves the file", async () => {
     const e = setup();
     const d = daemon(["--sweep-ms", "50"], e);

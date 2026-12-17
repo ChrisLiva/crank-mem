@@ -98,7 +98,14 @@ export async function run(args: string[]): Promise<number> {
   ensureCrankHome();
   const file = path.join(crankHome(), DAEMON_FILE);
   const startVersion = cliVersion();
-  if (!claim(file, startVersion)) return 0;
+  let claimed: boolean;
+  try {
+    claimed = claim(file, startVersion);
+  } catch (err) {
+    console.error(`crank-mem: could not start the daemon (${errorMessage(err)})`);
+    return 1;
+  }
+  if (!claimed) return 0;
   const daemon = new Daemon(file, startVersion, opts);
   try {
     await daemon.loop();
@@ -122,19 +129,21 @@ function claim(file: string, version: string): boolean {
   return create(file, version);
 }
 
+/** Creates daemon.json; false when it exists. Any other error throws, so it is never read as another daemon. */
 function create(file: string, version: string): boolean {
   let fd: number;
   try {
     fd = fs.openSync(file, "wx", 0o600);
-  } catch {
-    return false;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw err;
   }
   try {
     fs.writeSync(fd, JSON.stringify(state(version)));
     return true;
-  } catch {
+  } catch (err) {
     fs.rmSync(file, { force: true });
-    return false;
+    throw err;
   } finally {
     fs.closeSync(fd);
   }
