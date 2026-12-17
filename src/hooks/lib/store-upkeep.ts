@@ -109,6 +109,16 @@ export function isDamaged(err: unknown): boolean {
 }
 
 /**
+ * An error no retry of a restore clears: SQLITE_READONLY (8), SQLITE_IOERR (10), SQLITE_FULL (13),
+ * SQLITE_CANTOPEN (14), or a damaged file. A held lock does not reliably carry SQLITE_BUSY: bun 1.4's
+ * backup() reports it as errcode 0.
+ */
+export function isLasting(err: unknown): boolean {
+  const code = (err as { errcode?: unknown } | null)?.errcode;
+  return isDamaged(err) || (typeof code === "number" && [8, 10, 13, 14].includes(code & 0xff));
+}
+
+/**
  * Before a restore: saves the store as a daily-named snapshot, or, when it is damaged
  * (SQLITE_NOTADB / SQLITE_CORRUPT), moves it and its -wal/-shm to `<stamp>.damaged*`.
  * Null when no store exists. Throws any other failure.

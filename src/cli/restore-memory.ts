@@ -60,6 +60,8 @@ async function restoreFrom(
         ? `crank-mem: cannot restore from ${source}: ${result.detail}`
         : `crank-mem: cannot restore: ${result.detail}.`,
     );
+    if (result.status !== "invalid" && result.savedAs !== null)
+      console.log(`  the store was saved first at ${result.savedAs}`);
     return false;
   }
   console.log(`restored ${path.basename(storeFile)} from ${source}`);

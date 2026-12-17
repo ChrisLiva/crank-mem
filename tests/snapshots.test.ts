@@ -524,6 +524,30 @@ db.close();
     expect(search(long.root, "canary")).toContain("Restore canary yankee");
   }, 40_000);
 
+  test("a store the restore cannot write fails at once with SQLite's reason and names the saved copy", () => {
+    const { root, real } = restoreProject();
+    const store = memoryPath(root);
+    const before = snapshots(root);
+    fs.chmodSync(store, 0o444);
+    const started = Date.now();
+    let run: ReturnType<typeof runCli>;
+    try {
+      run = runCli(root, ["restore-memory"]);
+    } finally {
+      for (const f of [store, `${store}-wal`, `${store}-shm`])
+        if (fs.existsSync(f)) fs.chmodSync(f, 0o644);
+    }
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toBe("crank-mem: cannot restore: attempt to write a readonly database.\n");
+    const saved = snapshots(root).filter((n) => !before.includes(n));
+    expect(saved).toHaveLength(1);
+    expect(run.stdout).toBe(
+      `  the store was saved first at ${path.join(real, ".crank/backups/memory", saved[0]!)}\n`,
+    );
+    expect(search(root, "canary")).toContain("Restore canary yankee");
+  }, 30_000);
+
   test("a version-1 snapshot is migrated after the restore, and a failed migration still counts as restored", () => {
     const root = project();
     writeV1Store(root);

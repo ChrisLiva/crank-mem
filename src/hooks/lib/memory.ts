@@ -33,7 +33,7 @@ import * as searching from "./memory-search.ts";
 import * as writes from "./memory-write.ts";
 import { idOfName, projectResolver } from "./registry.ts";
 import type { Neighbour } from "./related-files.ts";
-import { saveCurrentStore, snapshotBeforeMigration } from "./store-upkeep.ts";
+import { isLasting, saveCurrentStore, snapshotBeforeMigration } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
 import type {
   ConsolidationOutcome,
@@ -559,7 +559,7 @@ export function migrateStore(root: string): StoreMigration {
   }
 }
 
-/** A restore retries a locked store every RESTORE_RETRY_MS for RESTORE_WAIT_MS. */
+/** A restore retries every RESTORE_RETRY_MS for RESTORE_WAIT_MS, unless the error is one no retry clears (isLasting). */
 const RESTORE_WAIT_MS = 10_000;
 const RESTORE_RETRY_MS = 100;
 
@@ -577,14 +577,17 @@ function snapshotProblem(src: sqlite.DatabaseSync, maxVersion: number): string |
 
 /**
  * Copies `snapshotFile` over `storeFile`, first saving the current store as a daily snapshot; the snapshot's
- * `user_version` must be 1 to `maxVersion`. savedAs: where the previous store went, null when there was none.
+ * `user_version` must be 1 to `maxVersion`. savedAs: where the current store was saved or moved before the copy, null when
+ * there was none; a `busy` or `failed` result carries it too.
  */
 export async function restoreMemory(
   storeFile: string,
   snapshotFile: string,
   maxVersion: number,
 ): Promise<
-  { status: "restored"; savedAs: string | null } | { status: "invalid" | "busy"; detail: string }
+  | { status: "restored"; savedAs: string | null }
+  | { status: "invalid"; detail: string }
+  | { status: "busy" | "failed"; detail: string; savedAs: string | null }
 > {
   const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
   if (!mod) throw new Error("node:sqlite is unavailable");
@@ -605,9 +608,14 @@ export async function restoreMemory(
       try {
         await mod.backup(src, storeFile);
         break;
-      } catch {
+      } catch (err) {
+        if (isLasting(err)) return { status: "failed", detail: errorMessage(err), savedAs };
         if (Date.now() - firstMs >= RESTORE_WAIT_MS)
-          return { status: "busy", detail: `${path.basename(storeFile)} stayed locked for 10 s` };
+          return {
+            status: "busy",
+            detail: `${path.basename(storeFile)} stayed locked for 10 s`,
+            savedAs,
+          };
         await new Promise((resolve) => setTimeout(resolve, RESTORE_RETRY_MS));
       }
     }
