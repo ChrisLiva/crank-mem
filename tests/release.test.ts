@@ -57,7 +57,6 @@ describe("pack-release", () => {
       "bin/crank-mem",
       "src/cli/main.ts",
       "src/hooks/session-start.ts",
-      "src/hooks/bunfig.toml",
       "package.json",
       "bun.lock",
       "dashboard/dist/index.html",

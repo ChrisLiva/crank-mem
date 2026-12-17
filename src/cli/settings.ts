@@ -43,21 +43,20 @@ function commandParts(
   runtime: CrankConfig["runtime"],
   script: string,
   agent: Agent,
-): { runner: string; p: string; c: string } {
+): { runner: string; p: string } {
   const runner = runtime === "bun" ? "bun" : "node --disable-warning=ExperimentalWarning";
   // Claude expands $CLAUDE_PROJECT_DIR; Codex runs hooks with the project cwd.
   const dir = agent === "claude" ? `"$CLAUDE_PROJECT_DIR"/.crank/hooks` : ".crank/hooks";
-  return { runner, p: `${dir}/${script}`, c: `${dir}/bunfig.toml` };
+  return { runner, p: `${dir}/${script}` };
 }
 
 export function hookCommand(runtime: CrankConfig["runtime"], script: string, agent: Agent): string {
-  const { runner, p, c } = commandParts(runtime, script, agent);
+  const { runner, p } = commandParts(runtime, script, agent);
   // A committed settings file outlives .crank/ in clean checkouts and
   // worktrees; without the script the hook exits 0 instead of failing. Bun
-  // exits 1 on a missing --config file, so a missing config exits 0 too. Bun
-  // would otherwise load the project's .env and bunfig.toml; node loads neither.
-  if (runtime === "bun")
-    return `[ ! -f ${p} ] || [ ! -f ${c} ] || bun --no-env-file --config=${c} ${p}`;
+  // would otherwise load the project's .env and bunfig.toml; --config=/dev/null
+  // points it at an empty config that exists in every checkout. Node loads neither.
+  if (runtime === "bun") return `[ ! -f ${p} ] || bun --no-env-file --config=/dev/null ${p}`;
   return `[ ! -f ${p} ] || ${runner} ${p}`;
 }
 

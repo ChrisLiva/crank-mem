@@ -8,7 +8,7 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$(readlink -f "$0" 2>/dev/null || echo "$0")"
 CLI="$DIR/../src/cli/main.ts"
 
 if command -v bun >/dev/null 2>&1; then
-  exec bun --no-env-file --config="$DIR/../src/hooks/bunfig.toml" "$CLI" "$@"
+  exec bun --no-env-file --config=/dev/null "$CLI" "$@"
 fi
 
 if command -v node >/dev/null 2>&1; then

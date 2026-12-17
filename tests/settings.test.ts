@@ -186,16 +186,13 @@ describe("wired commands", () => {
     }
   });
 
-  test("a bun hook exits 0 with empty stdout when the vendored bunfig.toml is missing", () => {
+  test("a bun hook still runs when .crank/hooks holds no bunfig.toml", () => {
     const root = makeCrankProject({ "app.ts": "export const app = 1;\n" });
     vendorHooks(path.join(root, ".crank"));
-    fs.rmSync(path.join(root, ".crank/hooks/bunfig.toml"));
+    const payload = JSON.stringify(claudeSessionStart(root));
     for (const agent of ["claude", "codex"] as const) {
-      for (const group of Object.values(crankHooks("bun", agent)).flat()) {
-        const run = runWired(group.hooks[0]!.command, root);
-        expect(run.status).toBe(0);
-        expect(run.stdout).toBe("");
-      }
+      const command = crankHooks("bun", agent).SessionStart![0]!.hooks[0]!.command;
+      expect(hookContext(runWired(command, root, payload))).toContain("project memory");
     }
   });
 

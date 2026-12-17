@@ -8,7 +8,7 @@ fixed to match.
 Amended 2026-11-18: crank-mem no longer writes the `[features]` snippet and `upgrade` removes the old one; see Findings item 1.
 Amended 2026-11-07: `uninstall --restore` no longer replays `~/.codex/config.toml`; see Decision.
 Amended 2026-12-17: crank-mem writes trust only for a handler whose command is exactly a form it emits for a script it wires, and leaves all other trust alone, including approvals the user gives in Codex for a handler that mentions `.crank/hooks/`; see Decision.
-Amended 2026-12-17: bun hook commands now pass --no-env-file --config=.crank/hooks/bunfig.toml, so every trusted_hash changes once; upgrade rewrites them under --codex-trust write, and Codex asks for one review otherwise.
+Amended 2026-12-17: bun hook commands now pass --no-env-file --config=/dev/null, so every trusted_hash changes once; upgrade rewrites them under --codex-trust write, and Codex asks for one review otherwise.
 
 ## Findings
 
