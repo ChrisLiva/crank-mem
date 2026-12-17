@@ -111,8 +111,7 @@ async function digest(
     settleEntry(stem, entry.updatedAt, "park");
     return 0;
   }
-  // A truncated delta is digested however small: its position must move past the record it held back.
-  if ((d.text.length < MIN_DELTA_CHARS && !d.truncated) || d.next === null) {
+  if (tooSmall(d) || d.next === null) {
     settleEntry(stem, entry.updatedAt, "delete");
     return 0;
   }
@@ -244,6 +243,11 @@ async function anchorShare<S extends Share>(share: S): Promise<S> {
 function sessionHead(entry: SpoolEntry, endedAt: string): string | null {
   if (isCommit(entry.head)) return entry.head;
   return commitAtOrBefore(entry.projectRoot, Date.parse(endedAt), UNCAPPED);
+}
+
+/** A truncated delta is digested however small: its position must move past the record it held back. */
+function tooSmall(d: { text: string; truncated: boolean }): boolean {
+  return d.text.length < MIN_DELTA_CHARS && !d.truncated;
 }
 
 function unreadable(file: string, d: { records: number; messages: number }): boolean {
