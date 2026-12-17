@@ -76,7 +76,8 @@ the `.crank/` ignore block back to `.gitignore` or `.git/info/exclude` when
 it is missing. An upgrade that changes nothing
 writes no backup.
 
-Hook commands are guarded, `[ ! -f <script> ] || bun <script>`, so a
+Hook commands are guarded,
+`[ ! -f <script> ] || bun --no-env-file --config=/dev/null <script>`, so a
 checkout that has the committed settings file but no `.crank/hooks/` exits 0
 instead of reporting a hook error. Codex hashes each hook command for its
 trust check, so the first upgrade that rewrites the Codex commands makes

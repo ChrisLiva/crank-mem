@@ -186,16 +186,6 @@ describe("wired commands", () => {
     }
   });
 
-  test("a bun hook still runs when .crank/hooks holds no bunfig.toml", () => {
-    const root = makeCrankProject({ "app.ts": "export const app = 1;\n" });
-    vendorHooks(path.join(root, ".crank"));
-    const payload = JSON.stringify(claudeSessionStart(root));
-    for (const agent of ["claude", "codex"] as const) {
-      const command = crankHooks("bun", agent).SessionStart![0]!.hooks[0]!.command;
-      expect(hookContext(runWired(command, root, payload))).toContain("project memory");
-    }
-  });
-
   test("the launcher ignores the working directory's .env and bunfig", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crank-launcher-"));
     fs.writeFileSync(path.join(dir, "bunfig.toml"), 'preload = ["./pre.ts"]\n');
