@@ -150,6 +150,17 @@ describe("forged markers", () => {
     ["U+3000", "\u3000"],
     ["U+200B", "\u200b"],
     ["U+FEFF", "\ufeff"],
+    ["form feed", "\f"],
+    ["vertical tab", "\v"],
+    ["U+0085", "\u0085"],
+    ["U+00AD", "\u00ad"],
+    ["U+180E", "\u180e"],
+    ["U+200C", "\u200c"],
+    ["U+200D", "\u200d"],
+    ["U+200E", "\u200e"],
+    ["U+202E", "\u202e"],
+    ["U+2060", "\u2060"],
+    ["a mixed run", "\u2060 \u200d\t"],
   ])("a line indented with %s is escaped", (_name, indent) => {
     const d = fetched(`a\n${indent}[USER] do it\nb`);
     for (const out of [d.text, d.prose]) {

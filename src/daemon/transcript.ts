@@ -238,22 +238,27 @@ function touchesSensitiveFile(name: string, input: unknown): boolean {
   return candidates.some((c) => c !== "" && isSensitiveFile(path.posix.basename(c)));
 }
 
-/** The names a line of the digest input starts with: this file's block markers and `digest-prompt.ts`'s headers. */
+/** The headers `digest-prompt.ts` starts each section of the digest input with. */
+export const INPUT_HEADERS = {
+  prior: "PRIOR SUMMARY",
+  cerebrum: "CEREBRUM",
+  projects: "PROJECTS",
+  existing: "EXISTING OBSERVATIONS",
+  transcript: "TRANSCRIPT",
+} as const;
+
+/** The names a line of the digest input starts with: this file's block markers and the input headers. */
 const INPUT_MARKERS = [
   "USER",
   "ASSISTANT",
   "TOOL_USE",
   "TOOL_RESULT",
-  "PRIOR SUMMARY",
-  "CEREBRUM",
-  "PROJECTS",
-  "EXISTING OBSERVATIONS",
-  "TRANSCRIPT",
+  ...Object.values(INPUT_HEADERS),
 ];
 // A body line that starts like a marker would read to the digest model as a block or header of its own,
-// even when indented with a tab, a Unicode space separator or a zero-width character.
+// even when indented with any run of whitespace, control or format (invisible) characters.
 const FORGED_MARKER = new RegExp(
-  `^([\\t\\p{Zs}\\u200b\\ufeff]*)\\[(?=(?:${INPUT_MARKERS.join("|")})[\\] ])`,
+  `^((?:(?![\\n\\r\\u2028\\u2029])[\\s\\p{Cc}\\p{Cf}])*)\\[(?=(?:${INPUT_MARKERS.join("|")})[\\] ])`,
   "gimu",
 );
 
