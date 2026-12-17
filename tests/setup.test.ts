@@ -3,7 +3,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { cliVersion } from "../src/cli/version.ts";
-import { REPO_ROOT, dashboardFixture, makeCrankHome, runCli, stopDigests } from "./helpers.ts";
+import {
+  REPO_ROOT,
+  type CliRun,
+  dashboardFixture,
+  makeCrankHome,
+  runCli,
+  stopDigests,
+} from "./helpers.ts";
 import {
   fakeTool,
   initedCopy,
@@ -344,6 +351,25 @@ describe("upgrade --all", () => {
     fs.writeFileSync(path.join(a, ".claude/settings.local.json"), "{not json");
     const run = upgradeAll(home, fakeTool("bun", 0));
     expect(run.stderr).toContain("crank-mem: could not re-wire Claude Code hooks");
+    expect(vendored(b)).toBe(cliVersion());
+    expect(run.status).toBe(1);
+  });
+
+  test("a repair that throws in one project still repairs the next and exits 1", () => {
+    const { home, a, b } = twoProjects();
+    const config = path.join(a, ".crank/config.json");
+    // A clone_root left in config.json makes the repair save config.json, which the mode refuses.
+    const raw = JSON.parse(fs.readFileSync(config, "utf-8"));
+    fs.writeFileSync(config, JSON.stringify({ ...raw, clone_root: "/elsewhere" }, null, 2));
+    fs.chmodSync(config, 0o444);
+    let run: CliRun;
+    try {
+      run = upgradeAll(home, fakeTool("bun", 0));
+    } finally {
+      fs.chmodSync(config, 0o644);
+    }
+    expect(run.stderr).toContain(`crank-mem: could not repair ${a} (`);
+    expect(run.stderr).not.toContain("    at ");
     expect(vendored(b)).toBe(cliVersion());
     expect(run.status).toBe(1);
   });

@@ -112,7 +112,14 @@ export async function repairProject(
   const crankDir = path.join(root, CRANK_DIR);
   if (!fs.existsSync(path.join(crankDir, CONFIG_FILE))) return "missing";
   if (brokenLocalConfig(crankDir)) return "failed";
-  const repair = () => (repairSync(root, crankDir) ? "failed" : "ok");
+  const repair = (): "ok" | "failed" => {
+    try {
+      return repairSync(root, crankDir) ? "failed" : "ok";
+    } catch (err) {
+      console.error(`crank-mem: could not repair ${root} (${errorMessage(err)})`);
+      return "failed";
+    }
+  };
   // withLock's callback is synchronous, so the whole repair stays inside it.
   const result = opts.lock
     ? withLock(
