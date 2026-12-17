@@ -42,8 +42,7 @@ export function computeProjectId(
     ["rev-list", "--max-parents=0", "--first-parent", "HEAD"],
     ROOT_TIMEOUT_MS,
   );
-  if ("error" in roots)
-    return { unavailable: roots.error.startsWith("exit") ? "no commits yet" : "git failed" };
+  if ("error" in roots) return { unavailable: roots.exited ? "no commits yet" : "git failed" };
   const sha = roots.stdout.trim().split("\n")[0] ?? "";
   if (!isCommit(sha)) return { unavailable: "git failed" };
   const prefix = runGit(root, ["rev-parse", "--show-prefix"]);

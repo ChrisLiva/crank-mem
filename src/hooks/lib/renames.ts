@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { readRepoHead, runGit } from "./activity.ts";
+import { type GitRun, readRepoHead, runGit } from "./activity.ts";
 import { isBusy, openCodeDb, readCodeDb } from "./code-db.ts";
 import { isCommit } from "./identity.ts";
 import { deleteMeta, metaValue, setMeta } from "./meta.ts";
@@ -70,7 +70,7 @@ function shallowBoundary(root: string, git: Git): string[] | null {
   }
 }
 
-type Git = (args: string[]) => { stdout: string } | { error: string };
+type Git = (args: string[]) => GitRun;
 
 /** True when git does not have one of the commits; null when git fails. */
 function anyMissing(commits: string[], git: Git): boolean | null {
@@ -78,7 +78,7 @@ function anyMissing(commits: string[], git: Git): boolean | null {
   for (const sha of commits) {
     const known = git(["cat-file", "-e", `${sha}^{commit}`]);
     if ("error" in known) {
-      if (!known.error.startsWith("exit ")) return null;
+      if (!known.exited) return null;
       missing = true;
     }
   }
@@ -127,7 +127,7 @@ function collect(
 ): RenameRow[] | null {
   const git: Git = (args) => {
     const ms = deadlineMs - Date.now();
-    return ms > 0 ? runGit(root, args, ms) : { error: "ETIMEDOUT" };
+    return ms > 0 ? runGit(root, args, ms) : { error: "ETIMEDOUT", exited: false };
   };
   const bases = baseCommits(root, target, last, git);
   if (bases === null) return null;

@@ -109,14 +109,14 @@ export function changesSince(
   budget.commitsLeft -= 1;
   const known = runGit(root, ["cat-file", "-e", `${sha}^{commit}`], callMs(budget));
   if ("error" in known) {
-    if (!known.error.startsWith("exit ")) return spend(budget);
+    if (!known.exited) return spend(budget);
     memo.set(key, "unknown");
     return "unknown";
   }
   const ms = callMs(budget);
   if (ms <= 0) return null;
   const diff = runGit(root, ["diff", "--name-status", "-z", "-M", "--relative", sha], ms);
-  if ("error" in diff) return diff.error.startsWith("exit ") ? null : spend(budget);
+  if ("error" in diff) return diff.exited ? null : spend(budget);
   const changes = parseNameStatus(diff.stdout);
   memo.set(key, changes);
   return changes;
@@ -140,7 +140,7 @@ export function commitAtOrBefore(root: string, ms: number, budget: GitBudget): s
     limit,
   );
   if ("error" in run) {
-    if (!run.error.startsWith("exit ")) return spend(budget);
+    if (!run.exited) return spend(budget);
     memo.set(key, null);
     return null;
   }

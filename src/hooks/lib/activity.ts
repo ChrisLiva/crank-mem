@@ -36,12 +36,15 @@ const GIT_TIMEOUT_MS = 500;
 // The listing waits for the caller's deadline, at most this long; `Infinity` gets the cap.
 const GIT_LISTING_CAP_MS = 30_000;
 
+/** A git run's stdout, or its error: `exited` when git ran and exited non-zero, else it could not finish. */
+export type GitRun = { stdout: string } | { error: string; exited: boolean };
+
 /** Run git in rootDir; on failure, the error code or exit status instead of stdout. Never throws. */
 export function runGit(
   rootDir: string,
   args: string[],
   timeoutMs: number = GIT_TIMEOUT_MS,
-): { stdout: string } | { error: string } {
+): GitRun {
   const res = spawnSync("git", ["--no-optional-locks", ...args], {
     cwd: rootDir,
     encoding: "utf-8",
@@ -49,8 +52,9 @@ export function runGit(
     maxBuffer: GIT_MAX_BUFFER,
     stdio: ["ignore", "pipe", "ignore"],
   });
-  if (res.error) return { error: (res.error as NodeJS.ErrnoException).code ?? res.error.message };
-  if (res.status !== 0) return { error: `exit ${res.status}` };
+  if (res.error)
+    return { error: (res.error as NodeJS.ErrnoException).code ?? res.error.message, exited: false };
+  if (res.status !== 0) return { error: `exit ${res.status}`, exited: true };
   return { stdout: res.stdout };
 }
 
