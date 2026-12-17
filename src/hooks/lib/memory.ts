@@ -39,6 +39,7 @@ import {
 } from "./store-open.ts";
 import { isLasting, saveCurrentStore, snapshotBeforeMigration } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
+import { createPrivateFile } from "./user-state.ts";
 import type {
   ConsolidationOutcome,
   ConsolidationRow,
@@ -549,6 +550,11 @@ export async function restoreMemory(
     const problem = snapshotProblem(src, maxVersion);
     if (problem !== null) return { status: "invalid", detail: problem };
     const savedAs = saveCurrentStore(mod, storeFile);
+    try {
+      createPrivateFile(storeFile);
+    } catch (err) {
+      return { status: "failed", detail: errorMessage(err), savedAs };
+    }
     const firstMs = Date.now();
     for (;;) {
       try {

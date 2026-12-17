@@ -77,6 +77,60 @@ describe("owner-only modes", () => {
   });
 });
 
+describe("restore-memory", () => {
+  const asDamaged = (file: string) => fs.writeFileSync(file, "not a database");
+  const asMissing = (file: string) => {
+    for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(file + suffix, { force: true });
+  };
+
+  // A restore creates the store file itself when none stands in the way, so it must create it owner-only too.
+  const modes = [
+    ["missing", asMissing],
+    ["damaged", asDamaged],
+  ] as const;
+  for (const [state, spoil] of modes) {
+    test(`a ${state} memory.db comes back 0600`, () => {
+      const p = withStores();
+      const source = path.join(p.crankDir, "source.db");
+      fs.copyFileSync(path.join(p.crankDir, "memory.db"), source);
+      const store = path.join(p.crankDir, "memory.db");
+      spoil(store);
+      const previous = process.umask(0o022);
+      try {
+        const run = cli(p.root, p.codexHome, p.home, "restore-memory", source);
+        expect([run.status, run.stderr]).toEqual([0, ""]);
+      } finally {
+        process.umask(previous);
+      }
+      for (const suffix of ["", "-wal", "-shm"]) {
+        const file = store + suffix;
+        if (suffix === "" || fs.existsSync(file))
+          expect([file, modeOf(file)]).toEqual([file, 0o600]);
+      }
+    });
+
+    test(`a ${state} preferences.db comes back 0600`, () => {
+      const p = withStores();
+      const prefs = path.join(p.home, "preferences.db");
+      const source = path.join(p.home, "source.db");
+      fs.copyFileSync(prefs, source);
+      spoil(prefs);
+      const previous = process.umask(0o022);
+      try {
+        const run = cli(p.root, p.codexHome, p.home, "restore-memory", "--user", source);
+        expect([run.status, run.stderr]).toEqual([0, ""]);
+      } finally {
+        process.umask(previous);
+      }
+      for (const suffix of ["", "-wal", "-shm"]) {
+        const file = prefs + suffix;
+        if (suffix === "" || fs.existsSync(file))
+          expect([file, modeOf(file)]).toEqual([file, 0o600]);
+      }
+    });
+  }
+});
+
 describe("commit mode", () => {
   test("upgrade changes nothing git sees in .crank", () => {
     const p = installed();
