@@ -196,6 +196,24 @@ describe("redact catches camelCase, *_KEY and newer vendor shapes", () => {
     expect(redact(input)).toBe(input);
   });
 
+  test("masks a URL password when the URL is glued to a long alphanumeric run", () => {
+    const run = "a1b2c3d4".repeat(4) + "X";
+    expect(redact(`${run}postgres://admin:hunter2@db:5432`)).toBe(
+      `${run}postgres://admin:[redacted]@db:5432`,
+    );
+  });
+
+  test("a long run before or after a URL scheme redacts in linear time", () => {
+    for (const text of [
+      "a".repeat(210_000) + "://" + "b".repeat(210_000),
+      "a://b:".repeat(35_000),
+    ]) {
+      const started = performance.now();
+      redact(text);
+      expect(performance.now() - started).toBeLessThan(200);
+    }
+  });
+
   // 200 ms is about 50 times what a linear pass took on a laptop (about 4 ms), so a
   // slow CI machine or a loaded parallel lane still passes, while the old quadratic
   // patterns (about 3 s per chain) fail.

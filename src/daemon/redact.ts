@@ -43,7 +43,7 @@ const PEM =
 // match while a word that only contains a keyword (xtoken) does not.
 const KEYED_VALUES: RegExp[] = [
   /(?<![a-z0-9])((?:[a-z0-9]*(?:password|passwd|passphrase|secret)|(?<=[_-])pass|pwd|token|secret[_-]?key[_-]?base|[a-z0-9]*(?:access|refresh|auth|session)[_-]?token|[a-z0-9]*(?:api|private|secret|session|encryption|signing|app|master|account|shared[_-]?access|secret[_-]?access)[_-]?key|aws_secret_access_key|aws_session_token)(?:[_-]key)?\b\\?["']?\s*[:=]\s*\\?["']?)((?<=")[^"\\\r\n]+|(?<=')[^'\\\r\n]+|[^\s"'\\,;]+)/gi,
-  /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:)([^\s@/]+)(?=@)/gi,
+  /([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:)([^\s@/]+)(?=@)/gi,
   /\b(authorization\s*:\s*(?:(?:bearer|basic|token|digest)\s+)?)([^\s"'\\,;]+)/gi,
 ];
 
