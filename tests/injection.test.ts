@@ -243,6 +243,28 @@ describe("excerptOf", () => {
     // A budget too small for even one bullet yields nothing rather than a fragment.
     expect(excerptOf(BULLETS, 10).text).toBe("");
   });
+
+  test("shownIds names exactly the bullets printed in full, oldest first", () => {
+    const l = lists(
+      ["Convention A"],
+      Array.from({ length: 10 }, (_, i) => `Learning ${i}: ${"detail ".repeat(30).trim()}`),
+    );
+    const ex = excerptOf(l, 900);
+    const printed = [...l.conventions, ...l.memory]
+      .filter((item) => ex.text.split("\n").includes(item.line))
+      .map((item) => item.id);
+    expect(printed.length).toBeGreaterThan(0);
+    expect(printed.length).toBeLessThan(11);
+    expect(ex.shownIds).toEqual(printed);
+    expect(ex.shownIds).toHaveLength(ex.shown);
+    // An index-only bullet is never in it, and neither is a user preference.
+    const indexed = section(ex.text, "Not shown").slice(1);
+    expect(indexed.length).toBeGreaterThan(0);
+    for (const entry of indexed)
+      expect(ex.shownIds).not.toContain(Number(/#b(\d+)/.exec(entry)![1]));
+    const withPrefs = excerptOf(lists([], ["Memory one"], ["A preference"]), 1_000_000);
+    expect(withPrefs.shownIds).toEqual([1]);
+  });
 });
 
 describe("composeInjection", () => {

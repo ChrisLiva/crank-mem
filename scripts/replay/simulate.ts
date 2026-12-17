@@ -4,13 +4,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
+import type { Bullet } from "../../src/hooks/lib/bullet-store.ts";
 import { isIndexedFile, symbolsInFile, type SymbolRow } from "../../src/hooks/lib/code-graph.ts";
 import { ownedPath } from "../../src/hooks/lib/hook-io.ts";
+import { excerptLists, excerptOf, SUBAGENT_EXCERPT_BYTES } from "../../src/hooks/lib/injection.ts";
 import type { MemoryReader } from "../../src/hooks/lib/memory.ts";
 import { ownerOf } from "../../src/hooks/lib/owner.ts";
 import { relatedFiles } from "../../src/hooks/lib/related-files.ts";
 import {
   briefPush,
+  bulletPush,
   cochangePush,
   failurePush,
   grepSymbol,
@@ -34,6 +37,8 @@ import { CochangeHistory } from "./cochange.ts";
 const HISTORY_LINES = 5;
 /** About the lines session start's recent-memory section fits in its 1,536 bytes. */
 const START_RECENT_LINES = 10;
+/** About the bytes session start's cerebrum section gets: 4,550 in this repo on 2026-12-17. */
+const START_EXCERPT_BYTES = 4500;
 const EDIT_TOOLS = new Set(["Edit", "Write", "NotebookEdit"]);
 /** The tool a subagent ends with (`subagent-brief.ts` → HANDBACK_TOOL). */
 const HANDBACK_TOOL = "SubagentHandback";
@@ -77,6 +82,7 @@ export class Replay {
     cochange: 0,
     prompt: 0,
     "grep-memory": 0,
+    bullet: 0,
   };
   calls = 0;
   unplacedEdits = 0;
@@ -87,6 +93,7 @@ export class Replay {
   private readonly db: sqlite.DatabaseSync;
   private readonly windowSize: number;
   private readonly cochange: CochangeHistory;
+  private readonly bullets: Bullet[];
 
   constructor(root: string, m: MemoryReader, db: sqlite.DatabaseSync, windowSize: number) {
     this.root = root;
@@ -94,6 +101,14 @@ export class Replay {
     this.db = db;
     this.windowSize = windowSize;
     this.cochange = new CochangeHistory(root, (rel) => isIndexedFile(db, rel));
+    this.bullets = m.allBullets();
+  }
+
+  /** The bullets stored before `ts` and not archived by then. */
+  private bulletsAt(ts: number): Bullet[] {
+    return this.bullets.filter(
+      (b) => b.createdAtMs < ts && (b.archived === null || b.archived.atMs > ts),
+    );
   }
 
   /** The project-relative path `p` names from `cwd`, or null when it is outside the project. */
@@ -137,6 +152,12 @@ export class Replay {
       }))
         st.shown.add(l.id);
     }
+    const lists = excerptLists(this.bulletsAt(agent.startTs), []);
+    if (lists !== null) {
+      const main = agent.agent === "main";
+      const budget = main ? START_EXCERPT_BYTES : SUBAGENT_EXCERPT_BYTES;
+      for (const id of excerptOf(lists, budget, undefined, !main).shownIds) st.bullets.add(id);
+    }
     // The brief arrives with the result of a subagent's first call that returns (ADR 0029).
     let briefDue = agent.agent !== "main" && agent.prompt !== null;
     agent.events.forEach((ev, i) => {
@@ -156,7 +177,14 @@ export class Replay {
           briefPush(this.m, this.db, agent.prompt!, ev.ts),
         );
       }
-      st.touch(touch, (rel) => this.historyShown(rel, ev.ts, st));
+      st.touch(touch, (rel) => {
+        this.historyShown(rel, ev.ts, st);
+        this.fire(agent, i, "bullet", ev.ts, new Set([rel]), st, `read of ${rel}`, () => {
+          const picked = bulletPush(this.bulletsAt(ev.ts), rel, st.bullets);
+          for (const id of picked?.bullets ?? []) st.bullets.add(id);
+          return picked;
+        });
+      });
     });
   }
 
@@ -273,7 +301,7 @@ export class Replay {
     st: AgentState,
     ts: number,
   ): (number | string)[] {
-    if (kind === "cochange") {
+    if (kind === "cochange" || kind === "bullet") {
       const [rel] = triggerFiles;
       return relatedFiles(this.db, rel!)
         .neighbours.map((n) => n.path)
@@ -392,6 +420,8 @@ class AgentState {
   /** Touched files in first-touch order, the working set a prompt push starts from. */
   readonly order: string[] = [];
   readonly shown = new Set<number>();
+  /** Ids of the bullets this agent was shown, at its start or by a push. */
+  readonly bullets = new Set<number>();
   /** `path#qualified` of the symbols an edit or a grep already pushed for, each push on its own. */
   readonly edited = new Set<string>();
   readonly grepped = new Set<string>();

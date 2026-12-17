@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import {
+  allBullets,
   bulletsById,
   hasBullets,
   importBullets,
@@ -272,6 +273,8 @@ export interface Memory {
   activity(sinceMs: number): ActivityEvents;
   /** The bullets not archived, oldest first: by when each was stored, then by id. */
   liveBullets(): Bullet[];
+  /** Every bullet, archived ones included, oldest first. */
+  allBullets(): Bullet[];
   /** True when the store holds any bullet row, live or archived. */
   hasBullets(): boolean;
   /** The bullets of `ids`, live or archived, in `ids` order; an unknown id has none. */
@@ -678,6 +681,7 @@ function createMemory(db: sqlite.DatabaseSync, file: string, renames: RenameGrou
     consolidationRows: (q) => queries.consolidationRows(db, q),
     activity: (sinceMs) => queries.activity(db, sinceMs),
     liveBullets: () => liveBullets(db),
+    allBullets: () => allBullets(db),
     hasBullets: () => hasBullets(db),
     bulletsById: (ids) => bulletsById(db, ids),
     searchBullets: (query) => searchBullets(db, query),

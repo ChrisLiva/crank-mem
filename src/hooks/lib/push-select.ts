@@ -1,4 +1,7 @@
 import type * as sqlite from "node:sqlite";
+import type { Bullet } from "./bullet-store.ts";
+import { renderBullet } from "./bullets.ts";
+import { fileCitations } from "./citations.ts";
 import { findSymbols, symbolSets } from "./code-graph.ts";
 import { formatLine, type MemoryReader } from "./memory.ts";
 import { contentTerms } from "./memory-search.ts";
@@ -18,6 +21,7 @@ export const PUSH_KINDS = [
   "cochange",
   "prompt",
   "grep-memory",
+  "bullet",
 ] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 
@@ -28,6 +32,7 @@ export type Picked = { ids: number[]; files: string[]; text: string };
 export type SymbolRef = { path: string; qualified: string; name: string };
 
 const MAX_LINES = 3;
+const MAX_BULLETS = 3;
 const MAX_BYTES = 1024;
 /** How many candidate rows a push reads before it drops seen and late ones. */
 const READ_DEPTH = 20;
@@ -275,4 +280,29 @@ export function promptPush(
     fresh(lines, shown),
     recent,
   );
+}
+
+/**
+ * Option 7: the bullets of `bullets` that cite `rel` by its exact path and are not in `shown`,
+ * newest first, at most MAX_BULLETS in MAX_BYTES. `files` holds the other files they cite;
+ * `bullets` holds their ids, which no observation id may share, so `ids` stays empty.
+ */
+export function bulletPush(
+  bullets: Bullet[],
+  rel: string,
+  shown: ReadonlySet<number>,
+): (Picked & { bullets: number[] }) | null {
+  const candidates = bullets
+    .filter((b) => !shown.has(b.id) && fileCitations(b.text).includes(rel))
+    .sort((a, b) => b.createdAtMs - a.createdAtMs || b.id - a.id)
+    .slice(0, MAX_BULLETS);
+  const head = `Cerebrum bullets citing ${rel} (open one: \`crank-mem get #b<id>\`):`;
+  const text = fit(
+    head,
+    candidates.map((b) => renderBullet(b).replace(/^- /, `- #b${b.id} `)),
+  );
+  const kept = candidates.slice(0, text.split("\n").length - 1);
+  if (kept.length === 0) return null;
+  const files = [...new Set(kept.flatMap((b) => fileCitations(b.text)))].filter((f) => f !== rel);
+  return { ids: [], files, text, bullets: kept.map((b) => b.id) };
 }

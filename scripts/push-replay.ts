@@ -93,15 +93,18 @@ function draw<T>(pool: T[], n: number, next: () => number): T[] {
   return out;
 }
 
+/** Kinds scored by the files they name, not by observation ids. */
+const FILE_KINDS: ReadonlySet<PushKind> = new Set(["cochange", "bullet"]);
+
 function itemsOf(t: Trial): (number | string)[] {
-  return t.kind === "cochange" ? t.picked.files : t.picked.ids;
+  return FILE_KINDS.has(t.kind) ? t.picked.files : t.picked.ids;
 }
 
 type Baseline = "random" | "near";
 
 /**
  * A trial's baseline picks, as many items as it pushed: `random` from every row before it (every
- * indexed file for co-change), `near` from the trial's near pool, what a push that knew only where
+ * indexed file for a kind scored by files), `near` from the trial's near pool, what a push that knew only where
  * the agent was working would show.
  */
 function baselineDraws(t: Trial, pools: Pools, baseline: Baseline): (number | string)[][] {
@@ -110,7 +113,7 @@ function baselineDraws(t: Trial, pools: Pools, baseline: Baseline): (number | st
   const pool =
     baseline === "near"
       ? t.near
-      : t.kind === "cochange"
+      : FILE_KINDS.has(t.kind)
         ? pools.files
         : pools.lines.filter((l) => l.createdAtMs < t.ts).map((l) => l.id);
   return Array.from({ length: DRAWS }, () => draw(pool, n, next));

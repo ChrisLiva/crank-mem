@@ -164,6 +164,8 @@ export interface Excerpt {
   shown: number;
   prefsTotal: number;
   prefsShown: number;
+  /** Ids of the convention and memory bullets printed in full, oldest first; user preferences are a separate store and never listed. */
+  shownIds: number[];
   /** Bullets left out of the excerpt, as rendered lines, oldest first. */
   hidden: string[];
 }
@@ -242,6 +244,7 @@ export function excerptOf(
     shown: prefs.length + memory.length,
     prefsTotal,
     prefsShown: prefs.length,
+    shownIds: [...prefs, ...memory].map((item) => item.id),
     hidden: [
       ...lists.conventions.slice(0, prefsTotal - prefs.length),
       ...lists.memory.slice(0, lists.memory.length - memory.length),
@@ -482,7 +485,7 @@ function listAdrFilenames(projectRoot: string, adrPath: string): string[] {
 }
 
 /** Excerpt budget per spawn: a quarter of the session injection, paid per subagent. */
-const SUBAGENT_EXCERPT_BYTES = 2048;
+export const SUBAGENT_EXCERPT_BYTES = 2048;
 const SUBAGENT_EXCERPT_LABEL =
   "- Excerpt of this project's cerebrum; `crank-mem search <query>` finds the rest. Memory is not proof: verify a claim against the cited file before relying on it.";
 

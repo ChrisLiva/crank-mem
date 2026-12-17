@@ -66,6 +66,11 @@ export function liveBullets(db: sqlite.DatabaseSync): Bullet[] {
   ).map(toBullet);
 }
 
+/** Every bullet, archived ones included, oldest first: by when each was stored, then by id. */
+export function allBullets(db: sqlite.DatabaseSync): Bullet[] {
+  return all(db, `SELECT ${BULLET_COLUMNS} FROM bullets ORDER BY created_at, id`).map(toBullet);
+}
+
 /** True when the store holds any bullet row, live or archived. */
 export function hasBullets(db: sqlite.DatabaseSync): boolean {
   return all(db, "SELECT 1 FROM bullets LIMIT 1").length > 0;
