@@ -128,10 +128,10 @@ export function staleTrustKeys(
 
 export interface CrankTrust {
   entries: TrustEntry[];
-  /** Keys of handlers crank owns whose command is not a form crank-mem emits; trust written for them earlier is stripped. */
-  revokedKeys: string[];
+  /** Keys of handlers crank owns whose command is not a form crank-mem emits; `uninstall` removes their trust, `upgrade` leaves it. */
+  unemittedKeys: string[];
   staleKeys: string[];
-  /** Every key crank owns in config.toml: the entries' keys, the revoked keys, then the stale keys. */
+  /** Every key crank owns in config.toml: the entries' keys, the unemitted keys, then the stale keys. */
   keys: string[];
 }
 
@@ -144,7 +144,7 @@ export function crankTrust(
   const entries = hooks
     ? trustEntries(hooksJsonPath, hooks, (c) => matches(c) && isEmittedHookCommand(c))
     : [];
-  const revokedKeys = hooks
+  const unemittedKeys = hooks
     ? trustEntries(hooksJsonPath, hooks, (c) => matches(c) && !isEmittedHookCommand(c)).map(
         (e) => e.key,
       )
@@ -152,9 +152,9 @@ export function crankTrust(
   const staleKeys = hooks ? staleTrustKeys(hooksJsonPath, hooks, matches) : [];
   return {
     entries,
-    revokedKeys,
+    unemittedKeys,
     staleKeys,
-    keys: [...entries.map((e) => e.key), ...revokedKeys, ...staleKeys],
+    keys: [...entries.map((e) => e.key), ...unemittedKeys, ...staleKeys],
   };
 }
 
@@ -249,8 +249,6 @@ export interface TrustStatus {
   missing: number;
   /** Stale PascalCase keys from older releases that still have a table in config.toml. */
   orphans: number;
-  /** Keys of non-crank-form handlers that still hold a trusted_hash table in config.toml. */
-  revoked: number;
 }
 
 /** Compare the crank handlers in a hooks.json with the trust config.toml holds for them. */
@@ -269,7 +267,6 @@ export function codexTrustStatus(
     stale: 0,
     missing: 0,
     orphans: 0,
-    revoked: 0,
   };
   const trust = crankTrust(hooksJsonPath);
   for (const e of trust.entries) {
@@ -280,7 +277,5 @@ export function codexTrustStatus(
   }
   for (const key of trust.staleKeys)
     if (tables.has(`hooks.state.${JSON.stringify(key)}`)) status.orphans++;
-  for (const key of trust.revokedKeys)
-    if (tables.has(`hooks.state.${JSON.stringify(key)}`)) status.revoked++;
   return status;
 }

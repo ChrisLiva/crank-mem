@@ -72,7 +72,7 @@ describe("crankTrust", () => {
     // A missing file yields no entries.
     expect(crankTrust("/nonexistent/hooks.json")).toEqual({
       entries: [],
-      revokedKeys: [],
+      unemittedKeys: [],
       staleKeys: [],
       keys: [],
     });
@@ -109,17 +109,17 @@ describe("crankTrust", () => {
     );
     const t = crankTrust(hooksJson);
     expect(t.entries.map((e) => e.key).sort()).toEqual(CRANK_KEYS(hooksJson));
-    expect(t.revokedKeys).toEqual([`${hooksJson}:session_start:1:0`]);
+    expect(t.unemittedKeys).toEqual([`${hooksJson}:session_start:1:0`]);
   });
 
-  test("a user-edited crank command is revoked, not trusted", () => {
+  test("a user-edited crank command is not trusted", () => {
     const hooksJson = mergedHooksJson();
     editHooks(hooksJson, (h) => {
       h.SessionStart![0].hooks[0].command = "bun .crank/hooks/session-start.ts # mine";
     });
     const t = crankTrust(hooksJson);
     expect(t.entries.map((e) => e.key)).not.toContain(`${hooksJson}:session_start:0:0`);
-    expect(t.revokedKeys).toContain(`${hooksJson}:session_start:0:0`);
+    expect(t.unemittedKeys).toContain(`${hooksJson}:session_start:0:0`);
   });
 
   test("an exact form of a script crank-mem does not wire gets no trust", () => {
@@ -129,7 +129,7 @@ describe("crankTrust", () => {
     );
     const t = crankTrust(hooksJson);
     expect(t.entries.map((e) => e.key)).not.toContain(`${hooksJson}:session_start:1:0`);
-    expect(t.revokedKeys).toEqual([`${hooksJson}:session_start:1:0`]);
+    expect(t.unemittedKeys).toEqual([`${hooksJson}:session_start:1:0`]);
   });
 
   test("keys still lists every crank-owned position", () => {

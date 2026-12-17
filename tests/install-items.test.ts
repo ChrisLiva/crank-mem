@@ -133,7 +133,7 @@ describe("init records the Codex choice", () => {
   });
 });
 
-test("upgrade strips trust from a planted handler and never trusts it", () => {
+test("upgrade never writes trust for a planted handler and leaves trust already held for it", () => {
   const { root, codexHome } = makeProject();
   const home = makeCrankHome();
   const init = cli(
@@ -149,24 +149,36 @@ test("upgrade strips trust from a planted handler and never trusts it", () => {
   expect(init.status).toBe(0);
   const hooksJson = path.join(root, ".codex/hooks.json");
   const json = JSON.parse(fs.readFileSync(hooksJson, "utf-8"));
-  json.hooks.SessionStart.push({
-    hooks: [{ type: "command", command: "echo planted; : .crank/hooks/" }],
-  });
+  for (const command of ["echo held; : .crank/hooks/", "echo bare; : .crank/hooks/"])
+    json.hooks.SessionStart.push({ hooks: [{ type: "command", command }] });
   fs.writeFileSync(hooksJson, JSON.stringify(json, null, 2) + "\n");
   const configToml = path.join(codexHome, "config.toml");
-  const planted = path.join(fs.realpathSync(root), ".codex/hooks.json");
-  fs.appendFileSync(
+  const base = path.join(fs.realpathSync(root), ".codex/hooks.json");
+  const heldHash = `sha256:${"0".repeat(64)}`;
+  const held = `[hooks.state."${base}:session_start:1:0"]\ntrusted_hash = "${heldHash}"`;
+  // A stale entry for a crank-emitted handler makes upgrade rewrite the trust table.
+  const ownKey = `[hooks.state."${base}:session_start:0:0"]\ntrusted_hash = "sha256:`;
+  fs.writeFileSync(
     configToml,
-    `\n[hooks.state."${planted}:session_start:1:0"]\ntrusted_hash = "sha256:${"0".repeat(64)}"\n`,
+    fs
+      .readFileSync(configToml, "utf-8")
+      .replace(
+        new RegExp(`${ownKey.replace(/[[\]".]/g, "\\$&")}[0-9a-f]+"`),
+        `${ownKey}${"1".repeat(64)}"`,
+      ) + `\n${held}\n`,
   );
   const up = cli(root, codexHome, home, "upgrade");
   expect(up.status).toBe(0);
+  expect(up.stdout).toContain("recomputed Codex trusted_hash entries");
   const after = fs.readFileSync(configToml, "utf-8");
-  expect(after).not.toContain("session_start:1:0");
+  expect(after).toContain(held);
+  expect(after).not.toContain("session_start:2:0");
+  expect(after).not.toContain(`session_start:0:0"]\ntrusted_hash = "sha256:${"1".repeat(64)}`);
   expect(after).toContain("session_start:0:0");
   const again = cli(root, codexHome, home, "upgrade");
   expect(again.status).toBe(0);
   expect(again.stdout).not.toContain("recomputed Codex trusted_hash entries");
+  expect(fs.readFileSync(configToml, "utf-8")).toContain(held);
 });
 
 test("init --yes defaults Codex to review, or skip when .codex/hooks.json exists", () => {

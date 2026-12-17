@@ -123,14 +123,9 @@ function ensureCodexWiring(ctx: InstallContext): {
   let trusted = false;
   if (config.codex === "trust") {
     const s = codexTrustStatus(userCodexConfigPath(), root, codexHooks);
-    if (s.missing + s.stale + s.orphans + s.revoked > 0) {
+    if (s.missing + s.stale + s.orphans > 0) {
       const t = crankTrust(codexHooks);
-      writeTrustEntries(
-        userCodexConfigPath(),
-        t.entries,
-        [...t.revokedKeys, ...t.staleKeys],
-        backup,
-      );
+      writeTrustEntries(userCodexConfigPath(), t.entries, t.staleKeys, backup);
       trusted = true;
     }
   }
