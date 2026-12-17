@@ -178,10 +178,11 @@ sessions that ran before the switch: each Claude Code transcript from the last 7
 days whose session started in the project root and that the store holds no digest
 of. Claude Code's Stop and
 SessionEnd hooks then write the session's entry into a per-user spool under
-`~/.crank` (or `$CRANK_HOME`), which crank-mem creates at mode 0700; a
-directory that already exists keeps its mode. They also start a small detached
-daemon, one per user, which runs one digest job at a time across all projects
-and exits when idle. A job reads the session's new transcript records, removes
+`~/.crank` (or `$CRANK_HOME`), which crank-mem creates at mode 0700 and from
+which it removes group and other access when it already exists. They also
+start a small detached daemon, one per user, which runs one digest job at a
+time across all projects and exits when idle. A job reads the session's new
+transcript records, removes
 `<private>` and `<system-reminder>` blocks, redacts secrets (always on, with no
 setting to turn it off), asks Haiku for typed observations and a summary,
 stores them in `.crank/memory.db`, and embeds them locally for search by

@@ -22,12 +22,20 @@ function cli(cwd: string, codexHome: string, crankHome: string, ...args: string[
 
 const modeOf = (p: string) => fs.statSync(p).mode & 0o777;
 
+/** `store` and whichever of its -wal and -shm exist are 0600. */
+function expectOwnerOnly(store: string): void {
+  for (const file of [store, `${store}-wal`, `${store}-shm`])
+    if (file === store || fs.existsSync(file)) expect([file, modeOf(file)]).toEqual([file, 0o600]);
+}
+
 function installed() {
   const { root: made, codexHome } = makeProject();
   const root = fs.realpathSync(made);
   const home = makeCrankHome();
   return { root, codexHome, home, crankDir: path.join(root, ".crank") };
 }
+
+type Stores = ReturnType<typeof installed>;
 
 /** An init'd project whose three stores exist; the stores are created by this process, under `home`. */
 function withStores() {
@@ -78,15 +86,8 @@ describe("owner-only modes", () => {
 
   test("a new memory.db, sessions.db and preferences.db are 0600", () => {
     const p = withStores();
-    for (const name of ["memory.db", "sessions.db"])
-      for (const suffix of ["", "-wal", "-shm"]) {
-        const file = path.join(p.crankDir, name + suffix);
-        if (suffix === "" || fs.existsSync(file))
-          expect([file, modeOf(file)]).toEqual([file, 0o600]);
-      }
-    const prefs = path.join(p.home, "preferences.db");
-    expect(modeOf(prefs)).toBe(0o600);
-    if (fs.existsSync(prefs + "-wal")) expect(modeOf(prefs + "-wal")).toBe(0o600);
+    for (const name of ["memory.db", "sessions.db"]) expectOwnerOnly(path.join(p.crankDir, name));
+    expectOwnerOnly(path.join(p.home, "preferences.db"));
   });
 
   test("upgrade tightens stores and .crank made by an older release", () => {
@@ -112,46 +113,28 @@ describe("restore-memory", () => {
     ["missing", asMissing],
     ["damaged", asDamaged],
   ] as const;
+  const stores = [
+    ["memory.db", (p: Stores) => path.join(p.crankDir, "memory.db"), []],
+    ["preferences.db", (p: Stores) => path.join(p.home, "preferences.db"), ["--user"]],
+  ] as const;
   for (const [state, spoil] of modes) {
-    test(`a ${state} memory.db comes back 0600`, () => {
-      const p = withStores();
-      const source = path.join(p.crankDir, "source.db");
-      fs.copyFileSync(path.join(p.crankDir, "memory.db"), source);
-      const store = path.join(p.crankDir, "memory.db");
-      spoil(store);
-      const previous = process.umask(0o022);
-      try {
-        const run = cli(p.root, p.codexHome, p.home, "restore-memory", source);
-        expect([run.status, run.stderr]).toEqual([0, ""]);
-      } finally {
-        process.umask(previous);
-      }
-      for (const suffix of ["", "-wal", "-shm"]) {
-        const file = store + suffix;
-        if (suffix === "" || fs.existsSync(file))
-          expect([file, modeOf(file)]).toEqual([file, 0o600]);
-      }
-    });
-
-    test(`a ${state} preferences.db comes back 0600`, () => {
-      const p = withStores();
-      const prefs = path.join(p.home, "preferences.db");
-      const source = path.join(p.home, "source.db");
-      fs.copyFileSync(prefs, source);
-      spoil(prefs);
-      const previous = process.umask(0o022);
-      try {
-        const run = cli(p.root, p.codexHome, p.home, "restore-memory", "--user", source);
-        expect([run.status, run.stderr]).toEqual([0, ""]);
-      } finally {
-        process.umask(previous);
-      }
-      for (const suffix of ["", "-wal", "-shm"]) {
-        const file = prefs + suffix;
-        if (suffix === "" || fs.existsSync(file))
-          expect([file, modeOf(file)]).toEqual([file, 0o600]);
-      }
-    });
+    for (const [name, storeOf, flags] of stores) {
+      test(`a ${state} ${name} comes back 0600`, () => {
+        const p = withStores();
+        const store = storeOf(p);
+        const source = path.join(path.dirname(store), "source.db");
+        fs.copyFileSync(store, source);
+        spoil(store);
+        const previous = process.umask(0o022);
+        try {
+          const run = cli(p.root, p.codexHome, p.home, "restore-memory", ...flags, source);
+          expect([run.status, run.stderr]).toEqual([0, ""]);
+        } finally {
+          process.umask(previous);
+        }
+        expectOwnerOnly(store);
+      });
+    }
   }
 });
 

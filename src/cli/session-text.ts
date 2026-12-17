@@ -5,6 +5,7 @@ import { UNATTENDED_ENV } from "../hooks/lib/spool.ts";
 import { cliActor } from "../hooks/lib/usage.ts";
 import { openStoreForWrite, type Memory } from "../hooks/lib/memory.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
+import { storeFiles } from "../hooks/lib/store-open.ts";
 import {
   TEXT_BUSY_MS,
   failedOpen,
@@ -156,8 +157,7 @@ function nothingDeleted(store: Store, status: string): number {
 function openForPurge(root: string, busyMs: number): TextWrite {
   const opened = openTextForWrite(root, busyMs);
   if (opened.status !== "damaged") return opened;
-  for (const suffix of ["", "-wal", "-shm"])
-    fs.rmSync(sessionTextPath(root) + suffix, { force: true });
+  for (const file of storeFiles(sessionTextPath(root))) fs.rmSync(file, { force: true });
   return openTextForWrite(root, busyMs);
 }
 

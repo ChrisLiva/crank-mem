@@ -1,6 +1,6 @@
 import { commitAtOrBefore, changesSince, hookBudget } from "../../src/hooks/lib/git-changes.ts";
 
-// Prints the git-changes helpers' answers as JSON, one shared budget for the whole run (a hook budget unless PROBE_CALL_MS is set).
+// Prints the git-changes helpers' answers as JSON, one shared budget for the whole run.
 // argv: <project root> changes <sha>...   or   <project root> before <epoch ms>
 const [root, mode, ...rest] = process.argv.slice(2) as [string, string, ...string[]];
 // PROBE_CALL_MS: a budget with no deadline or commit cap and that per-call limit; else one hook budget.

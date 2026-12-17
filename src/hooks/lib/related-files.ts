@@ -37,6 +37,7 @@ function fileNames(db: sqlite.DatabaseSync): FileName[] {
     });
 }
 
+// SQLite's NOCASE folds ASCII only, so a term with any other character is matched in JS over every symbol.
 const ASCII = /^[\x00-\x7f]*$/;
 
 /** Each term's files by a symbol whose name or qualified name, lowercased, equals it; only files in `known`. */
@@ -153,17 +154,14 @@ function namespacesOf(db: sqlite.DatabaseSync, files: string[]): Map<string, Nam
 
 /** The files one C# `using` away from `file`, both directions, files in `known` only; a namespace more than MAX_DECLARING_FILES declare links nothing. */
 function usingNear(
-  db: sqlite.DatabaseSync,
   known: Set<string>,
   spaces: Map<string, NamespaceRow[]>,
   file: string,
 ): string[] {
   const out: string[] = [];
-  const own = db.prepare("SELECT namespace FROM namespaces WHERE path = ?").all(file) as {
-    namespace: string;
-  }[];
-  for (const ns of new Set(own.map((r) => r.namespace))) {
-    const all = (spaces.get(ns) ?? []).filter((r) => known.has(r.path));
+  for (const rows of spaces.values()) {
+    if (!rows.some((r) => r.path === file)) continue;
+    const all = rows.filter((r) => known.has(r.path));
     const declaring = all.filter((r) => r.role === "declares").map((r) => r.path);
     if (declaring.length > MAX_DECLARING_FILES) continue;
     const users = all.filter((r) => r.role !== "declares").map((r) => r.path);
@@ -173,7 +171,7 @@ function usingNear(
   return out;
 }
 
-/** The files one import or C# `using` away from `file`, both directions, files in `known` only. */
+/** The files one import or C# `using` away from `file`, both directions. */
 function nearOf(
   db: sqlite.DatabaseSync,
   known: Set<string>,
@@ -181,18 +179,15 @@ function nearOf(
   file: string,
 ): Set<string> {
   const out = new Set<string>();
-  const add = (other: string): void => {
-    if (other !== file && known.has(other)) out.add(other);
-  };
   for (const r of db.prepare("SELECT to_path AS p FROM imports WHERE from_path = ?").all(file) as {
     p: string;
   }[])
-    add(r.p);
+    out.add(r.p);
   for (const r of db.prepare("SELECT from_path AS p FROM imports WHERE to_path = ?").all(file) as {
     p: string;
   }[])
-    add(r.p);
-  for (const other of usingNear(db, known, spaces, file)) add(other);
+    out.add(r.p);
+  for (const other of usingNear(known, spaces, file)) out.add(other);
   return out;
 }
 

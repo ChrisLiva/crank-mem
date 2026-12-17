@@ -135,7 +135,7 @@ export interface CrankTrust {
   keys: string[];
 }
 
-/** Crank's trust entries and stale keys from one read of the hooks.json on disk; all empty when unreadable. */
+/** Crank's trust entries, unemitted keys and stale keys from one read of the hooks.json on disk; all empty when unreadable. */
 export function crankTrust(
   hooksJsonPath: string,
   matches: (command: string | undefined) => boolean = isCrankHookCommand,

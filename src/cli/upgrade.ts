@@ -32,6 +32,7 @@ import { registeredRoots } from "../hooks/lib/registry.ts";
 import { scanCompleteLine, startParsing, writeFileFacts } from "./scan.ts";
 import { ensureDaemon } from "../hooks/lib/spool.ts";
 import { readStopState, restrictToOwner } from "../hooks/lib/user-state.ts";
+import { storeFiles } from "../hooks/lib/store-open.ts";
 import { textDue } from "../daemon/text-fill.ts";
 import {
   openTextForWrite,
@@ -45,7 +46,8 @@ import { announceSessionText } from "./session-text.ts";
 // clone, rebuilds a dashboard not built for this version. Every repair runs
 // under its project's repair lock; `--all` repairs every registered project.
 // Of config.json it updates only vendored_version, a missing codex and a missing
-// name, and it moves clone_root to config.local.json; it brings code.db's file facts current and
+// name, and it moves clone_root to config.local.json; it removes group and other
+// access from .crank/ and its stores, brings code.db's file facts current and
 // deletes the retired anatomy files, announces session text once and starts the
 // daemon for digested sessions that lack their text; a `config.local.json` that
 // does not parse fails the repair.
@@ -192,7 +194,7 @@ function refreshCodeFacts(root: string, crankDir: string): void {
 function restrictStoreModes(crankDir: string): void {
   restrictToOwner(crankDir);
   for (const name of [MEMORY_FILE, SESSION_TEXT_FILE])
-    for (const suffix of ["", "-wal", "-shm"]) restrictToOwner(path.join(crankDir, name + suffix));
+    for (const file of storeFiles(path.join(crankDir, name))) restrictToOwner(file);
 }
 
 /** Deletes the retired anatomy files that exist and says so; the line adds the git note in commit mode. */

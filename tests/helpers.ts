@@ -983,6 +983,25 @@ export function tempDir(prefix: string): string {
   return dir;
 }
 
+/** A git for PATH that logs each call's arguments, sleeps `diffSleep` seconds on a diff, then runs the real git. */
+export function loggingGit(diffSleep = 0): { bin: string; PATH: string; calls(): string[] } {
+  const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+  const bin = tempDir("crank-log-git-");
+  const log = path.join(bin, "calls");
+  const sleep = diffSleep > 0 ? `case "$*" in *" diff "*) sleep ${diffSleep};; esac\n` : "";
+  fs.writeFileSync(
+    path.join(bin, "git"),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n${sleep}exec '${real}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  return {
+    bin,
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+    calls: () =>
+      fs.existsSync(log) ? fs.readFileSync(log, "utf-8").split("\n").filter(Boolean) : [],
+  };
+}
+
 /**
  * A `git clone` of `root` under a fresh `CRANK_HOME` (or `opts.home`), as a second machine holds it:
  * nested `opts.depth` (2) directories deeper, with `root`'s `.crank/config.json`, digest setting

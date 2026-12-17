@@ -14,6 +14,11 @@ export function sqliteModule(): typeof sqlite | undefined {
   return process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
 }
 
+/** A SQLite store's file and its two log files. */
+export function storeFiles(file: string): string[] {
+  return [file, `${file}-wal`, `${file}-shm`];
+}
+
 export function userVersion(db: sqlite.DatabaseSync): number {
   return Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
 }

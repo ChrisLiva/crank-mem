@@ -8,7 +8,7 @@ ADR 0025 keeps the prose of every digested stretch in `.crank/sessions.db`, and 
 read it. This ADR records the search over it: what a **passage** is (a part of a session's text),
 how the search was measured, and what the measurement showed.
 
-`scripts/text-search-eval.ts` scores `src/cli/recall.ts` → `passageLines`, the lines a plain search
+`scripts/text-search-eval.ts` scores `src/cli/recall-search.ts` → `passageLines`, the lines a plain search
 prints, on a labelled set, with no model call, against copies of the stores. Its `KEEP` was fixed
 before the set existed: the group `lost` (questions whose detail the memory had lost, as against
 `kept`, which the memory states) must show a passage holding at least half of the quoted answer in

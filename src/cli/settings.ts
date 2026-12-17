@@ -56,7 +56,7 @@ export function hookCommand(runtime: CrankConfig["runtime"], script: string, age
   // worktrees; without the script the hook exits 0 instead of failing. Bun
   // would otherwise load the project's .env and bunfig.toml; --config=/dev/null
   // points it at an empty config that exists in every checkout. Node loads neither.
-  if (runtime === "bun") return `[ ! -f ${p} ] || bun --no-env-file --config=/dev/null ${p}`;
+  if (runtime === "bun") return `[ ! -f ${p} ] || ${runner} --no-env-file --config=/dev/null ${p}`;
   return `[ ! -f ${p} ] || ${runner} ${p}`;
 }
 

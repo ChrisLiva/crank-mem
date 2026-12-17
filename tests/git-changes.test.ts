@@ -9,6 +9,7 @@ import {
   git,
   gitCommit,
   gitCommitAt,
+  loggingGit,
   tempDir,
 } from "./helpers.ts";
 
@@ -26,24 +27,6 @@ function probe(
   });
   expect(res.status).toBe(0);
   return JSON.parse(res.stdout);
-}
-
-/** A git on PATH that logs each call's arguments, sleeps `diffSleep` seconds on a diff, then runs the real git. */
-function loggingGit(diffSleep: number): { bin: string; PATH: string; calls(): string[] } {
-  const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
-  const bin = tempDir("crank-log-git-");
-  const log = path.join(bin, "calls");
-  fs.writeFileSync(
-    path.join(bin, "git"),
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\ncase "$*" in *" diff "*) sleep ${diffSleep};; esac\nexec '${real}' "$@"\n`,
-    { mode: 0o755 },
-  );
-  return {
-    bin,
-    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-    calls: () =>
-      fs.existsSync(log) ? fs.readFileSync(log, "utf-8").split("\n").filter(Boolean) : [],
-  };
 }
 
 function changes(root: string, ...shas: string[]): unknown[] {

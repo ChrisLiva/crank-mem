@@ -5,7 +5,7 @@ import { CRANK_DIR, type CrankConfig } from "./config.ts";
 import { byCodeUnit, SOURCE_EXTENSIONS } from "./indexable.ts";
 import { metaValue, setMeta } from "./meta.ts";
 import { fileFacts, walkProject, type FileFacts } from "./scanner.ts";
-import { sqliteModule, userVersion } from "./store-open.ts";
+import { sqliteModule, storeFiles, userVersion } from "./store-open.ts";
 import { isDamaged } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
 import type { GraphStatus } from "./wire.ts";
@@ -270,8 +270,7 @@ function createSchema(db: sqlite.DatabaseSync): void {
 
 /** Deletes the store and its WAL files; the only delete. A missing file is not an error. */
 export function deleteCodeDb(root: string): void {
-  const file = codeDbPath(root);
-  for (const name of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(name, { force: true });
+  for (const name of storeFiles(codeDbPath(root))) fs.rmSync(name, { force: true });
 }
 
 const DERIVED_TABLES: [table: string, column: string][] = [

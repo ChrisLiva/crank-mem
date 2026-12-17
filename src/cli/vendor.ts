@@ -13,10 +13,9 @@ export const VENDOR_STAGING_DIRS = ["hooks.next", "hooks.prev"] as const;
 export function vendorHooks(crankDir: string): void {
   const src = path.join(REPO_ROOT, "src", "hooks");
   const dest = path.join(crankDir, "hooks");
-  const [next, prev] = VENDOR_STAGING_DIRS.map((name) => path.join(crankDir, name)) as [
-    string,
-    string,
-  ];
+  const [nextName, prevName] = VENDOR_STAGING_DIRS;
+  const next = path.join(crankDir, nextName);
+  const prev = path.join(crankDir, prevName);
   for (const dir of [next, prev]) fs.rmSync(dir, { recursive: true, force: true });
   try {
     // Only the implementation ships. Without this, editor/OS droppings beside the

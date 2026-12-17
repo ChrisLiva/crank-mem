@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { consolidationRequest } from "../src/daemon/consolidate.ts";
@@ -16,6 +15,7 @@ import {
   git,
   gitCommit,
   gitCommitAt,
+  loggingGit,
   makeCrankHome,
   readRecord,
   runCli,
@@ -23,7 +23,6 @@ import {
   seedBullets,
   seedMemory,
   temps,
-  tempDir,
   userRecord,
 } from "./helpers.ts";
 import {
@@ -532,23 +531,6 @@ describe("consolidation stamps and reads commits", () => {
     expect(checkedOf(root)).toBe(`${today} @${headNow()}`);
     expect(headNow()).not.toBe(head1);
   }, 30_000);
-
-  /** A git on PATH that logs each call's arguments and then runs the real git. */
-  function loggingGit(): { bin: string; calls(): string[] } {
-    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
-    const bin = tempDir("crank-log-git-");
-    const log = path.join(bin, "calls");
-    fs.writeFileSync(
-      path.join(bin, "git"),
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${real}' "$@"\n`,
-      { mode: 0o755 },
-    );
-    return {
-      bin,
-      calls: () =>
-        fs.existsSync(log) ? fs.readFileSync(log, "utf-8").split("\n").filter(Boolean) : [],
-    };
-  }
 
   test("a job inside the consolidation window asks git for no diff", () => {
     const root = dueProject();

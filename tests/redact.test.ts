@@ -203,6 +203,8 @@ describe("redact catches camelCase, *_KEY and newer vendor shapes", () => {
     );
   });
 
+  // 200 ms is far above a linear pass (about 4 ms) and far below a quadratic one (seconds),
+  // so a slow CI machine or a loaded parallel lane still passes.
   test("a long run before or after a URL scheme redacts in linear time", () => {
     for (const text of [
       "a".repeat(210_000) + "://" + "b".repeat(210_000),
@@ -214,9 +216,6 @@ describe("redact catches camelCase, *_KEY and newer vendor shapes", () => {
     }
   });
 
-  // 200 ms is about 50 times what a linear pass took on a laptop (about 4 ms), so a
-  // slow CI machine or a loaded parallel lane still passes, while the old quadratic
-  // patterns (about 3 s per chain) fail.
   test("a 210,000-character joined run redacts in linear time", () => {
     for (const sep of ["-", ".", "+", "_"]) {
       const chain = `ab${sep}`.repeat(70_000);

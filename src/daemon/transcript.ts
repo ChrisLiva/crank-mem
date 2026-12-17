@@ -247,14 +247,16 @@ export const INPUT_HEADERS = {
   transcript: "TRANSCRIPT",
 } as const;
 
-/** The names a line of the digest input starts with: this file's block markers and the input headers. */
-const INPUT_MARKERS = [
-  "USER",
-  "ASSISTANT",
-  "TOOL_USE",
-  "TOOL_RESULT",
-  ...Object.values(INPUT_HEADERS),
-];
+/** The markers this file starts each rendered block with. */
+const BLOCK_MARKERS = {
+  user: "USER",
+  assistant: "ASSISTANT",
+  toolUse: "TOOL_USE",
+  toolResult: "TOOL_RESULT",
+} as const;
+
+/** The names a line of the digest input starts with: the block markers and the input headers. */
+const INPUT_MARKERS = [...Object.values(BLOCK_MARKERS), ...Object.values(INPUT_HEADERS)];
 // A body line that starts like a marker would read to the digest model as a block or header of its own,
 // even when indented with any run of whitespace, control or format (invisible) characters.
 const FORGED_MARKER = new RegExp(
@@ -285,7 +287,7 @@ function renderedText(r: Rec, calls: Map<string, Call>): { text: string; prose: 
 }
 
 function renderRecord(r: Rec, calls: Map<string, Call>): Rendered[] {
-  const role = r.type === "user" ? "[USER]" : "[ASSISTANT]";
+  const role = `[${r.type === "user" ? BLOCK_MARKERS.user : BLOCK_MARKERS.assistant}]`;
   const content = contentOf(r);
   const blocks: Block[] =
     typeof content === "string" ? [{ type: "text", text: content }] : blocksOf(r);
@@ -310,7 +312,7 @@ function renderText(b: Block, r: Rec, role: string, calls: Map<string, Call>): R
   const text = clean(b.text);
   if (!text.trim()) return null;
   const line = `${role}\n${text}`;
-  const prose = role === "[USER]" ? userProse(r, text, calls) : text;
+  const prose = r.type === "user" ? userProse(r, text, calls) : text;
   return { line, prose: prose === null ? null : `${role}\n${prose}` };
 }
 
@@ -338,12 +340,13 @@ function renderToolUse(b: Block, calls: Map<string, Call>): Rendered | null {
   const name = call?.name ?? (typeof b.name === "string" ? b.name : "unknown");
   if (call?.skip) return null;
   const body = call?.sensitive ? SENSITIVE : cut(clean(JSON.stringify(b.input ?? {})), INPUT_CAP);
-  const line = `[TOOL_USE ${name}] ${body}`;
+  const head = `[${BLOCK_MARKERS.toolUse} ${name}]`;
+  const line = `${head} ${body}`;
   const keys = PROSE_INPUTS.get(name);
   if (keys === undefined) return { line, prose: null };
   if (keys === null || call?.sensitive) return { line, prose: line };
   const picked = cut(clean(JSON.stringify(pick(b.input, keys))), INPUT_CAP);
-  return { line, prose: `[TOOL_USE ${name}] ${picked}` };
+  return { line, prose: `${head} ${picked}` };
 }
 
 function pick(input: unknown, keys: readonly string[]): Rec {
@@ -357,7 +360,7 @@ function renderToolResult(b: Block, calls: Map<string, Call>): Rendered | null {
   if (call?.skip) return null;
   const cap = LONG_RESULT_TOOLS.has(name) ? LONG_RESULT_CAP : RESULT_CAP;
   const body = call?.sensitive ? SENSITIVE : cut(clean(resultText(b.content)), cap);
-  const line = `[TOOL_RESULT ${name}] ${body}`;
+  const line = `[${BLOCK_MARKERS.toolResult} ${name}] ${body}`;
   return { line, prose: call !== undefined && PROSE_RESULTS.has(name) ? line : null };
 }
 

@@ -894,7 +894,7 @@ test("a re-vendor whose copy fails keeps the old .crank/hooks/ tree whole", () =
   const hooks = path.join(p.crankDir, "hooks");
   fs.writeFileSync(path.join(hooks, "stop.ts"), "// edited\n");
   let up: Report;
-  // A read-only .crank/ refuses the new sibling folder; the old code had already emptied hooks/ by then.
+  // A read-only .crank/ refuses the new sibling folder.
   fs.chmodSync(p.crankDir, 0o555);
   try {
     up = upgradeIn(p);
