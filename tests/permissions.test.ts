@@ -9,6 +9,7 @@ import {
   openWritable,
   runCli,
   seedMemory,
+  sharedWorktree,
   stopDigests,
 } from "./helpers.ts";
 import { openTextForWrite } from "../src/daemon/text-store.ts";
@@ -99,6 +100,26 @@ describe("owner-only modes", () => {
     expect(modeOf(p.crankDir)).toBe(0o700);
     for (const name of ["memory.db", "sessions.db"])
       expect(modeOf(path.join(p.crankDir, name))).toBe(0o600);
+  });
+
+  test("upgrade in a linked worktree tightens the main checkout's stores it shares", () => {
+    const { main, tree, home } = sharedWorktree({ main: true, tree: true }, []);
+    seedMemory(main, []);
+    const text = openTextForWrite(main);
+    expect(text.status).toBe("open");
+    if (text.status === "open") text.store.close();
+    const shared = path.join(main, ".crank");
+    fs.chmodSync(shared, 0o755);
+    for (const name of ["memory.db", "sessions.db"]) fs.chmodSync(path.join(shared, name), 0o644);
+    // Exclude mode would write .git/info/exclude, which a worktree's .git file cannot hold.
+    const treeConfig = path.join(tree, ".crank/config.json");
+    const config = JSON.parse(fs.readFileSync(treeConfig, "utf-8"));
+    fs.writeFileSync(treeConfig, JSON.stringify({ ...config, git: "ignore" }));
+    stopDigests(home);
+    const run = runCli(tree, ["upgrade"], { CRANK_HOME: home });
+    expect([run.status, run.stderr]).toEqual([0, ""]);
+    expect(modeOf(shared)).toBe(0o700);
+    for (const name of ["memory.db", "sessions.db"]) expectOwnerOnly(path.join(shared, name));
   });
 });
 
