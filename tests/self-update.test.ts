@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { cleanup, plantMemory, plantPreferences, tempDir } from "./helpers.ts";
+import { childEnv, cleanup, plantMemory, plantPreferences, tempDir } from "./helpers.ts";
 import {
   type Call,
   fakeTool,
@@ -52,6 +54,30 @@ function versions(H: string): string[] {
 
 function current(H: string): string {
   return fs.readlinkSync(path.join(H, "current"));
+}
+
+/** Serves `tarball` as the latest release, with a `.sha256` that matches it. */
+function serveLatest(R: string, tarball: Buffer): void {
+  const dir = path.join(R, "latest/download");
+  fs.writeFileSync(path.join(dir, TARBALL), tarball);
+  const sum = crypto.createHash("sha256").update(tarball).digest("hex");
+  fs.writeFileSync(path.join(dir, `${TARBALL}.sha256`), `${sum}  ${TARBALL}\n`);
+}
+
+/** Runs the launcher of `versions/<version>` directly, so the test may replace `current`. */
+function runVersion(H: string, version: string, args: string[], env: Record<string, string>) {
+  const result = spawnSync(path.join(H, "versions", version, "bin/crank-mem"), args, {
+    cwd: tempDir("crank-cwd-"),
+    encoding: "utf-8",
+    timeout: 30_000,
+    env: childEnv({
+      CRANK_HOME: H,
+      CODEX_HOME: tempDir("crank-codexhome-"),
+      PATH: `${fakeTool("bun", "runtime").dir}:${process.env.PATH}`,
+      ...env,
+    }),
+  });
+  return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
 }
 
 describe("self-update", () => {
@@ -289,6 +315,113 @@ describe("rollback", () => {
     expect(result.stderr).toContain("crank-mem restore-memory");
     expect(current(H)).toBe("versions/1.1.0");
   }, 60_000);
+
+  test("a release missing from the host changes nothing", async () => {
+    const { H, R, env } = await setup();
+    fs.rmSync(path.join(R, `latest/download/${TARBALL}`));
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("crank-mem: could not update (could not download");
+    expect(result.stderr).toContain("(HTTP 404)");
+    expect(current(H)).toBe("versions/1.0.0");
+    expect(versions(H)).toEqual(["1.0.0"]);
+  }, 30_000);
+
+  test("--to a tag the host does not have changes nothing", async () => {
+    const { H, env } = await setup();
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update", "--to", "v9.9.9"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("/download/v9.9.9/crank-mem.tar.gz (HTTP 404)");
+    expect(current(H)).toBe("versions/1.0.0");
+    expect(versions(H)).toEqual(["1.0.0"]);
+  }, 30_000);
+
+  test("a tarball that does not unpack changes nothing", async () => {
+    const { H, R, env } = await setup();
+    serveLatest(R, Buffer.from("not a tarball\n"));
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("could not extract crank-mem.tar.gz");
+    expect(current(H)).toBe("versions/1.0.0");
+    expect(versions(H)).toEqual(["1.0.0"]);
+  }, 30_000);
+
+  test("a release whose package.json names no usable version changes nothing", async () => {
+    const { H, R, env } = await setup();
+    for (const body of [{ name: "crank-mem" }, { name: "crank-mem", version: "../escape" }]) {
+      const src = tempDir("crank-badpkg-");
+      fs.writeFileSync(path.join(src, "package.json"), JSON.stringify(body));
+      const out = path.join(tempDir("crank-badtar-"), TARBALL);
+      expect(spawnSync("tar", ["-czf", out, "-C", src, "."]).status).toBe(0);
+      serveLatest(R, fs.readFileSync(out));
+      const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update"], env);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("names no usable version");
+      expect(current(H)).toBe("versions/1.0.0");
+      expect(versions(H)).toEqual(["1.0.0"]);
+      expect(fs.existsSync(path.join(H, "escape"))).toBe(false);
+    }
+  }, 30_000);
+
+  test("a version dir already installed is kept as it is, even when it does not prepare", async () => {
+    const { H, env } = await setup();
+    makeInstalledCopy(H, "1.1.0");
+    const link = path.join(H, "current");
+    fs.rmSync(`${link}.tmp`, { force: true });
+    fs.symlinkSync(path.join("versions", "1.0.0"), `${link}.tmp`);
+    fs.renameSync(`${link}.tmp`, link);
+    expect(current(H)).toBe("versions/1.0.0");
+    const stamp = path.join(H, "versions/1.1.0/dashboard/dist/.crank-version");
+    fs.rmSync(stamp);
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "could not install 1.1.0 (the release's dashboard build is missing or not stamped 1.1.0)",
+    );
+    expect(current(H)).toBe("versions/1.0.0");
+    expect(fs.existsSync(stamp)).toBe(false);
+  }, 30_000);
+
+  test("a current that cannot be replaced keeps the old switch and says why", async () => {
+    const { H, env } = await setup();
+    fs.rmSync(path.join(H, "current"));
+    fs.mkdirSync(path.join(H, "current"));
+    fs.writeFileSync(path.join(H, "current/keep"), "x");
+    const result = runVersion(H, "1.0.0", ["self-update"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("could not make 1.1.0 the current version");
+    expect(fs.lstatSync(path.join(H, "current")).isDirectory()).toBe(true);
+    expect(versions(H)).toContain("1.1.0");
+  }, 30_000);
+
+  test("a project whose repair fails makes self-update exit 1 after the switch", async () => {
+    const { H, P, env } = await setup();
+    fs.writeFileSync(path.join(P, ".crank/config.local.json"), "{");
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update"], env);
+    expect(result.status).toBe(1);
+    expect(current(H)).toBe("versions/1.1.0");
+    expect(result.stderr).toContain("does not parse as a JSON object");
+  }, 30_000);
+
+  test.skipIf(process.getuid?.() === 0)(
+    "an old version that cannot be removed is reported and the update finishes",
+    async () => {
+      const { H, env } = await setup();
+      const locked = path.join(H, "versions/0.9.0/locked");
+      fs.mkdirSync(locked, { recursive: true });
+      fs.writeFileSync(path.join(locked, "file"), "x");
+      fs.chmodSync(locked, 0o555);
+      try {
+        const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update"], env);
+        expect(result.status).toBe(0);
+        expect(result.stderr).toContain("could not remove old versions");
+        expect(current(H)).toBe("versions/1.1.0");
+      } finally {
+        fs.chmodSync(locked, 0o755);
+      }
+    },
+    30_000,
+  );
 });
 
 function updateState(H: string): Record<string, unknown> & {
@@ -386,5 +519,50 @@ describe("self-update --check", () => {
     expect(updateState(H)).toMatchObject({ auto: false, checkDaily: true });
     expect(server.requests()).toEqual([]);
     expect(current(H)).toBe("versions/1.0.0");
+  }, 30_000);
+
+  /** A crank home running 1.0.0 and a server whose release dir `R` the test may edit before the run. */
+  async function editableCheck(opts: { delayMs?: number } = {}) {
+    const H = makeModelHome();
+    makeInstalledCopy(H, "1.0.0");
+    const R = releaseDir(["1.1.0"]);
+    const server = await startReleaseServer(R, opts);
+    servers.push(server);
+    return { H, R, env: { CRANK_RELEASE_URL: server.url } };
+  }
+
+  test("a check against a host with no release.json reports the HTTP status", async () => {
+    const { H, R, env } = await editableCheck();
+    fs.rmSync(path.join(R, "latest/download/release.json"));
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update", "--check"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("could not check for a release (");
+    expect(result.stderr).toContain("HTTP 404");
+    expect(updateState(H).latest ?? null).toBeNull();
+    expect(updateState(H).error as string).toContain("HTTP 404");
+  }, 30_000);
+
+  test("a release.json that names no release is reported", async () => {
+    const { H, R, env } = await editableCheck();
+    fs.writeFileSync(path.join(R, "latest/download/release.json"), "{}");
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update", "--check"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("names no release");
+  }, 30_000);
+
+  test("a check that times out is reported and keeps the last known release", async () => {
+    const { H, env } = await editableCheck({ delayMs: 12_000 });
+    fs.writeFileSync(
+      path.join(H, "update.json"),
+      JSON.stringify({
+        latest: { version: "1.0.5", tag: "v1.0.5", releasedAt: "2026-01-01T00:00:00.000Z" },
+        checkedAtMs: 1,
+      }),
+    );
+    const result = runInstalled(H, tempDir("crank-cwd-"), ["self-update", "--check"], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("could not check for a release (");
+    expect(result.stderr).toContain("/latest/download/release.json");
+    expect(updateState(H).latest?.version).toBe("1.0.5");
   }, 30_000);
 });
