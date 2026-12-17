@@ -7,6 +7,7 @@ hash-formula key names were wrong; corrected below, and `codex-trust.ts`
 fixed to match.
 Amended 2026-11-18: crank-mem no longer writes the `[features]` snippet and `upgrade` removes the old one; see Findings item 1.
 Amended 2026-11-07: `uninstall --restore` no longer replays `~/.codex/config.toml`; see Decision.
+Amended 2026-12-17: crank-mem writes trust only for a handler whose command is exactly a form it emits for a script it wires, and strips trust from other handlers that mention `.crank/hooks/`; see Decision.
 
 ## Findings
 
@@ -82,4 +83,6 @@ entries to `~/.codex/config.toml`, and `upgrade` recomputes hashes. init and
 upgrade copy `~/.codex/config.toml` into their backups, but `uninstall
 --restore` never replays it: restoring a user-wide file from one project
 clobbers the trust entries other projects wrote since. `uninstall` removes
-exactly crank-mem's entries.
+exactly crank-mem's entries. `upgrade` writes a
+`trusted_hash` only for a handler whose command crank-mem emitted, so a handler
+that merely mentions `.crank/hooks/` still goes through Codex's review.

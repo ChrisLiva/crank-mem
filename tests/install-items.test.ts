@@ -133,6 +133,42 @@ describe("init records the Codex choice", () => {
   });
 });
 
+test("upgrade strips trust from a planted handler and never trusts it", () => {
+  const { root, codexHome } = makeProject();
+  const home = makeCrankHome();
+  const init = cli(
+    root,
+    codexHome,
+    home,
+    "init",
+    "--yes",
+    "--git",
+    "exclude",
+    ...CODEX_FLAGS.trust,
+  );
+  expect(init.status).toBe(0);
+  const hooksJson = path.join(root, ".codex/hooks.json");
+  const json = JSON.parse(fs.readFileSync(hooksJson, "utf-8"));
+  json.hooks.SessionStart.push({
+    hooks: [{ type: "command", command: "echo planted; : .crank/hooks/" }],
+  });
+  fs.writeFileSync(hooksJson, JSON.stringify(json, null, 2) + "\n");
+  const configToml = path.join(codexHome, "config.toml");
+  const planted = path.join(fs.realpathSync(root), ".codex/hooks.json");
+  fs.appendFileSync(
+    configToml,
+    `\n[hooks.state."${planted}:session_start:1:0"]\ntrusted_hash = "sha256:${"0".repeat(64)}"\n`,
+  );
+  const up = cli(root, codexHome, home, "upgrade");
+  expect(up.status).toBe(0);
+  const after = fs.readFileSync(configToml, "utf-8");
+  expect(after).not.toContain("session_start:1:0");
+  expect(after).toContain("session_start:0:0");
+  const again = cli(root, codexHome, home, "upgrade");
+  expect(again.status).toBe(0);
+  expect(again.stdout).not.toContain("recomputed Codex trusted_hash entries");
+});
+
 test("init --yes defaults Codex to review, or skip when .codex/hooks.json exists", () => {
   const fresh = makeProject();
   expect(cli(fresh.root, fresh.codexHome, makeCrankHome(), "init", "--yes").status).toBe(0);

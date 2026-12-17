@@ -105,6 +105,21 @@ export function crankHooks(runtime: CrankConfig["runtime"], agent: Agent): Hooks
   return map;
 }
 
+/** The scripts crankHooks wires, for either agent. */
+function wiredScripts(): Set<string> {
+  const scripts = new Set<string>();
+  for (const agent of ["claude", "codex"] as const)
+    for (const groups of Object.values(crankHooks("bun", agent)))
+      for (const group of groups) scripts.add(hookScript(group.hooks[0]!.command)!);
+  return scripts;
+}
+
+/** True for a command that is exactly a form crank-mem emits for one of the scripts it wires. */
+export function isEmittedHookCommand(command: string | undefined): boolean {
+  const script = hookScript(command);
+  return script !== undefined && wiredScripts().has(script) && commandForms(script).has(command!);
+}
+
 /** Hook scripts earlier releases wired and this one no longer ships. */
 const RETIRED_HOOK_SCRIPTS = new Set(["pre-agent.ts"]);
 

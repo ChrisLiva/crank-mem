@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { isObj, readJsonObject } from "../hooks/lib/config.ts";
 import { byCodeUnit } from "../hooks/lib/indexable.ts";
-import { isCrankHookCommand, type HooksMap } from "./settings.ts";
+import { isCrankHookCommand, isEmittedHookCommand, type HooksMap } from "./settings.ts";
 
 // Opt-in Codex per-hook trust: compute trusted_hash entries the way codex-rs
 // does (ADR 0002, verified against rust-v0.144.6 source, identical to 0.144.5:
@@ -77,7 +77,7 @@ function readHooksMap(hooksJsonPath: string): HooksMap | null {
 export function trustEntries(
   hooksJsonPath: string,
   hooks: HooksMap,
-  matches: (command: string | undefined) => boolean = isCrankHookCommand,
+  matches: (command: string | undefined) => boolean = isEmittedHookCommand,
 ): TrustEntry[] {
   const out: TrustEntry[] = [];
   eachCrankHandler(hooks, matches, (event, group, groupIdx, handler, handlerIdx) => {
@@ -128,8 +128,10 @@ export function staleTrustKeys(
 
 export interface CrankTrust {
   entries: TrustEntry[];
+  /** Keys of handlers crank owns whose command is not a form crank-mem emits; trust written for them earlier is stripped. */
+  revokedKeys: string[];
   staleKeys: string[];
-  /** Every key crank owns in config.toml: the entries' keys, then the stale keys. */
+  /** Every key crank owns in config.toml: the entries' keys, the revoked keys, then the stale keys. */
   keys: string[];
 }
 
@@ -139,9 +141,21 @@ export function crankTrust(
   matches: (command: string | undefined) => boolean = isCrankHookCommand,
 ): CrankTrust {
   const hooks = readHooksMap(hooksJsonPath);
-  const entries = hooks ? trustEntries(hooksJsonPath, hooks, matches) : [];
+  const entries = hooks
+    ? trustEntries(hooksJsonPath, hooks, (c) => matches(c) && isEmittedHookCommand(c))
+    : [];
+  const revokedKeys = hooks
+    ? trustEntries(hooksJsonPath, hooks, (c) => matches(c) && !isEmittedHookCommand(c)).map(
+        (e) => e.key,
+      )
+    : [];
   const staleKeys = hooks ? staleTrustKeys(hooksJsonPath, hooks, matches) : [];
-  return { entries, staleKeys, keys: [...entries.map((e) => e.key), ...staleKeys] };
+  return {
+    entries,
+    revokedKeys,
+    staleKeys,
+    keys: [...entries.map((e) => e.key), ...revokedKeys, ...staleKeys],
+  };
 }
 
 /** What to do when crank's Codex hooks changed and no trust entries were written for them. */
@@ -235,6 +249,8 @@ export interface TrustStatus {
   missing: number;
   /** Stale PascalCase keys from older releases that still have a table in config.toml. */
   orphans: number;
+  /** Keys of non-crank-form handlers that still hold a trusted_hash table in config.toml. */
+  revoked: number;
 }
 
 /** Compare the crank handlers in a hooks.json with the trust config.toml holds for them. */
@@ -253,6 +269,7 @@ export function codexTrustStatus(
     stale: 0,
     missing: 0,
     orphans: 0,
+    revoked: 0,
   };
   const trust = crankTrust(hooksJsonPath);
   for (const e of trust.entries) {
@@ -263,5 +280,7 @@ export function codexTrustStatus(
   }
   for (const key of trust.staleKeys)
     if (tables.has(`hooks.state.${JSON.stringify(key)}`)) status.orphans++;
+  for (const key of trust.revokedKeys)
+    if (tables.has(`hooks.state.${JSON.stringify(key)}`)) status.revoked++;
   return status;
 }
