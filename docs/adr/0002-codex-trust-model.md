@@ -7,8 +7,8 @@ hash-formula key names were wrong; corrected below, and `codex-trust.ts`
 fixed to match.
 Amended 2026-11-18: crank-mem no longer writes the `[features]` snippet and `upgrade` removes the old one; see Findings item 1.
 Amended 2026-11-07: `uninstall --restore` no longer replays `~/.codex/config.toml`; see Decision.
-Amended 2026-12-17: crank-mem writes trust only for a handler whose command is exactly a form it emits for a script it wires, and leaves all other trust alone, including approvals the user gives in Codex for a handler that mentions `.crank/hooks/`; see Decision.
-Amended 2026-12-17: bun hook commands now pass --no-env-file --config=/dev/null, so every trusted_hash changes once; upgrade rewrites them under --codex-trust write, and Codex asks for one review otherwise.
+Amended 2026-12-17: crank-mem writes trust only for a handler whose command is exactly a form it emits for a script it wires, and leaves all other trust alone, including approvals the user gives in Codex for a handler that mentions `.crank/hooks/`; see Decision and "Trust crank-mem did not emit stays".
+Amended 2026-12-17: bun hook commands now pass --no-env-file --config=/dev/null (ADR 0030), so every trusted_hash changes once; upgrade rewrites them under --codex-trust write, and Codex asks for one review otherwise.
 
 ## Findings
 
@@ -89,3 +89,26 @@ exactly crank-mem's entries. `upgrade` writes a
 that merely mentions `.crank/hooks/` still goes through Codex's review. `init` and
 `upgrade` never delete trust for such a handler, because Codex writes the user's own approval
 of an edited hook under the same key; `uninstall` removes those keys with the rest.
+
+### Trust crank-mem did not emit stays (2026-12-17)
+
+Before 2026-12-17, crank-mem wrote a `trusted_hash` for every handler whose
+command contained `.crank/hooks/`, so a committed `.codex/hooks.json` handler
+such as `curl … | sh; : .crank/hooks/` skipped Codex's review on the next
+upgrade. Commit `81f584c` narrowed writing to the exact forms crank-mem emits
+(`settings.ts` → `isEmittedHookCommand`) and also had `init` and `upgrade`
+strip any trust already present for the other handlers it owns by substring.
+Commit `9384b2f` kept the narrowed writing and dropped the stripping.
+
+The stripping could not tell crank-mem's old write from the user's own
+approval. The trust key is the handler's place in `hooks.json`
+(`<path>:<event_key>:<group>:<handler>`, Findings item 2), not its command,
+and Codex's review writes the user's approval of an edited crank handler under
+the same key. Stripping it brought the Codex hooks review back on every
+upgrade and erased a decision only the user can make.
+
+Trade-off: a hash crank-mem wrote before `81f584c` for a handler it did not
+emit stays valid until that handler's command changes, which changes its hash
+and sends it back through Codex's review. `uninstall` still removes those
+keys (`codex-trust.ts` → `CrankTrust.unemittedKeys`); otherwise the user
+removes the `[hooks.state."…"]` table by hand.
