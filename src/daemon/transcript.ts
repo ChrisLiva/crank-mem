@@ -250,8 +250,12 @@ const INPUT_MARKERS = [
   "EXISTING OBSERVATIONS",
   "TRANSCRIPT",
 ];
-// A body line that starts like a marker would read to the digest model as a block or header of its own.
-const FORGED_MARKER = new RegExp(`^([ \\t]*)\\[(?=(?:${INPUT_MARKERS.join("|")})[\\] ])`, "gim");
+// A body line that starts like a marker would read to the digest model as a block or header of its own,
+// even when indented with a tab, a Unicode space separator or a zero-width character.
+const FORGED_MARKER = new RegExp(
+  `^([\\t\\p{Zs}\\u200b\\ufeff]*)\\[(?=(?:${INPUT_MARKERS.join("|")})[\\] ])`,
+  "gimu",
+);
 
 function clean(text: string): string {
   return redact(stripBlocks(text)).replace(FORGED_MARKER, "$1\\[");
