@@ -2,7 +2,15 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { makeCrankHome, makeProject, runCli, seedMemory, stopDigests } from "./helpers.ts";
+import {
+  closeWritables,
+  makeCrankHome,
+  makeProject,
+  openWritable,
+  runCli,
+  seedMemory,
+  stopDigests,
+} from "./helpers.ts";
 import { openTextForWrite } from "../src/daemon/text-store.ts";
 import { openPreferencesForWrite } from "../src/hooks/lib/preferences-store.ts";
 
@@ -36,6 +44,22 @@ function withStores() {
 }
 
 describe("owner-only modes", () => {
+  test("a daily snapshot is owner-only in a .crank and backups folder left 0755", () => {
+    const p = installed();
+    seedMemory(p.root, [{ title: "Snapshot mode" }]);
+    const dir = path.join(p.crankDir, "backups", "memory");
+    fs.mkdirSync(dir, { recursive: true });
+    for (const d of [p.crankDir, path.join(p.crankDir, "backups"), dir]) fs.chmodSync(d, 0o755);
+    try {
+      const snapshot = openWritable(path.join(p.crankDir, "memory.db")).maintain()?.snapshot;
+      expect(snapshot).toBeDefined();
+      expect(modeOf(snapshot!)).toBe(0o600);
+      expect(modeOf(dir)).toBe(0o700);
+    } finally {
+      closeWritables();
+    }
+  });
+
   test("init makes .crank owner-only and tightens a crank home created 0755", () => {
     const p = installed();
     fs.chmodSync(p.home, 0o755);

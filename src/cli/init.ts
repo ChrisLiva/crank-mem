@@ -20,7 +20,7 @@ import {
 import { computeProjectId } from "../hooks/lib/identity.ts";
 import { isInstalled } from "../hooks/lib/owner.ts";
 import { unusedName } from "../hooks/lib/registry.ts";
-import { restrictToOwner } from "../hooks/lib/user-state.ts";
+import { ensurePrivateDir } from "../hooks/lib/user-state.ts";
 import { startParsing, writeFileFacts } from "./scan.ts";
 import { digestsTurnedOn } from "./digest.ts";
 import { brokenLocalConfig } from "./project.ts";
@@ -109,8 +109,7 @@ function installAll(
   crankDir: string,
   config: CrankConfig & { codex: CodexChoice },
 ): { files: number; installed: ReturnType<typeof applyInstall> } | null {
-  fs.mkdirSync(crankDir, { recursive: true, mode: 0o700 });
-  restrictToOwner(crankDir);
+  ensurePrivateDir(crankDir);
   const backupDir = newBackupDir(crankDir);
   // Each writer backs up its file just before writing it, so a partial failure
   // is recoverable through `uninstall --restore`; init prints that hint instead of rolling back.

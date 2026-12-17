@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import { BACKUPS_DIR, fileStamp } from "./cerebrum-files.ts";
+import { ensurePrivateDir, restrictToOwner } from "./user-state.ts";
 
 // A store's upkeep (memory.db, preferences.db): the snapshot folder beside the store and its file names, the daily
 // pass (snapshot, then the store's stale delete, then the trim), the snapshot before a
@@ -44,13 +45,15 @@ export function latestSnapshot(storeFile: string): { file: string; atMs: number 
   }
 }
 
-/** Writes a copy of the store to `<dir>/<name>` through a unique .tmp file; throws on failure, leaving no .tmp behind. */
+/** Writes an owner-only copy of the store to `<dir>/<name>` through a unique .tmp file; throws on failure, leaving no .tmp behind. */
 function writeSnapshot(db: sqlite.DatabaseSync, dir: string, name: string): string {
-  fs.mkdirSync(dir, { recursive: true });
+  ensurePrivateDir(dir);
   const final = path.join(dir, name);
   const tmp = `${final}.${process.pid}.${snapshotCount++}.tmp`;
   try {
+    // VACUUM INTO refuses an existing file, so the copy is tightened after it is written, inside the private folder.
     db.prepare("VACUUM INTO ?").run(tmp);
+    restrictToOwner(tmp);
     fs.renameSync(tmp, final);
     return final;
   } catch (err) {

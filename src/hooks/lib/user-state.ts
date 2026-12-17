@@ -91,10 +91,15 @@ export function createPrivateFile(file: string): void {
   }
 }
 
+/** Creates `dir` 0700 when missing and removes group and other access when it exists. */
+export function ensurePrivateDir(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  restrictToOwner(dir);
+}
+
 export function ensureCrankHome(): string {
   const home = crankHome();
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  restrictToOwner(home);
+  ensurePrivateDir(home);
   return home;
 }
 
