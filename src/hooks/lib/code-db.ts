@@ -435,23 +435,16 @@ export interface PendingFile {
 export function pendingFiles(db: sqlite.DatabaseSync): PendingFile[] {
   const rows = db
     .prepare(
-      "SELECT path, size, mtime_ms, parsed_size, parsed_mtime_ms, write_count, churn_rank FROM files",
+      "SELECT path, size, write_count, churn_rank FROM files WHERE parsed_size IS NOT size OR parsed_mtime_ms IS NOT mtime_ms",
     )
     .all() as {
     path: string;
     size: number;
-    mtime_ms: number;
-    parsed_size: number | null;
-    parsed_mtime_ms: number | null;
     write_count: number;
     churn_rank: number | null;
   }[];
   return rows
-    .filter(
-      (row) =>
-        parseable(row.path, row.size) &&
-        (row.parsed_size !== row.size || row.parsed_mtime_ms !== row.mtime_ms),
-    )
+    .filter((row) => parseable(row.path, row.size))
     .map((row) => ({ path: row.path, writeCount: row.write_count, churnRank: row.churn_rank }));
 }
 
