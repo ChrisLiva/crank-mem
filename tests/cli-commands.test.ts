@@ -807,7 +807,9 @@ describe("upgrade", () => {
     const bare = (agent: "claude" | "codex") => {
       const hooks = crankHooks("bun", agent);
       for (const groups of Object.values(hooks))
-        for (const g of groups) for (const h of g.hooks) h.command = h.command.split(" || ")[1]!;
+        for (const g of groups)
+          for (const h of g.hooks)
+            h.command = h.command.replace(/^.*\|\| bun --no-env-file --config=\S+ /, "bun ");
       return { hooks };
     };
     fs.writeFileSync(local, JSON.stringify(bare("claude")));

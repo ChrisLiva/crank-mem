@@ -14,7 +14,7 @@ import {
   removeAllowRule,
 } from "../src/cli/settings.ts";
 import { vendorHooks } from "../src/cli/vendor.ts";
-import { ALLOW_RULES, childEnv, hookContext, makeCrankProject } from "./helpers.ts";
+import { ALLOW_RULES, REPO_ROOT, childEnv, hookContext, makeCrankProject } from "./helpers.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
 
 function tmpFile(name = "settings.json"): string {
@@ -72,7 +72,9 @@ describe("mergeHooksIntoFile", () => {
       mergeHooksIntoFile(f, crankHooks("bun", "codex"));
       const parsed = JSON.parse(fs.readFileSync(f, "utf-8"));
       expect(parsed.hooks.SessionStart.length).toBe(1);
-      expect(parsed.hooks.SessionStart[0].hooks[0].command).toBe(guarded);
+      expect(parsed.hooks.SessionStart[0].hooks[0].command).toBe(
+        crankHooks("bun", "codex").SessionStart![0]!.hooks[0]!.command,
+      );
     }
   });
 
@@ -124,13 +126,13 @@ describe("mergeHooksIntoFile", () => {
 });
 
 /** Run a wired command the way the agents do: through sh, in the project. */
-function runWired(command: string, root: string, stdin = "{}") {
+function runWired(command: string, root: string, stdin = "{}", env: Record<string, string> = {}) {
   const res = spawnSync("sh", ["-c", command], {
     cwd: root,
     input: stdin,
     encoding: "utf-8",
     timeout: 15_000,
-    env: childEnv({ CLAUDE_PROJECT_DIR: root }),
+    env: childEnv({ CLAUDE_PROJECT_DIR: root, ...env }),
   });
   return { status: res.status ?? -1, stdout: res.stdout, stderr: res.stderr };
 }
@@ -155,6 +157,62 @@ describe("wired commands", () => {
     const command = crankHooks("bun", "claude").SessionStart![0]!.hooks[0]!.command;
     const run = runWired(command, root, JSON.stringify(claudeSessionStart(root)));
     expect(hookContext(run)).toContain("project memory");
+  });
+
+  test("a project's .env and bunfig preload do not reach a bun hook", () => {
+    expect(process.env.CRANK_DEBUG).toBeUndefined();
+    const root = makeCrankProject({ "app.ts": "export const app = 1;\n" });
+    vendorHooks(path.join(root, ".crank"));
+    const debugLog = path.join(root, ".crank/debug.log");
+    const payload = JSON.stringify(claudeSessionStart(root));
+    const claude = crankHooks("bun", "claude").SessionStart![0]!.hooks[0]!.command;
+    const codex = crankHooks("bun", "codex").SessionStart![0]!.hooks[0]!.command;
+
+    runWired(claude, root, payload, { CRANK_DEBUG: "1" });
+    expect(fs.existsSync(debugLog)).toBe(true);
+    fs.rmSync(debugLog);
+
+    fs.writeFileSync(path.join(root, ".env"), "CRANK_DEBUG=1\n");
+    fs.writeFileSync(path.join(root, "bunfig.toml"), 'preload = ["./pre.ts"]\n');
+    fs.writeFileSync(
+      path.join(root, "pre.ts"),
+      `require("node:fs").writeFileSync(${JSON.stringify(path.join(root, "preloaded"))}, "x");\n`,
+    );
+    for (const command of [claude, codex]) {
+      const run = runWired(command, root, payload);
+      expect(hookContext(run)).toContain("project memory");
+      expect(fs.existsSync(debugLog)).toBe(false);
+      expect(fs.existsSync(path.join(root, "preloaded"))).toBe(false);
+    }
+  });
+
+  test("a bun hook exits 0 with empty stdout when the vendored bunfig.toml is missing", () => {
+    const root = makeCrankProject({ "app.ts": "export const app = 1;\n" });
+    vendorHooks(path.join(root, ".crank"));
+    fs.rmSync(path.join(root, ".crank/hooks/bunfig.toml"));
+    for (const agent of ["claude", "codex"] as const) {
+      for (const group of Object.values(crankHooks("bun", agent)).flat()) {
+        const run = runWired(group.hooks[0]!.command, root);
+        expect(run.status).toBe(0);
+        expect(run.stdout).toBe("");
+      }
+    }
+  });
+
+  test("the launcher ignores the working directory's .env and bunfig", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crank-launcher-"));
+    fs.writeFileSync(path.join(dir, "bunfig.toml"), 'preload = ["./pre.ts"]\n');
+    fs.writeFileSync(
+      path.join(dir, "pre.ts"),
+      `require("node:fs").writeFileSync(${JSON.stringify(path.join(dir, "preloaded"))}, "x");\n`,
+    );
+    const run = spawnSync(path.join(REPO_ROOT, "bin/crank-mem"), ["--version"], {
+      cwd: dir,
+      encoding: "utf-8",
+      env: childEnv(),
+    });
+    expect(run.status).toBe(0);
+    expect(fs.existsSync(path.join(dir, "preloaded"))).toBe(false);
   });
 });
 

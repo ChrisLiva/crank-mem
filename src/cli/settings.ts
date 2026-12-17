@@ -43,29 +43,36 @@ function commandParts(
   runtime: CrankConfig["runtime"],
   script: string,
   agent: Agent,
-): { runner: string; p: string } {
+): { runner: string; p: string; c: string } {
   const runner = runtime === "bun" ? "bun" : "node --disable-warning=ExperimentalWarning";
   // Claude expands $CLAUDE_PROJECT_DIR; Codex runs hooks with the project cwd.
-  const p =
-    agent === "claude" ? `"$CLAUDE_PROJECT_DIR"/.crank/hooks/${script}` : `.crank/hooks/${script}`;
-  return { runner, p };
+  const dir = agent === "claude" ? `"$CLAUDE_PROJECT_DIR"/.crank/hooks` : ".crank/hooks";
+  return { runner, p: `${dir}/${script}`, c: `${dir}/bunfig.toml` };
 }
 
 export function hookCommand(runtime: CrankConfig["runtime"], script: string, agent: Agent): string {
-  const { runner, p } = commandParts(runtime, script, agent);
+  const { runner, p, c } = commandParts(runtime, script, agent);
   // A committed settings file outlives .crank/ in clean checkouts and
-  // worktrees; without the script the hook exits 0 instead of failing.
+  // worktrees; without the script the hook exits 0 instead of failing. Bun
+  // exits 1 on a missing --config file, so a missing config exits 0 too. Bun
+  // would otherwise load the project's .env and bunfig.toml; node loads neither.
+  if (runtime === "bun")
+    return `[ ! -f ${p} ] || [ ! -f ${c} ] || bun --no-env-file --config=${c} ${p}`;
   return `[ ! -f ${p} ] || ${runner} ${p}`;
 }
 
-/** Every command form crank-mem has emitted for a script: the unguarded form
- * older releases wrote and the guarded form, for both runtimes and both agents. */
+/** Every command form crank-mem has emitted for a script: the unguarded form, the
+ * guarded form, and the guarded form with bun's env and config flags, for both
+ * runtimes and both agents. */
 function commandForms(script: string): Set<string> {
   const forms = new Set<string>();
   for (const runtime of ["bun", "node"] as const) {
     for (const agent of ["claude", "codex"] as const) {
       const { runner, p } = commandParts(runtime, script, agent);
-      forms.add(`${runner} ${p}`).add(hookCommand(runtime, script, agent));
+      forms
+        .add(`${runner} ${p}`)
+        .add(`[ ! -f ${p} ] || ${runner} ${p}`)
+        .add(hookCommand(runtime, script, agent));
     }
   }
   return forms;
