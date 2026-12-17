@@ -1,5 +1,6 @@
 import type * as sqlite from "node:sqlite";
 import { bulletTablesDdl } from "./bullet-store.ts";
+import { userVersion } from "./store-open.ts";
 import { transaction } from "./transaction.ts";
 
 // memory.db's schema: one forward step per version, applied by `migrate`.
@@ -148,10 +149,6 @@ const STEPS: readonly Step[] = [
   SCHEMA_V7,
   bulletTablesDdl(["project_convention", "memory"]),
 ];
-
-export function userVersion(db: sqlite.DatabaseSync): number {
-  return Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
-}
 
 /**
  * Applies the forward steps under a write lock. Returns the version it found when it

@@ -23,17 +23,12 @@ import { localUserId } from "./identity.ts";
 import { createPrivateFile } from "./user-state.ts";
 import * as queries from "./memory-read.ts";
 import { isInstalled, storeDir } from "./owner.ts";
-import {
-  migrate,
-  reresolveIds,
-  SCHEMA_VERSION,
-  userVersion,
-  type StepContext,
-} from "./memory-schema.ts";
+import { migrate, reresolveIds, SCHEMA_VERSION, type StepContext } from "./memory-schema.ts";
 import * as searching from "./memory-search.ts";
 import * as writes from "./memory-write.ts";
 import { idOfName, projectResolver } from "./registry.ts";
 import type { Neighbour } from "./related-files.ts";
+import { openForRead, unreadableOr, userVersion, type StoreRead } from "./store-open.ts";
 import { isLasting, saveCurrentStore, snapshotBeforeMigration } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
 import type {
@@ -77,8 +72,6 @@ export type MemoryWrite =
   | { status: "open"; memory: Memory; migratedFrom: number | null }
   | { status: "newer" | "unreadable" }
   | { status: "unmigrated"; detail: string };
-/** A read's result: `fn`'s answer over an open store, or the `StoreStatus` it read as. */
-export type StoreRead<T> = { status: "open"; value: T } | { status: Exclude<StoreStatus, "open"> };
 /** A stored project name whose refs reach no installed project, with the count of refs and links that name it. */
 type OrphanedProject = { name: string; refs: number };
 export type StoreMigration =
@@ -297,22 +290,6 @@ export function memoryPath(root: string): string {
   return path.join(storeDir(root), MEMORY_FILE);
 }
 
-/**
- * Opens a store to read, or returns null when the file is missing (node:sqlite creates a missing file on open).
- * Read-write: under bun a read-only open of a closed WAL store with no -shm fails.
- */
-export function openForRead(mod: typeof sqlite, file: string): sqlite.DatabaseSync | null {
-  if (!fs.existsSync(file)) return null;
-  const db = new mod.DatabaseSync(file, { timeout: 200 });
-  try {
-    db.exec("PRAGMA query_only=ON");
-  } catch (err) {
-    db.close();
-    throw err;
-  }
-  return db;
-}
-
 /** Each given path's other names; a path with none has no entry. */
 type RenameGroups = (paths: string[]) => Map<string, string[]>;
 
@@ -421,16 +398,6 @@ function writerAt(
     return { status: "newer" };
   }
   return { status: "open", memory: createMemory(db, file, renames), migratedFrom: from };
-}
-
-/**
- * A query that failed on a store that opened (a missing table, a damaged page, a lock past the
- * timeout) reads as "unreadable"; any other error is a bug in the reader and propagates.
- */
-export function unreadableOr(err: unknown): { status: "unreadable" } {
-  if ((err as { code?: unknown } | null)?.code === "ERR_SQLITE_ERROR")
-    return { status: "unreadable" };
-  throw err;
 }
 
 /**

@@ -1,16 +1,9 @@
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
-import {
-  openForRead,
-  samePosition,
-  unreadableOr,
-  type OwnSession,
-  type Position,
-  type StoreRead,
-} from "../hooks/lib/memory.ts";
+import { samePosition, type OwnSession, type Position } from "../hooks/lib/memory.ts";
 import { isBusy } from "../hooks/lib/code-db.ts";
 import { sessionTextSwitch, setSessionText } from "../hooks/lib/config.ts";
-import { userVersion } from "../hooks/lib/memory-schema.ts";
+import { openForRead, unreadableOr, userVersion, type StoreRead } from "../hooks/lib/store-open.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { isDamaged } from "../hooks/lib/store-upkeep.ts";
 import { transaction } from "../hooks/lib/transaction.ts";

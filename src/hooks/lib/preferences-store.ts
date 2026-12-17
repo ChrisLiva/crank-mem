@@ -15,8 +15,13 @@ import {
   type NewBullet,
   type SkippedEdit,
 } from "./bullet-store.ts";
-import { openForRead, unreadableOr, type StoreRead } from "./memory.ts";
-import { userVersion } from "./memory-schema.ts";
+import {
+  openForRead,
+  sqliteModule,
+  unreadableOr,
+  userVersion,
+  type StoreRead,
+} from "./store-open.ts";
 import { dailyUpkeep } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
 import { crankHome, createPrivateFile } from "./user-state.ts";
@@ -63,10 +68,6 @@ export type PreferencesWriter = {
 export type PreferencesWrite =
   | { status: "open"; migratedFrom: number | null; store: PreferencesWriter }
   | { status: "newer" | "unreadable" };
-
-function sqliteModule(): typeof sqlite | undefined {
-  return process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
-}
 
 /**
  * `fn`'s answer over the preferences store, opened to read and closed after; `fn` never runs for a store
