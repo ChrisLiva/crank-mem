@@ -393,6 +393,24 @@ describe("upgrade --all", () => {
     expect(run.status).toBe(1);
   }, 20_000);
 
+  test("a single-project upgrade that cannot create its repair lock prints the error, not busy", () => {
+    const { home, a } = twoProjects();
+    const crankDir = path.join(a, ".crank");
+    fs.chmodSync(crankDir, 0o500);
+    let run: CliRun;
+    try {
+      run = runCli(a, ["upgrade"], {
+        CRANK_HOME: home,
+        PATH: `${fakeTool("bun", 0).dir}:${process.env.PATH}`,
+      });
+    } finally {
+      fs.chmodSync(crankDir, 0o700);
+    }
+    expect(run.stderr).toContain(`crank-mem: could not repair ${a} (EACCES`);
+    expect(run.stderr).not.toContain("another crank-mem run is repairing");
+    expect(run.status).toBe(1);
+  });
+
   test("a single-project upgrade prints no repairing heading and leaves no repair lock", () => {
     const { home, a } = twoProjects();
     const run = runCli(a, ["upgrade"], {

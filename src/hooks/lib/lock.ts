@@ -48,15 +48,16 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
-/** Creates the lock; returns the body written, or null when the lock exists. */
+/** Creates the lock; returns the body written, or null when the lock exists. Any other error throws. */
 function tryAcquire(lockPath: string): string | null {
+  const body: LockBody = { pid: process.pid, hostname: os.hostname(), acquiredAt: Date.now() };
+  const text = JSON.stringify(body);
   try {
-    const body: LockBody = { pid: process.pid, hostname: os.hostname(), acquiredAt: Date.now() };
-    const text = JSON.stringify(body);
     fs.writeFileSync(lockPath, text, { flag: "wx" });
     return text;
-  } catch {
-    return null;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") return null;
+    throw err;
   }
 }
 
@@ -129,7 +130,9 @@ export function stealIfBody(lockPath: string, seen: string): void {
 /**
  * Run `fn` while holding `lockFile` in `crankDir`. Returns fn's result, or
  * null if the lock could not be acquired within `budgetMs` (caller must
- * degrade gracefully — skip the update, never block).
+ * degrade gracefully — skip the update, never block). Throws, without
+ * waiting, when the lock file cannot be created for any reason but an
+ * existing lock.
  */
 export function withLock<T>(
   crankDir: string,

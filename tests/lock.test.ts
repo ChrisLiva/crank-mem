@@ -29,6 +29,15 @@ describe("withLock", () => {
     expect(fs.existsSync(path.join(dir, LOCK))).toBe(false);
   });
 
+  test("a lock file it cannot create throws that error at once instead of waiting out the budget", () => {
+    const dir = path.join(tmpDir(), "missing");
+    let ran = false;
+    const start = Date.now();
+    expect(() => withLock(dir, 2000, () => (ran = true), LOCK)).toThrow(/ENOENT/);
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(ran).toBe(false);
+  });
+
   test("contention: returns null when a live process holds the lock", () => {
     const dir = tmpDir();
     // A live pid (this process) with a fresh timestamp — not stealable.

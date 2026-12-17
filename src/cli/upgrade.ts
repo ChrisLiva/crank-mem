@@ -124,24 +124,23 @@ export async function repairProject(
   const crankDir = path.join(root, CRANK_DIR);
   if (!fs.existsSync(path.join(crankDir, CONFIG_FILE))) return "missing";
   if (brokenLocalConfig(crankDir)) return "failed";
-  const repair = (): "ok" | "failed" => {
-    try {
-      return repairSync(root, crankDir) ? "failed" : "ok";
-    } catch (err) {
-      console.error(`crank-mem: could not repair ${root} (${errorMessage(err)})`);
-      return "failed";
-    }
-  };
-  // withLock's callback is synchronous, so the whole repair stays inside it.
-  const result = withLock(
-    crankDir,
-    CLI_LOCK_BUDGET_MS,
-    () => {
-      if (opts.heading) console.log(`crank-mem: repairing ${root}`);
-      return repair();
-    },
-    REPAIR_LOCK_FILE,
-  );
+  // A lock file that cannot be created throws here too, so its error is printed rather than read as busy.
+  let result: "ok" | "failed" | null;
+  try {
+    // withLock's callback is synchronous, so the whole repair stays inside it.
+    result = withLock(
+      crankDir,
+      CLI_LOCK_BUDGET_MS,
+      () => {
+        if (opts.heading) console.log(`crank-mem: repairing ${root}`);
+        return repairSync(root, crankDir) ? "failed" : "ok";
+      },
+      REPAIR_LOCK_FILE,
+    );
+  } catch (err) {
+    console.error(`crank-mem: could not repair ${root} (${errorMessage(err)})`);
+    result = "failed";
+  }
   if (result === null) return "busy";
   refreshCodeFacts(root, crankDir);
   removeRetiredFiles(crankDir);
