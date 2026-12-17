@@ -7,7 +7,7 @@ import { renderCerebrum } from "../hooks/lib/bullets.ts";
 import { anchoredSymbol } from "../hooks/lib/code-graph.ts";
 import { readCodeDb } from "../hooks/lib/code-db.ts";
 import { CRANK_DIR, errorMessage, loadConfig } from "../hooks/lib/config.ts";
-import { commitAtOrBefore, UNCAPPED } from "../hooks/lib/git-changes.ts";
+import { commitAtOrBefore, uncappedBudget } from "../hooks/lib/git-changes.ts";
 import { ownedPaths } from "../hooks/lib/hook-io.ts";
 import { isCommit, localUserId } from "../hooks/lib/identity.ts";
 import {
@@ -242,7 +242,7 @@ async function anchorShare<S extends Share>(share: S): Promise<S> {
  */
 function sessionHead(entry: SpoolEntry, endedAt: string): string | null {
   if (isCommit(entry.head)) return entry.head;
-  return commitAtOrBefore(entry.projectRoot, Date.parse(endedAt), UNCAPPED);
+  return commitAtOrBefore(entry.projectRoot, Date.parse(endedAt), uncappedBudget());
 }
 
 /** A truncated delta is digested however small: its position must move past the record it held back. */
@@ -488,7 +488,7 @@ function writeShares(
   const held = new Set<string>();
   for (const share of shares) {
     if (!loadConfig(path.join(share.root, CRANK_DIR)).digest) continue;
-    const head = commitAtOrBefore(share.root, Date.parse(base.next.timestamp), UNCAPPED);
+    const head = commitAtOrBefore(share.root, Date.parse(base.next.timestamp), uncappedBudget());
     const result = openAndWrite(share, base, head);
     if (result === null) continue;
     held.add(share.root);

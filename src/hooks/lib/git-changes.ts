@@ -4,8 +4,8 @@ import { insideGitRepo, isCommit } from "./identity.ts";
 
 // What changed in a project since a commit, under one budget shared by every call of a hook run.
 
-/** The one slice of wall time and the number of distinct commits a run may ask git about. */
-export type GitBudget = { deadlineMs: number; commitsLeft: number };
+/** The one slice of wall time, the number of distinct commits a run may ask git about, and how long one git call may take. */
+export type GitBudget = { deadlineMs: number; commitsLeft: number; perCallMs: number };
 
 export type Change = { kind: "modified" } | { kind: "moved"; to: string };
 
@@ -33,17 +33,27 @@ export function recordRepoHead(db: sqlite.DatabaseSync, root: string): void {
 }
 
 export function hookBudget(): GitBudget {
-  return { deadlineMs: Date.now() + HOOK_GIT_BUDGET_MS, commitsLeft: HOOK_GIT_COMMITS };
+  return {
+    deadlineMs: Date.now() + HOOK_GIT_BUDGET_MS,
+    commitsLeft: HOOK_GIT_COMMITS,
+    perCallMs: GIT_CALL_MS,
+  };
 }
 
-/** Consolidation's budget: no deadline and no commit cap. Its memo lives as long as the process. */
-export const UNCAPPED: GitBudget = {
-  deadlineMs: Number.POSITIVE_INFINITY,
-  commitsLeft: Number.POSITIVE_INFINITY,
-};
+// A diff of a large working tree can take seconds; 30 s still ends a git that hangs.
+const UNCAPPED_CALL_MS = 30_000;
+
+/** A fresh budget with no deadline and no commit cap, for the daemon's jobs. */
+export function uncappedBudget(): GitBudget {
+  return {
+    deadlineMs: Number.POSITIVE_INFINITY,
+    commitsLeft: Number.POSITIVE_INFINITY,
+    perCallMs: UNCAPPED_CALL_MS,
+  };
+}
 
 // One memo per budget object, so an out-of-budget answer never reaches a fresh budget. Only
-// answers git gave are kept.
+// answers git gave are kept; a call that could not finish spends the budget instead.
 const memos = new WeakMap<GitBudget, Map<string, unknown>>();
 
 function memoOf(budget: GitBudget): Map<string, unknown> {
@@ -53,7 +63,13 @@ function memoOf(budget: GitBudget): Map<string, unknown> {
 }
 
 function callMs(budget: GitBudget): number {
-  return Math.min(GIT_CALL_MS, budget.deadlineMs - Date.now());
+  return Math.min(budget.perCallMs, budget.deadlineMs - Date.now());
+}
+
+/** A git call that could not finish (timeout, no binary, output over the buffer) ends the budget's git use. */
+function spend(budget: GitBudget): null {
+  budget.deadlineMs = Number.NEGATIVE_INFINITY;
+  return null;
 }
 
 /** `--name-status -z` output: `<status>\0<path>\0`, and `R<score>\0<from>\0<to>\0` for a rename or copy. */
@@ -93,14 +109,14 @@ export function changesSince(
   budget.commitsLeft -= 1;
   const known = runGit(root, ["cat-file", "-e", `${sha}^{commit}`], callMs(budget));
   if ("error" in known) {
-    if (!known.error.startsWith("exit ")) return null;
+    if (!known.error.startsWith("exit ")) return spend(budget);
     memo.set(key, "unknown");
     return "unknown";
   }
   const ms = callMs(budget);
   if (ms <= 0) return null;
   const diff = runGit(root, ["diff", "--name-status", "-z", "-M", "--relative", sha], ms);
-  if ("error" in diff) return null;
+  if ("error" in diff) return diff.error.startsWith("exit ") ? null : spend(budget);
   const changes = parseNameStatus(diff.stdout);
   memo.set(key, changes);
   return changes;
@@ -124,7 +140,8 @@ export function commitAtOrBefore(root: string, ms: number, budget: GitBudget): s
     limit,
   );
   if ("error" in run) {
-    if (run.error.startsWith("exit ")) memo.set(key, null);
+    if (!run.error.startsWith("exit ")) return spend(budget);
+    memo.set(key, null);
     return null;
   }
   const sha = run.stdout.trim();

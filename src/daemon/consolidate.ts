@@ -5,7 +5,7 @@ import { KIND_HEADINGS, renderBullet } from "../hooks/lib/bullets.ts";
 import { CEREBRUM_FILE } from "../hooks/lib/cerebrum-files.ts";
 import { citationCheck, type CitationCheck } from "../hooks/lib/citations.ts";
 import { CRANK_DIR } from "../hooks/lib/config.ts";
-import { commitAtOrBefore, headCommit, UNCAPPED } from "../hooks/lib/git-changes.ts";
+import { commitAtOrBefore, headCommit, uncappedBudget } from "../hooks/lib/git-changes.ts";
 import { localDate, type Memory, type PendingWork } from "../hooks/lib/memory.ts";
 import { readPreferencesSync } from "../hooks/lib/preferences-store.ts";
 import { linkedProjects } from "../hooks/lib/linked.ts";
@@ -170,8 +170,9 @@ export async function consolidate(
   const bullets = memory.liveBullets();
   const work = memory.pending(PENDING_LIMIT);
   const head = headCommit(root);
+  if (work.lastStartMs !== null && Date.now() - work.lastStartMs < opts.everyMs) return "not-due";
   // One budget per call: its memo of git answers must not outlive the run.
-  const budget = { ...UNCAPPED };
+  const budget = uncappedBudget();
   const check = citationCheck({ root }, budget, { ignore: () => linkedProjects(memory) });
   // A run that predates the head column is placed by the commit at its start.
   const base =
@@ -180,7 +181,6 @@ export async function consolidate(
       : (work.lastOkHead ?? commitAtOrBefore(root, work.lastOkMs, budget));
   const due = dueBullets(bullets, base, work.lastOkMs === null, check);
   if (work.proposals.length === 0 && work.stale.length === 0 && due.size === 0) return "not-due";
-  if (work.lastStartMs !== null && Date.now() - work.lastStartMs < opts.everyMs) return "not-due";
 
   const startedMs = Date.now();
   const prefs = readPreferencesSync((p) => p.liveBullets());

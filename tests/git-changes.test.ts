@@ -28,6 +28,24 @@ function probe(
   return JSON.parse(res.stdout);
 }
 
+/** A git on PATH that logs each call's arguments, sleeps `diffSleep` seconds on a diff, then runs the real git. */
+function loggingGit(diffSleep: number): { bin: string; PATH: string; calls(): string[] } {
+  const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+  const bin = tempDir("crank-log-git-");
+  const log = path.join(bin, "calls");
+  fs.writeFileSync(
+    path.join(bin, "git"),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\ncase "$*" in *" diff "*) sleep ${diffSleep};; esac\nexec '${real}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  return {
+    bin,
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+    calls: () =>
+      fs.existsSync(log) ? fs.readFileSync(log, "utf-8").split("\n").filter(Boolean) : [],
+  };
+}
+
 function changes(root: string, ...shas: string[]): unknown[] {
   return probe(root, ["changes", ...shas]).answers;
 }
@@ -91,6 +109,30 @@ describe("git changes", () => {
 
     // The same two commits against real git, in a fresh budget, are answered.
     expect(changes(root, first, second)).toEqual([{ "a.ts": { kind: "modified" } }, {}]);
+  }, 30_000);
+
+  test("a budget with a long per-call limit waits for a diff slower than a hook's", () => {
+    const root = committedProject({ "a.ts": "a\n" });
+    const first = git(root, "rev-parse", "HEAD").trim();
+    fs.writeFileSync(path.join(root, "a.ts"), "a2\n");
+    const g = loggingGit(1);
+    const res = probe(root, ["changes", first], { PATH: g.PATH, PROBE_CALL_MS: "30000" });
+    expect(res.answers).toEqual([{ "a.ts": { kind: "modified" } }]);
+  }, 30_000);
+
+  test("the first git call that cannot finish ends the budget's git use", () => {
+    const root = committedProject({ "a.ts": "a\n" });
+    const first = git(root, "rev-parse", "HEAD").trim();
+    fs.writeFileSync(path.join(root, "a.ts"), "a2\n");
+    gitCommit(root, "second");
+    const second = git(root, "rev-parse", "HEAD").trim();
+    const g = loggingGit(2);
+    const res = probe(root, ["changes", first, second, first], {
+      PATH: g.PATH,
+      PROBE_CALL_MS: "300",
+    });
+    expect(res.answers).toEqual([null, null, null]);
+    expect(g.calls().filter((c) => c.includes(" diff ")).length).toBe(1);
   }, 30_000);
 
   test("at most eight distinct commits are asked about in one budget", () => {

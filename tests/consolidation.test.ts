@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { consolidationRequest } from "../src/daemon/consolidate.ts";
@@ -22,6 +23,7 @@ import {
   seedBullets,
   seedMemory,
   temps,
+  tempDir,
   userRecord,
 } from "./helpers.ts";
 import {
@@ -529,6 +531,50 @@ describe("consolidation stamps and reads commits", () => {
     expect(requestBullets(calls[4]!.stdin)).toEqual([`[B1] RECHECK ${TEXT} (${today} @${head1})`]);
     expect(checkedOf(root)).toBe(`${today} @${headNow()}`);
     expect(headNow()).not.toBe(head1);
+  }, 30_000);
+
+  /** A git on PATH that logs each call's arguments and then runs the real git. */
+  function loggingGit(): { bin: string; calls(): string[] } {
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    const bin = tempDir("crank-log-git-");
+    const log = path.join(bin, "calls");
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${real}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    return {
+      bin,
+      calls: () =>
+        fs.existsSync(log) ? fs.readFileSync(log, "utf-8").split("\n").filter(Boolean) : [],
+    };
+  }
+
+  test("a job inside the consolidation window asks git for no diff", () => {
+    const root = dueProject();
+    const UTC = { TZ: "UTC" };
+    const j = journey(
+      root,
+      [
+        { lines: okStreamOf(digestOf([])) },
+        { lines: okStreamOf(EMPTY) },
+        { lines: okStreamOf(digestOf([])) },
+      ],
+      { transcript, env: UTC },
+    );
+    expect(j.job.status).toBe(0);
+    expect(j.fake.calls().length).toBe(2);
+
+    // The bullet is due again, but the default 2-hour window has not elapsed.
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 3;\n");
+    gitCommit(root, "change a again");
+    const g = loggingGit();
+    appendRecords(j.transcript, laterRecords("s2").records);
+    stop(j);
+    const r = rerun(j, 10_000, { ...UTC, PATH: `${g.bin}${path.delimiter}${j.fake.env.PATH}` });
+    expect(r.status).toBe(0);
+    expect(j.fake.calls().length).toBe(3);
+    expect(g.calls().filter((c) => c.includes(" diff "))).toEqual([]);
   }, 30_000);
 
   test("outside a git repo a due bullet keeps its checked line after an ok run with no edit", () => {
