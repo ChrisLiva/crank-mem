@@ -1,12 +1,27 @@
-# A `v*` tag push gates the tag, packs the release, smoke-installs it with
-# install.sh on Linux and macOS, then publishes the GitHub Release.
+# A `v*` tag push, or a manual run naming an existing tag, gates the tag, packs the
+# release, smoke-installs it with install.sh on Linux and macOS, then publishes the
+# GitHub Release.
 name: release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing release tag to build and publish, such as v0.21.3"
+        required: true
+        type: string
 
 permissions: {}
+
+# The tag this run releases: the pushed tag, or the tag a manual run names.
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -14,8 +29,15 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: tag is a version tag
+        run: |
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "tag $TAG is not v<major>.<minor>.<patch>" >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -24,8 +46,8 @@ jobs:
       - name: tag matches package.json
         run: |
           expected="v$(bun -p 'require("./package.json").version')"
-          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
-            echo "tag $GITHUB_REF_NAME does not match package.json version ($expected)" >&2
+          if [ "$TAG" != "$expected" ]; then
+            echo "tag $TAG does not match package.json version ($expected)" >&2
             exit 1
           fi
       - run: bun install --frozen-lockfile
@@ -42,6 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -50,7 +73,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: cd dashboard && bun install --frozen-lockfile && bun run build
       # The check job proved the tag is v + package.json's version.
-      - run: printf '%s' "${GITHUB_REF_NAME#v}" > dashboard/dist/.crank-version
+      - run: printf '%s' "${TAG#v}" > dashboard/dist/.crank-version
       - run: bun scripts/pack-release.ts --out out --dist dashboard/dist
       - run: cp install.sh out/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -65,11 +88,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -118,7 +143,7 @@ jobs:
         with:
           name: release
           path: out/
-      - run: gh release create "$GITHUB_REF_NAME" --generate-notes out/crank-mem.tar.gz out/crank-mem.tar.gz.sha256 out/release.json out/install.sh
+      - run: gh release create "$TAG" --verify-tag --generate-notes out/crank-mem.tar.gz out/crank-mem.tar.gz.sha256 out/release.json out/install.sh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
