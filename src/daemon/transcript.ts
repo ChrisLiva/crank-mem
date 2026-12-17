@@ -238,8 +238,23 @@ function touchesSensitiveFile(name: string, input: unknown): boolean {
   return candidates.some((c) => c !== "" && isSensitiveFile(path.posix.basename(c)));
 }
 
+/** The names a line of the digest input starts with: this file's block markers and `digest-prompt.ts`'s headers. */
+const INPUT_MARKERS = [
+  "USER",
+  "ASSISTANT",
+  "TOOL_USE",
+  "TOOL_RESULT",
+  "PRIOR SUMMARY",
+  "CEREBRUM",
+  "PROJECTS",
+  "EXISTING OBSERVATIONS",
+  "TRANSCRIPT",
+];
+// A body line that starts like a marker would read to the digest model as a block or header of its own.
+const FORGED_MARKER = new RegExp(`^([ \\t]*)\\[(?=(?:${INPUT_MARKERS.join("|")})[\\] ])`, "gim");
+
 function clean(text: string): string {
-  return redact(stripBlocks(text));
+  return redact(stripBlocks(text)).replace(FORGED_MARKER, "$1\\[");
 }
 
 function cut(text: string, max: number): string {
