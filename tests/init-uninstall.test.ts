@@ -326,6 +326,17 @@ describe("init → uninstall round-trip", () => {
     expect(fs.existsSync(path.join(root, ".crank"))).toBe(false);
   });
 
+  test("--delete-crank also removes a hooks.next and hooks.prev an interrupted re-vendor left", () => {
+    const { root, codexHome } = makeProject();
+    cli(root, codexHome, "init", "--yes", "--codex", "skip");
+    for (const name of ["hooks.next", "hooks.prev"])
+      fs.mkdirSync(path.join(root, ".crank", name, "lib"), { recursive: true });
+    const un = cli(root, codexHome, "uninstall", "--yes", "--delete-crank");
+    expect(un.status).toBe(0);
+    expect(un.stdout).toContain("  deleted .crank/\n");
+    expect(fs.existsSync(path.join(root, ".crank"))).toBe(false);
+  });
+
   test("commit-mode init moves crank hooks out of a pre-seeded settings.local.json", () => {
     const local =
       JSON.stringify(

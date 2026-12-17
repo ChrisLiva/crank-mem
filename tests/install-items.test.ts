@@ -876,6 +876,44 @@ test("a failed re-vendor prints no summary line and exits 1", () => {
   expect(readConfig(root).vendored_version).toBe("0.0.1");
 }, 20_000);
 
+test("a re-vendor whose copy fails keeps the old .crank/hooks/ tree whole", () => {
+  const p = project();
+  initIn(p);
+  const hooks = path.join(p.crankDir, "hooks");
+  fs.writeFileSync(path.join(hooks, "stop.ts"), "// edited\n");
+  let up: Report;
+  // A read-only .crank/ refuses the new sibling folder; the old code had already emptied hooks/ by then.
+  fs.chmodSync(p.crankDir, 0o555);
+  try {
+    up = upgradeIn(p);
+  } finally {
+    fs.chmodSync(p.crankDir, 0o755);
+  }
+  expect(up.failed).toBe(true);
+  expect(up.warnings.join("\n")).toContain("crank-mem: could not re-vendor .crank/hooks/ (");
+  expect(fs.readFileSync(path.join(hooks, "stop.ts"), "utf-8")).toBe("// edited\n");
+  expect(fs.existsSync(path.join(hooks, "lib"))).toBe(true);
+  expect(fs.existsSync(path.join(p.crankDir, "hooks.next"))).toBe(false);
+});
+
+test("a re-vendor deletes the hooks.next and hooks.prev an interrupted run left", () => {
+  const p = project();
+  initIn(p);
+  for (const name of ["hooks.next", "hooks.prev"]) {
+    fs.mkdirSync(path.join(p.crankDir, name, "lib"), { recursive: true });
+    fs.writeFileSync(path.join(p.crankDir, name, "stop.ts"), "// stale\n");
+  }
+  fs.writeFileSync(path.join(p.crankDir, "hooks", "stop.ts"), "// edited\n");
+  const up = upgradeIn(p);
+  expect(up.failed).toBe(false);
+  expect(up.lines).toContain(REVENDORED);
+  expect(fs.existsSync(path.join(p.crankDir, "hooks.next"))).toBe(false);
+  expect(fs.existsSync(path.join(p.crankDir, "hooks.prev"))).toBe(false);
+  expect(
+    sameBytes(path.join(p.crankDir, "hooks", "stop.ts"), path.join(REPO_ROOT, "src/hooks/stop.ts")),
+  ).toBe(true);
+});
+
 test("a failing first file scan stops init before wiring anything", () => {
   const { root, codexHome } = makeProject();
   const exclude = path.join(root, ".git/info/exclude");

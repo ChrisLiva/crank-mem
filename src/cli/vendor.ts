@@ -3,19 +3,46 @@ import * as path from "node:path";
 import { REPO_ROOT } from "./version.ts";
 
 // Vendoring: recursive copy of src/hooks/ (the single implementation,
-// lib/ included) into <project>/.crank/hooks/. The CLI imports the same lib
-// from the running crank-mem — no duplicated core.
+// lib/ included) into <project>/.crank/hooks/, staged beside it and swapped in
+// by rename. The CLI imports the same lib from the running crank-mem — no
+// duplicated core.
+
+/** The sibling folders a re-vendor stages in; a run killed mid-swap leaves them, and the next one deletes them. */
+export const VENDOR_STAGING_DIRS = ["hooks.next", "hooks.prev"] as const;
 
 export function vendorHooks(crankDir: string): void {
   const src = path.join(REPO_ROOT, "src", "hooks");
   const dest = path.join(crankDir, "hooks");
-  fs.rmSync(dest, { recursive: true, force: true });
-  // Only the implementation ships. Without this, editor/OS droppings beside the
-  // sources (.DS_Store, .swp) get copied into every target project.
-  fs.cpSync(src, dest, {
-    recursive: true,
-    filter: (from) => !path.basename(from).startsWith("."),
-  });
+  const [next, prev] = VENDOR_STAGING_DIRS.map((name) => path.join(crankDir, name)) as [
+    string,
+    string,
+  ];
+  for (const dir of [next, prev]) fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    // Only the implementation ships. Without this, editor/OS droppings beside the
+    // sources (.DS_Store, .swp) get copied into every target project.
+    fs.cpSync(src, next, {
+      recursive: true,
+      filter: (from) => !path.basename(from).startsWith("."),
+    });
+  } catch (err) {
+    fs.rmSync(next, { recursive: true, force: true });
+    throw err;
+  }
+  // Hooks run from .crank/hooks/ while this runs; only the instant between the two renames lacks it.
+  const hadOld = fs.existsSync(dest);
+  if (hadOld) fs.renameSync(dest, prev);
+  try {
+    fs.renameSync(next, dest);
+  } catch (err) {
+    if (hadOld) fs.renameSync(prev, dest);
+    throw err;
+  }
+  try {
+    fs.rmSync(prev, { recursive: true, force: true });
+  } catch {
+    // A leftover hooks.prev/ costs nothing; the next re-vendor deletes it.
+  }
 }
 
 /**

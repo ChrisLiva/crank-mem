@@ -31,6 +31,7 @@ import { USAGE_FILE, USAGE_LOCK_FILE, USAGE_ROTATED_FILE } from "../hooks/lib/us
 import { IMPORTED_DIR } from "./import-cerebrum.ts";
 import { openProject } from "./project.ts";
 import { REPAIR_LOCK_FILE } from "./upgrade.ts";
+import { VENDOR_STAGING_DIRS } from "./vendor.ts";
 import { restoreInstall } from "./backups.ts";
 import { removeInstall } from "./install.ts";
 import { attemptRemoval, installPaths, type Report } from "./install-support.ts";
@@ -235,6 +236,7 @@ function deleteOwnedFiles(crankDir: string): string[] {
     path.join(BACKUPS_DIR, IMPORTED_DIR),
     SNAPSHOT_DIR,
     "hooks",
+    ...VENDOR_STAGING_DIRS,
     MEMORY_FILE,
     `${MEMORY_FILE}-wal`,
     `${MEMORY_FILE}-shm`,
