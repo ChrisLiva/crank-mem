@@ -218,6 +218,34 @@ describe("digest job (black-box)", () => {
     expect(spoolFiles(lone.home)).toEqual([]);
   }, 30_000);
 
+  test("a small delta held back by an over-limit record is digested, so the position moves past it", () => {
+    const small = "hi ".repeat(100);
+    const transcript =
+      userRecord("small", "2026-01-02T00:00:00.000Z", small) +
+      "\n" +
+      userRecord("huge", "2026-01-02T00:00:01.000Z", "ten ".repeat(112_500)) +
+      "\n";
+    const j = journey(digestProject({}, temps), [{ lines: okStream(SAMPLE_DIGEST) }], {
+      transcript,
+    });
+    expect(j.job.status).toBe(0);
+    expect(j.fake.calls()[0]!.stdin).toBe(
+      digestRequest(`[USER]\n${small}`, null, BARE_CONTEXT).input,
+    );
+    expect(j.spool).toEqual(["s1.json"]);
+    expect(readSessionText(j.root)?.deltas.map((d) => d.end_uuid)).toEqual(["small"]);
+
+    expect(rerun(j).status).toBe(0);
+    const second = j.fake.calls()[1]!.stdin;
+    expect(second).toContain("[TRANSCRIPT]\n[USER]\nten ten");
+    expect(second.endsWith("...[50007 chars cut]")).toBe(true);
+    expect(readSessionText(j.root)?.deltas.map((d) => d.end_uuid)).toEqual(["small", "huge"]);
+
+    expect(rerun(j).status).toBe(0);
+    expect(j.fake.calls().length).toBe(2);
+    expect(spoolFiles(j.home)).toEqual([]);
+  }, 30_000);
+
   test("a session started in a subdirectory stores its relative paths under that subdirectory", () => {
     const root = digestProject({}, temps);
     const transcript = readingTranscript([], path.join(root, "pkg"));

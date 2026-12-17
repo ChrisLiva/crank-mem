@@ -111,7 +111,8 @@ async function digest(
     settleEntry(stem, entry.updatedAt, "park");
     return 0;
   }
-  if (d.text.length < MIN_DELTA_CHARS || d.next === null) {
+  // A truncated delta is digested however small: its position must move past the record it held back.
+  if ((d.text.length < MIN_DELTA_CHARS && !d.truncated) || d.next === null) {
     settleEntry(stem, entry.updatedAt, "delete");
     return 0;
   }
