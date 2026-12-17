@@ -3,9 +3,9 @@ import type * as sqlite from "node:sqlite";
 import { createPrivateFile } from "./user-state.ts";
 import type { StoreStatus } from "./wire.ts";
 
-// The open-and-version ladder the three migrated stores (memory.db, preferences.db, sessions.db) share.
-// It names no store file: each caller passes its path and maps the result to its own status, and runs its
-// own migration. `code.db` is rebuilt rather than migrated and keeps its own ladder.
+// The open-and-version ladder the three migrated stores share. It names no store file: each caller passes
+// its path, maps the result to its own status and runs its own migration. `code.db` is rebuilt rather
+// than migrated and keeps its own ladder.
 
 /** A read's result: `fn`'s answer over an open store, or the `StoreStatus` it read as. */
 export type StoreRead<T> = { status: "open"; value: T } | { status: Exclude<StoreStatus, "open"> };

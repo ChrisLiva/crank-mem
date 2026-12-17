@@ -5,6 +5,7 @@ import { CRANK_DIR, type CrankConfig } from "./config.ts";
 import { byCodeUnit, SOURCE_EXTENSIONS } from "./indexable.ts";
 import { metaValue, setMeta } from "./meta.ts";
 import { fileFacts, walkProject, type FileFacts } from "./scanner.ts";
+import { sqliteModule, userVersion } from "./store-open.ts";
 import { isDamaged } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
 import type { GraphStatus } from "./wire.ts";
@@ -185,11 +186,6 @@ function failure(err: unknown): CodeDbOpen {
   };
 }
 
-function userVersion(db: sqlite.DatabaseSync): number {
-  const row = db.prepare("PRAGMA user_version").get() as { user_version: number };
-  return row.user_version;
-}
-
 /**
  * Opens `<root>/.crank/code.db`. `read` opens read-write with `query_only` and answers `missing`
  * for an absent file or one with no schema yet; `write` creates the schema of an absent file and
@@ -197,7 +193,7 @@ function userVersion(db: sqlite.DatabaseSync): number {
  * or another schema version and leaves the file for the caller to delete.
  */
 export function openCodeDb(root: string, mode: "read" | "write", busyMs = 0): CodeDbOpen {
-  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
+  const mod = sqliteModule();
   if (!mod) return { status: "unreadable", reason: "node:sqlite" };
   const file = codeDbPath(root);
   if (mode === "read" && !fs.existsSync(file)) return { status: "missing" };

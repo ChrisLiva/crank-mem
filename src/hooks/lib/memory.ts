@@ -20,7 +20,6 @@ import { otherNames, withOtherNames } from "./code-graph.ts";
 import { GRAPH_READ_BUSY_MS } from "./code-db.ts";
 import { errorMessage } from "./config.ts";
 import { localUserId } from "./identity.ts";
-import { createPrivateFile } from "./user-state.ts";
 import * as queries from "./memory-read.ts";
 import { isInstalled, storeDir } from "./owner.ts";
 import { migrate, reresolveIds, SCHEMA_VERSION, type StepContext } from "./memory-schema.ts";
@@ -28,7 +27,16 @@ import * as searching from "./memory-search.ts";
 import * as writes from "./memory-write.ts";
 import { idOfName, projectResolver } from "./registry.ts";
 import type { Neighbour } from "./related-files.ts";
-import { openForRead, unreadableOr, userVersion, type StoreRead } from "./store-open.ts";
+import {
+  openForRead,
+  openVersioned,
+  openVersionedForWrite,
+  sqliteModule,
+  unreadableOr,
+  userVersion,
+  versionOf,
+  type StoreRead,
+} from "./store-open.ts";
 import { isLasting, saveCurrentStore, snapshotBeforeMigration } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
 import type {
@@ -323,43 +331,25 @@ export function openMemory(
   mode: "read" | "write",
   renames: RenameGroups = NO_RENAMES,
 ): MemoryRead | MemoryWrite {
-  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
-  if (!mod) return { status: "unreadable" };
-  const read = mode === "read";
-  let db: sqlite.DatabaseSync | undefined;
+  if (mode === "read") {
+    const opened = openVersioned(file, { current: SCHEMA_VERSION });
+    if (opened.status !== "open") return { status: opened.status };
+    try {
+      return { status: "open", memory: createMemory(opened.db, file, renames) };
+    } catch {
+      opened.db.close();
+      return { status: "unreadable" };
+    }
+  }
+  const opened = openVersionedForWrite(file, { current: SCHEMA_VERSION, busyMs: 10000 });
+  if (opened.status === "newer") return { status: "newer" };
+  if (opened.status === "failed") return { status: "unreadable" };
   try {
-    if (read) {
-      const opened = openForRead(mod, file);
-      if (opened === null) return { status: "missing" };
-      db = opened;
-    } else {
-      createPrivateFile(file);
-      db = new mod.DatabaseSync(file, { timeout: 10000 });
-    }
-    const v = userVersion(db);
-    if (v > SCHEMA_VERSION) {
-      db.close();
-      return { status: "newer" };
-    }
-    return read ? readerAt(db, file, v, renames) : writerAt(db, file, v, renames);
+    return writerAt(opened.db, file, opened.version, renames);
   } catch {
-    db?.close();
+    opened.db.close();
     return { status: "unreadable" };
   }
-}
-
-/** The reader over `db` at user_version `v`, at most SCHEMA_VERSION; an older store closes `db`. */
-function readerAt(
-  db: sqlite.DatabaseSync,
-  file: string,
-  v: number,
-  renames: RenameGroups,
-): MemoryRead {
-  if (v < SCHEMA_VERSION) {
-    db.close();
-    return { status: v === 0 ? "missing" : "older" };
-  }
-  return { status: "open", memory: createMemory(db, file, renames) };
 }
 
 /** The registry's id for a project name; a store beside no `.crank/config.json` resolves none. */
@@ -381,9 +371,7 @@ function writerAt(
 ): MemoryWrite {
   if (v === SCHEMA_VERSION)
     return { status: "open", memory: createMemory(db, file, renames), migratedFrom: null };
-  if (v === 0) {
-    db.exec("PRAGMA journal_mode=WAL");
-  } else {
+  if (v !== 0) {
     // VACUUM INTO cannot run inside migrate's transaction, so the snapshot comes first.
     try {
       snapshotBeforeMigration(db, file, v);
@@ -447,17 +435,7 @@ export function storeStatus(root: string): StoreStatus {
 
 /** The store's `user_version`, newer or older than this code's; null when there is no store or it cannot be read. */
 export function storeVersion(root: string): number | null {
-  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
-  if (!mod) return null;
-  let db: sqlite.DatabaseSync | null = null;
-  try {
-    db = openForRead(mod, memoryPath(root));
-    return db === null ? null : userVersion(db);
-  } catch {
-    return null;
-  } finally {
-    db?.close();
-  }
+  return versionOf(memoryPath(root));
 }
 
 /** The project's store opened to write, created or migrated first, with `readStoreSync`'s rename rule; the caller closes it. */
@@ -470,7 +448,7 @@ export function openStoreForWrite(root: string, busyMs = GRAPH_READ_BUSY_MS): Me
  * reach no installed project (`registry.ts` → `projectResolver`), with its row count.
  */
 function settleRefs(storeFile: string, idOf: (name: string) => string | null): OrphanedProject[] {
-  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
+  const mod = sqliteModule();
   if (!mod) throw new Error("node:sqlite is unavailable");
   const db = new mod.DatabaseSync(storeFile, { timeout: 10000 });
   try {
@@ -557,7 +535,7 @@ export async function restoreMemory(
   | { status: "invalid"; detail: string }
   | { status: "busy" | "failed"; detail: string; savedAs: string | null }
 > {
-  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
+  const mod = sqliteModule();
   if (!mod) throw new Error("node:sqlite is unavailable");
   let src: sqlite.DatabaseSync;
   try {
