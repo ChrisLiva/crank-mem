@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import {
@@ -15,6 +14,7 @@ import { userVersion } from "../hooks/lib/memory-schema.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { isDamaged } from "../hooks/lib/store-upkeep.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
+import { createPrivateFile } from "../hooks/lib/user-state.ts";
 import {
   PASSAGES_DDL,
   clearPassages,
@@ -154,9 +154,9 @@ export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite
   if (!mod) return { status: "unreadable" };
   let db: sqlite.DatabaseSync | undefined;
   try {
-    const dir = storeDir(root);
-    fs.mkdirSync(dir, { recursive: true });
-    db = new mod.DatabaseSync(sessionTextPath(root), { timeout: busyMs });
+    const file = sessionTextPath(root);
+    createPrivateFile(file);
+    db = new mod.DatabaseSync(file, { timeout: busyMs });
     const v = userVersion(db);
     if (v > SCHEMA_VERSION) {
       db.close();

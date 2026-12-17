@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as sqlite from "node:sqlite";
 import {
@@ -20,7 +19,7 @@ import { openForRead, unreadableOr, type StoreRead } from "./memory.ts";
 import { userVersion } from "./memory-schema.ts";
 import { dailyUpkeep } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
-import { crankHome } from "./user-state.ts";
+import { crankHome, createPrivateFile } from "./user-state.ts";
 
 // The user's preferences: <crank home>/preferences.db, one SQLite file shared by every project of
 // that home, holding the bullet tables with the one kind `user_preference`.
@@ -112,7 +111,7 @@ export function openPreferencesForWrite(home?: string): PreferencesWrite {
   const file = preferencesPath(home);
   let db: sqlite.DatabaseSync | undefined;
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    createPrivateFile(file);
     db = new mod.DatabaseSync(file, { timeout: 10000 });
     const v = userVersion(db);
     if (v > PREFERENCES_SCHEMA_VERSION) {

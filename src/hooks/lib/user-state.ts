@@ -70,9 +70,31 @@ export function markSeen(file: string, marked: string[]): void {
   }
 }
 
+/** Removes group and other access from `file` when it has any; never throws, since hooks call it. */
+export function restrictToOwner(file: string): void {
+  try {
+    const mode = fs.statSync(file).mode & 0o777;
+    if ((mode & 0o077) !== 0) fs.chmodSync(file, mode & 0o700);
+  } catch {
+    // A file that vanished or that another user owns keeps its mode.
+  }
+}
+
+/** Creates `file` empty with mode 0600 when missing, so SQLite opens it, and its -wal and -shm, owner-only. */
+export function createPrivateFile(file: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    fs.closeSync(fs.openSync(file, "wx", 0o600));
+  } catch (err) {
+    // An existing file, even a read-only one, is SQLite's to open; its own error then names the failure.
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
+}
+
 export function ensureCrankHome(): string {
   const home = crankHome();
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  restrictToOwner(home);
   return home;
 }
 

@@ -72,7 +72,7 @@ else
 fi
 
 # mktemp -d fails when the parent is missing, as it is on a fresh home.
-mkdir -p "$HOME_DIR/versions" || die "could not create $HOME_DIR/versions"
+(umask 077 && mkdir -p "$HOME_DIR/versions") || die "could not create $HOME_DIR/versions"
 INCOMING=$(mktemp -d "$HOME_DIR/versions/.incoming-XXXXXX") || die "could not create a download dir in $HOME_DIR/versions"
 
 curl -fsSL "$URL/$TARBALL" -o "$INCOMING/$TARBALL" || die "could not download $URL/$TARBALL"

@@ -178,7 +178,8 @@ export async function fetchRelease(
         detail: `checksum mismatch for ${url}/${TARBALL} (expected ${expected || "none"}, got ${actual}); nothing was installed`,
       };
     }
-    fs.mkdirSync(versionsDir(), { recursive: true });
+    ensureCrankHome();
+    fs.mkdirSync(versionsDir(), { recursive: true, mode: 0o700 });
     incoming = fs.mkdtempSync(path.join(versionsDir(), ".incoming-"));
     const file = path.join(incoming, TARBALL);
     const release = path.join(incoming, "release");

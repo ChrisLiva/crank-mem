@@ -26,14 +26,19 @@ import {
 } from "../hooks/lib/config.ts";
 import { CLI_LOCK_BUDGET_MS, withLock } from "../hooks/lib/lock.ts";
 import { computeProjectId } from "../hooks/lib/identity.ts";
-import { migrateStore } from "../hooks/lib/memory.ts";
+import { MEMORY_FILE, migrateStore } from "../hooks/lib/memory.ts";
 import { projectName, storeDir } from "../hooks/lib/owner.ts";
 import { registeredRoots } from "../hooks/lib/registry.ts";
 import { scanCompleteLine, startParsing, writeFileFacts } from "./scan.ts";
 import { ensureDaemon } from "../hooks/lib/spool.ts";
-import { readStopState } from "../hooks/lib/user-state.ts";
+import { readStopState, restrictToOwner } from "../hooks/lib/user-state.ts";
 import { textDue } from "../daemon/text-fill.ts";
-import { openTextForWrite, sessionTextOn, sessionTextPath } from "../daemon/text-store.ts";
+import {
+  openTextForWrite,
+  SESSION_TEXT_FILE,
+  sessionTextOn,
+  sessionTextPath,
+} from "../daemon/text-store.ts";
 import { announceSessionText } from "./session-text.ts";
 
 // Non-interactive. Once per run it installs the tool's packages and, in a
@@ -138,6 +143,7 @@ export async function repairProject(
   if (result === null) return "busy";
   refreshCodeFacts(root, crankDir);
   removeRetiredFiles(crankDir);
+  restrictStoreModes(crankDir);
   sessionTextStep(root, crankDir);
   return result;
 }
@@ -180,6 +186,13 @@ function refreshCodeFacts(root: string, crankDir: string): void {
   } catch (err) {
     console.error(`crank-mem: could not scan (${errorMessage(err)})`);
   }
+}
+
+/** Removes group and other access from .crank/ and its stores. */
+function restrictStoreModes(crankDir: string): void {
+  restrictToOwner(crankDir);
+  for (const name of [MEMORY_FILE, SESSION_TEXT_FILE])
+    for (const suffix of ["", "-wal", "-shm"]) restrictToOwner(path.join(crankDir, name + suffix));
 }
 
 /** Deletes the retired anatomy files that exist and says so; the line adds the git note in commit mode. */

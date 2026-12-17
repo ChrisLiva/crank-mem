@@ -20,6 +20,7 @@ import { otherNames, withOtherNames } from "./code-graph.ts";
 import { GRAPH_READ_BUSY_MS } from "./code-db.ts";
 import { errorMessage } from "./config.ts";
 import { localUserId } from "./identity.ts";
+import { createPrivateFile } from "./user-state.ts";
 import * as queries from "./memory-read.ts";
 import { isInstalled, storeDir } from "./owner.ts";
 import {
@@ -355,7 +356,7 @@ export function openMemory(
       if (opened === null) return { status: "missing" };
       db = opened;
     } else {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
+      createPrivateFile(file);
       db = new mod.DatabaseSync(file, { timeout: 10000 });
     }
     const v = userVersion(db);
