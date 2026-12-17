@@ -14,24 +14,24 @@ honor its STOP conditions, and update your row when done. One branch per plan
 
 | Plan | Title | Priority | Effort | Risk | Depends on | Status |
 |------|-------|----------|--------|------|------------|--------|
-| [001](001-gate-unused-locals.md) | `bun run typecheck` fails on an unused import or local | P2 | S | LOW | — | TODO |
-| [002](002-unstick-truncated-small-digests.md) | A small delta held back by an over-limit record is digested, so the position always moves | P1 | S | LOW | — | TODO |
-| [003](003-close-redaction-gaps-and-backtracking.md) | Redaction masks camelCase and `*_KEY` secrets and runs in linear time | P1 | S | LOW | — | TODO |
-| [004](004-isolate-upgrade-all-failures.md) | One project's failed repair never stops `upgrade --all`; every repair takes the repair lock | P1 | S | LOW | — | TODO |
-| [005](005-swap-vendored-hooks-atomically.md) | Re-vendoring swaps `.crank/hooks/` in place instead of deleting it first | P2 | S | LOW | — | TODO |
-| [006](006-trust-only-crank-written-codex-hooks.md) | Codex trust is written only for hook commands crank-mem emits | P2 | S | MED | — | TODO |
-| [007](007-isolate-crank-mem-from-project-dotenv.md) | A project's `.env` and `bunfig.toml` stay out of crank-mem's bun processes | P1 | M | MED | 006 | TODO |
-| [008](008-give-consolidation-real-git-budget.md) | Consolidation's git calls get a long per-call limit; a timed-out git is asked once | P2 | S | LOW | — | TODO |
-| [009](009-neutralize-role-markers-in-digest-input.md) | Text inside a transcript block cannot pass for a block or header of the digest input | P2 | S | LOW | — | TODO |
-| [010](010-create-stores-owner-only.md) | crank-mem's folders and stores are readable by their owner only | P2 | S | LOW | after 004, 005 | TODO |
-| [011](011-keep-paid-digest-on-post-model-failure.md) | A failed symbol check no longer throws away a paid digest | P2 | S | LOW | — | TODO |
-| [012](012-report-restore-failures-truthfully.md) | `restore-memory` reports a write failure at once, with its cause and the saved copy | P3 | S | LOW | — | TODO |
-| [013](013-make-release-workflow-recoverable.md) | A stalled release can be finished from GitHub without re-pushing its tag | P2 | S | LOW | — | TODO |
-| [014](014-test-self-update-failure-paths.md) | Every failure branch of `self-update` and the release check has a black-box test | P2 | M | LOW | — | TODO |
-| [015](015-cap-pre-edit-before-caller-lookup.md) | pre-edit stops looking up callers once its three-symbol cap is full | P3 | S | LOW | — | TODO |
-| [016](016-resolve-graph-seeds-in-sql.md) | Graph seeds resolve with SQL lookups instead of loading the whole graph into JS | P2 | M | MED | — (Phase B needs owner approval, see below) | TODO |
-| [017](017-share-one-sqlite-store-opener.md) | The three migrated stores share one open-and-version ladder | P3 | M | MED-HIGH | 010, 012, 016 | TODO |
-| [018](018-move-search-core-out-of-recall-cli.md) | The shared recall search functions move out of the command module | P3 | S-M | LOW | — | TODO |
+| [001](001-gate-unused-locals.md) | `bun run typecheck` fails on an unused import or local | P2 | S | LOW | — | DONE (b4ab850) |
+| [002](002-unstick-truncated-small-digests.md) | A small delta held back by an over-limit record is digested, so the position always moves | P1 | S | LOW | — | DONE (7d1bf6d, 5f1922f) |
+| [003](003-close-redaction-gaps-and-backtracking.md) | Redaction masks camelCase and `*_KEY` secrets and runs in linear time | P1 | S | LOW | — | DONE (2ffee27) |
+| [004](004-isolate-upgrade-all-failures.md) | One project's failed repair never stops `upgrade --all`; every repair takes the repair lock | P1 | S | LOW | — | DONE (74558cd, 2ecc993) |
+| [005](005-swap-vendored-hooks-atomically.md) | Re-vendoring swaps `.crank/hooks/` in place instead of deleting it first | P2 | S | LOW | — | DONE (7831199) |
+| [006](006-trust-only-crank-written-codex-hooks.md) | Codex trust is written only for hook commands crank-mem emits | P2 | S | MED | — | DONE (81f584c) |
+| [007](007-isolate-crank-mem-from-project-dotenv.md) | A project's `.env` and `bunfig.toml` stay out of crank-mem's bun processes | P1 | M | MED | 006 | DONE (68b4202) |
+| [008](008-give-consolidation-real-git-budget.md) | Consolidation's git calls get a long per-call limit; a timed-out git is asked once | P2 | S | LOW | — | DONE (f5098aa) |
+| [009](009-neutralize-role-markers-in-digest-input.md) | Text inside a transcript block cannot pass for a block or header of the digest input | P2 | S | LOW | — | DONE (41c8166) |
+| [010](010-create-stores-owner-only.md) | crank-mem's folders and stores are readable by their owner only | P2 | S | LOW | after 004, 005 | DONE (30895fb) |
+| [011](011-keep-paid-digest-on-post-model-failure.md) | A failed symbol check no longer throws away a paid digest | P2 | S | LOW | — | DONE (19f1c4e) |
+| [012](012-report-restore-failures-truthfully.md) | `restore-memory` reports a write failure at once, with its cause and the saved copy | P3 | S | LOW | — | DONE (f618cba) |
+| [013](013-make-release-workflow-recoverable.md) | A stalled release can be finished from GitHub without re-pushing its tag | P2 | S | LOW | — | DONE (ca8c559); live manual-run check owed at the next release |
+| [014](014-test-self-update-failure-paths.md) | Every failure branch of `self-update` and the release check has a black-box test | P2 | M | LOW | — | DONE (0c24a43) |
+| [015](015-cap-pre-edit-before-caller-lookup.md) | pre-edit stops looking up callers once its three-symbol cap is full | P3 | S | LOW | — | DONE (142c1fd) |
+| [016](016-resolve-graph-seeds-in-sql.md) | Graph seeds resolve with SQL lookups instead of loading the whole graph into JS | P2 | M | MED | — (Phase B needs owner approval, see below) | DONE, Phase A only (ed4dfa7, d23f904) |
+| [017](017-share-one-sqlite-store-opener.md) | The three migrated stores share one open-and-version ladder | P3 | M | MED-HIGH | 010, 012, 016 | DONE (c931792…1e9d16d) |
+| [018](018-move-search-core-out-of-recall-cli.md) | The shared recall search functions move out of the command module | P3 | S-M | LOW | — | DONE (6e71225) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
