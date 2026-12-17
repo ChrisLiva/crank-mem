@@ -16,15 +16,15 @@ import {
   type SkippedEdit,
 } from "./bullet-store.ts";
 import {
-  openForRead,
-  sqliteModule,
-  unreadableOr,
+  openVersionedForWrite,
+  readVersioned,
   userVersion,
+  versionOf,
   type StoreRead,
 } from "./store-open.ts";
 import { dailyUpkeep } from "./store-upkeep.ts";
 import { transaction } from "./transaction.ts";
-import { crankHome, createPrivateFile } from "./user-state.ts";
+import { crankHome } from "./user-state.ts";
 
 // The user's preferences: <crank home>/preferences.db, one SQLite file shared by every project of
 // that home, holding the bullet tables with the one kind `user_preference`.
@@ -38,17 +38,7 @@ export function preferencesPath(home?: string): string {
 
 /** The store's `user_version`; null when there is no store or it cannot be read. */
 export function preferencesVersion(home?: string): number | null {
-  const mod = sqliteModule();
-  if (!mod) return null;
-  let db: sqlite.DatabaseSync | null = null;
-  try {
-    db = openForRead(mod, preferencesPath(home));
-    return db === null ? null : userVersion(db);
-  } catch {
-    return null;
-  } finally {
-    db?.close();
-  }
+  return versionOf(preferencesPath(home));
 }
 
 export type PreferencesReader = {
@@ -77,50 +67,26 @@ export function readPreferencesSync<T>(
   fn: (p: PreferencesReader) => T,
   home?: string,
 ): StoreRead<T> {
-  const mod = sqliteModule();
-  if (!mod) return { status: "unreadable" };
-  let db: sqlite.DatabaseSync | null = null;
-  try {
-    db = openForRead(mod, preferencesPath(home));
-    if (db === null) return { status: "missing" };
-    const v = userVersion(db);
-    if (v !== PREFERENCES_SCHEMA_VERSION) {
-      return { status: v === 0 ? "missing" : v > PREFERENCES_SCHEMA_VERSION ? "newer" : "older" };
-    }
-    const open = db;
-    return {
-      status: "open",
-      value: fn({
-        liveBullets: () => liveBullets(open),
-        bulletsById: (ids) => bulletsById(open, ids),
-        searchBullets: (query) => searchBullets(open, query),
-      }),
-    };
-  } catch (err) {
-    // An open that fails reads as unreadable; `fn` throwing anything but a SQLite error is a bug.
-    if (db === null) return { status: "unreadable" };
-    return unreadableOr(err);
-  } finally {
-    db?.close();
-  }
+  return readVersioned(preferencesPath(home), { current: PREFERENCES_SCHEMA_VERSION }, (db) =>
+    fn({
+      liveBullets: () => liveBullets(db),
+      bulletsById: (ids) => bulletsById(db, ids),
+      searchBullets: (query) => searchBullets(db, query),
+    }),
+  );
 }
 
 /** The preferences store opened to write, created or migrated first; the caller closes it. */
 export function openPreferencesForWrite(home?: string): PreferencesWrite {
-  const mod = sqliteModule();
-  if (!mod) return { status: "unreadable" };
   const file = preferencesPath(home);
-  let db: sqlite.DatabaseSync | undefined;
+  const opened = openVersionedForWrite(file, {
+    current: PREFERENCES_SCHEMA_VERSION,
+    busyMs: 10000,
+  });
+  if (opened.status === "newer") return { status: "newer" };
+  if (opened.status === "failed") return { status: "unreadable" };
+  const { db: open, version: v } = opened;
   try {
-    createPrivateFile(file);
-    db = new mod.DatabaseSync(file, { timeout: 10000 });
-    const v = userVersion(db);
-    if (v > PREFERENCES_SCHEMA_VERSION) {
-      db.close();
-      return { status: "newer" };
-    }
-    if (v === 0) db.exec("PRAGMA journal_mode=WAL");
-    const open = db;
     const migratedFrom = v === PREFERENCES_SCHEMA_VERSION ? null : migrate(open);
     if (migratedFrom === "newer") {
       open.close();
@@ -140,7 +106,7 @@ export function openPreferencesForWrite(home?: string): PreferencesWrite {
       },
     };
   } catch {
-    db?.close();
+    open.close();
     return { status: "unreadable" };
   }
 }
