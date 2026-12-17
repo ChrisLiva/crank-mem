@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f .crank/hooks/session-start.ts ] || bun .crank/hooks/session-start.ts",
+            "command": "[ ! -f .crank/hooks/session-start.ts ] || bun --no-env-file --config=/dev/null .crank/hooks/session-start.ts",
             "timeout": 10
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f .crank/hooks/post-write.ts ] || bun .crank/hooks/post-write.ts",
+            "command": "[ ! -f .crank/hooks/post-write.ts ] || bun --no-env-file --config=/dev/null .crank/hooks/post-write.ts",
             "timeout": 10
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f .crank/hooks/pre-edit.ts ] || bun .crank/hooks/pre-edit.ts",
+            "command": "[ ! -f .crank/hooks/pre-edit.ts ] || bun --no-env-file --config=/dev/null .crank/hooks/pre-edit.ts",
             "timeout": 10
           }
         ]
