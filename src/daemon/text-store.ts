@@ -3,11 +3,15 @@ import type * as sqlite from "node:sqlite";
 import { samePosition, type OwnSession, type Position } from "../hooks/lib/memory.ts";
 import { isBusy } from "../hooks/lib/code-db.ts";
 import { sessionTextSwitch, setSessionText } from "../hooks/lib/config.ts";
-import { openForRead, unreadableOr, userVersion, type StoreRead } from "../hooks/lib/store-open.ts";
+import {
+  openVersionedForWrite,
+  readVersioned,
+  userVersion,
+  type StoreRead,
+} from "../hooks/lib/store-open.ts";
 import { storeDir } from "../hooks/lib/owner.ts";
 import { isDamaged } from "../hooks/lib/store-upkeep.ts";
 import { transaction } from "../hooks/lib/transaction.ts";
-import { createPrivateFile } from "../hooks/lib/user-state.ts";
 import {
   PASSAGES_DDL,
   clearPassages,
@@ -143,20 +147,14 @@ export function failedOpen(err: unknown): "busy" | "damaged" | "unreadable" {
  * the lock for `busyMs`, and nothing is deleted.
  */
 export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite {
-  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
-  if (!mod) return { status: "unreadable" };
-  let db: sqlite.DatabaseSync | undefined;
+  const opened = openVersionedForWrite(sessionTextPath(root), {
+    current: SCHEMA_VERSION,
+    busyMs,
+  });
+  if (opened.status === "newer") return { status: "newer" };
+  if (opened.status === "failed") return { status: failedOpen(opened.error) };
+  const { db: open, version: v } = opened;
   try {
-    const file = sessionTextPath(root);
-    createPrivateFile(file);
-    db = new mod.DatabaseSync(file, { timeout: busyMs });
-    const v = userVersion(db);
-    if (v > SCHEMA_VERSION) {
-      db.close();
-      return { status: "newer" };
-    }
-    if (v === 0) db.exec("PRAGMA journal_mode=WAL");
-    const open = db;
     if (v < SCHEMA_VERSION && migrate(open) === "newer") {
       open.close();
       return { status: "newer" };
@@ -191,7 +189,7 @@ export function openTextForWrite(root: string, busyMs = TEXT_BUSY_MS): TextWrite
       },
     };
   } catch (err) {
-    db?.close();
+    open.close();
     return { status: failedOpen(err) };
   }
 }
@@ -321,22 +319,7 @@ function readAt<T>(
   fn: (db: sqlite.DatabaseSync) => T,
   minVersion: number,
 ): StoreRead<T> {
-  const mod = process.getBuiltinModule("node:sqlite") as typeof sqlite | undefined;
-  if (!mod) return { status: "unreadable" };
-  let db: sqlite.DatabaseSync | null = null;
-  try {
-    db = openForRead(mod, sessionTextPath(root));
-    if (db === null) return { status: "missing" };
-    const v = userVersion(db);
-    if (v === 0) return { status: "missing" };
-    if (v < minVersion) return { status: "older" };
-    if (v > SCHEMA_VERSION) return { status: "newer" };
-    return { status: "open", value: fn(db) };
-  } catch (err) {
-    return db === null ? { status: "unreadable" } : unreadableOr(err);
-  } finally {
-    db?.close();
-  }
+  return readVersioned(sessionTextPath(root), { current: SCHEMA_VERSION, minVersion }, fn);
 }
 
 /** Every session's coverage in the project's `sessions.db`, from a file at any version this code knows. */
