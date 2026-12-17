@@ -137,3 +137,74 @@ describe("redact leaves near-misses alone", () => {
     expect(redact(once)).toBe(once);
   });
 });
+
+// A fake value; no real secret has this shape.
+const V = "abcdEFGH1234zzzz";
+
+describe("redact catches camelCase, *_KEY and newer vendor shapes", () => {
+  test.each([
+    ["Stripe webhook", "whsec_" + "a1".repeat(16)],
+    ["Google OAuth client secret", "GOCSPX-" + "a1".repeat(14)],
+    ["Google OAuth access token", "ya29." + "a1".repeat(30)],
+    ["Slack app-level", "xapp-" + "1-" + "A0123456789-" + "0123456789012-" + "abcdef"],
+  ])("%s", (_vendor, sample) => {
+    expect(redact(`x ${sample} y`)).toBe("x [redacted] y");
+  });
+
+  test.each([
+    [`accessToken: ${V}`, "accessToken: [redacted]"],
+    [`"refreshToken": "${V}"`, '"refreshToken": "[redacted]"'],
+    [`myAccessToken: ${V}`, "myAccessToken: [redacted]"],
+    [`SECRET_KEY_BASE=${V}`, "SECRET_KEY_BASE=[redacted]"],
+    [`SESSION_KEY=${V}`, "SESSION_KEY=[redacted]"],
+    [`ENCRYPTION_KEY=${V}`, "ENCRYPTION_KEY=[redacted]"],
+    [`SIGNING_KEY=${V}`, "SIGNING_KEY=[redacted]"],
+    [`APP_KEY=${V}`, "APP_KEY=[redacted]"],
+    [`"SecretAccessKey": "${V}"`, '"SecretAccessKey": "[redacted]"'],
+    [`"SessionToken": "${V}"`, '"SessionToken": "[redacted]"'],
+    [`privateKey: ${V}`, "privateKey: [redacted]"],
+    [`secretKey=${V}`, "secretKey=[redacted]"],
+    [`DB_PASS=${V}`, "DB_PASS=[redacted]"],
+    [`AccountKey=${V};EndpointSuffix=core`, "AccountKey=[redacted];EndpointSuffix=core"],
+    [`SharedAccessKey=${V}`, "SharedAccessKey=[redacted]"],
+    [`//registry.npmjs.org/:_authToken=${V}`, "//registry.npmjs.org/:_authToken=[redacted]"],
+    [`redis://:${V}@cache:6379`, "redis://:[redacted]@cache:6379"],
+  ])("%j", (input, expected) => {
+    expect(redact(input)).toBe(expected);
+  });
+
+  test.each([
+    "keyboard: us",
+    "monkey = 3",
+    "tokenizer: bpe",
+    "passthrough: true",
+    "pass = 3",
+    "bypass=1",
+    "compass=north",
+    "primary_key = id",
+    "sort_key: name",
+    "cache_key = k",
+    "foreign_key=user_id",
+    "key = 3",
+    "access_key_id: AKID",
+    "api_key_id: 5",
+    "maxTokens: 4096",
+    "refreshTokenTtl=30",
+    "sessionKeyLength = 32",
+    "see http://host:8080/x@y",
+  ])("leaves %j alone", (input) => {
+    expect(redact(input)).toBe(input);
+  });
+
+  // 200 ms is about 50 times what a linear pass took on a laptop (about 4 ms), so a
+  // slow CI machine or a loaded parallel lane still passes, while the old quadratic
+  // patterns (about 3 s per chain) fail.
+  test("a 210,000-character joined run redacts in linear time", () => {
+    for (const sep of ["-", ".", "+", "_"]) {
+      const chain = `ab${sep}`.repeat(70_000);
+      const started = performance.now();
+      redact(chain);
+      expect(performance.now() - started).toBeLessThan(200);
+    }
+  });
+});

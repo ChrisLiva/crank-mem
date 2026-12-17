@@ -13,10 +13,14 @@ const VENDOR_TOKENS: RegExp[] = [
   /\bgithub_pat_[A-Za-z0-9_]{22,}/g,
   /\bsk-[A-Za-z0-9_-]{20,}/g, // OpenAI legacy and project keys, and Anthropic sk-ant-
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
+  /\bxapp-\d-[A-Za-z0-9-]{10,}/g,
   /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9_/-]+/g,
   /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
   /\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}/g,
+  /\bwhsec_[A-Za-z0-9]{24,}/g,
   /\bAIza[A-Za-z0-9_-]{35}/g,
+  /\bGOCSPX-[A-Za-z0-9_-]{24,}/g,
+  /\bya29\.[A-Za-z0-9_-]{20,}/g,
   /\bglpat-[A-Za-z0-9_-]{20,}/g,
   /\bhf_[A-Za-z0-9]{34,}/g,
   /\bnpm_[A-Za-z0-9]{36,}/g,
@@ -35,10 +39,11 @@ const PEM =
 // Each keeps group 1 (the key and its punctuation) and masks group 2 (the value).
 // A quoted value runs to its closing quote, a backslash or the end of the line; an
 // unquoted one runs to the next whitespace, quote, backslash, comma or semicolon.
-// Only password, passwd, passphrase and secret take a prefix with no separator (PGPASSWORD).
+// A key starts after any character but a letter or digit, so camelCase and _-joined names
+// match while a word that only contains a keyword (xtoken) does not.
 const KEYED_VALUES: RegExp[] = [
-  /\b((?:[a-z0-9]+[_-])*(?:[a-z0-9]*(?:password|passwd|passphrase|secret)|pwd|private_key|api_key|apikey|api-key|access_token|auth_token|token|aws_secret_access_key|aws_session_token)(?:[_-]key)?\b\\?["']?\s*[:=]\s*\\?["']?)((?<=")[^"\\\r\n]+|(?<=')[^'\\\r\n]+|[^\s"'\\,;]+)/gi,
-  /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)([^\s@/]+)(?=@)/gi,
+  /(?<![a-z0-9])((?:[a-z0-9]*(?:password|passwd|passphrase|secret)|(?<=[_-])pass|pwd|token|secret[_-]?key[_-]?base|[a-z0-9]*(?:access|refresh|auth|session)[_-]?token|[a-z0-9]*(?:api|private|secret|session|encryption|signing|app|master|account|shared[_-]?access|secret[_-]?access)[_-]?key|aws_secret_access_key|aws_session_token)(?:[_-]key)?\b\\?["']?\s*[:=]\s*\\?["']?)((?<=")[^"\\\r\n]+|(?<=')[^'\\\r\n]+|[^\s"'\\,;]+)/gi,
+  /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:)([^\s@/]+)(?=@)/gi,
   /\b(authorization\s*:\s*(?:(?:bearer|basic|token|digest)\s+)?)([^\s"'\\,;]+)/gi,
 ];
 
