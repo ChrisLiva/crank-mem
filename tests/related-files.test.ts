@@ -247,3 +247,18 @@ test("a file seed adds the files whose calls reach it or that it calls", () => {
     { path: "src/c.ts", weight: 0.5 },
   ]);
 });
+
+test("a text with no seeding term reads nothing and seeds nothing", () => {
+  expect(rel(G, "plain words only")).toEqual(E);
+});
+
+test("a symbol term matches its name in any ASCII case", () => {
+  const root = project({ "a.ts": { declares: ["fetchUserData"] } });
+  expect(rel(root, "look at FetchUserdata").seeds).toEqual(["a.ts"]);
+  expect(rel(root, "look at fetchUserDATA").seeds).toEqual(["a.ts"]);
+});
+
+test("a non-ASCII symbol term still seeds its file", () => {
+  const root = project({ "b.ts": { declares: ["Ärger_x"] } });
+  expect(rel(root, "ärger_x").seeds).toEqual(["b.ts"]);
+});
