@@ -257,10 +257,13 @@ const BLOCK_MARKERS = {
 
 /** The names a line of the digest input starts with: the block markers and the input headers. */
 const INPUT_MARKERS = [...Object.values(BLOCK_MARKERS), ...Object.values(INPUT_HEADERS)];
+/** One whitespace, control or format (invisible) character that does not end the line. */
+const GAP = "(?:(?![\\n\\r\\u2028\\u2029])[\\s\\p{Cc}\\p{Cf}])";
+const MARKER_NAMES = INPUT_MARKERS.map((name) => name.replaceAll(" ", `${GAP}+`)).join("|");
 // A body line that starts like a marker would read to the digest model as a block or header of its own,
-// even when indented with any run of whitespace, control or format (invisible) characters.
+// even when such characters indent it, follow its bracket, part its words or end its name.
 const FORGED_MARKER = new RegExp(
-  `^((?:(?![\\n\\r\\u2028\\u2029])[\\s\\p{Cc}\\p{Cf}])*)\\[(?=(?:${INPUT_MARKERS.join("|")})[\\] ])`,
+  `^(${GAP}*)\\[(?=${GAP}*(?:${MARKER_NAMES})(?:${GAP}|\\]))`,
   "gimu",
 );
 
