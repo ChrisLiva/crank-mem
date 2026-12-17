@@ -303,6 +303,33 @@ describe("pre-edit push", () => {
     ]);
   }, 60_000);
 
+  test("symbols past the cap are not looked up, and an uncalled one before it takes no room", () => {
+    const mix = graphProject({
+      "src/mix.ts": ["u0", "f1", "f2", "f3", "u4", "f5"]
+        .map((n, i) => `export function ${n}() { return ${i}; }\n`)
+        .join(""),
+      "src/use.ts": `import { f1, f2, f3, f5 } from "./mix";\nexport function use() {\n  f1();\n  f2();\n  f3();\n  f5();\n}\n`,
+    });
+    const old = fs.readFileSync(path.join(mix, "src/mix.ts"), "utf-8");
+    const run = edit(mix, makeCrankHome(), "src/mix.ts", old);
+    expect(run.status).toBe(0);
+    const symbols = pushes(mix).at(-1)!.symbols;
+    expect(
+      symbols.map((s: { name: string; arm: string | null; skip: string | null }) => [
+        s.name,
+        s.arm !== null,
+        s.skip,
+      ]),
+    ).toEqual([
+      ["u0", false, "no-callers"],
+      ["f1", true, null],
+      ["f2", true, null],
+      ["f3", true, null],
+      ["u4", false, "over-cap"],
+      ["f5", false, "over-cap"],
+    ]);
+  }, 30_000);
+
   test("a provider method with no callers is pushed with the lines that consume its rpc", () => {
     const rpcRoot = rpcProject();
     buildGraph(rpcRoot);

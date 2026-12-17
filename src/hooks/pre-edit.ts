@@ -239,7 +239,7 @@ function armOf(session: string, rel: string, qualified: string): "shown" | "sile
   return (digest[0]! & 1) === 0 ? "shown" : "silent";
 }
 
-/** Each touched symbol's decision; the first `room` with something to show take an arm, the rest are over the cap. `room` is what MAX_SYMBOLS leaves for the whole hook call. */
+/** Each touched symbol's decision; the first `room` with something to show take an arm, and once they have, the rest read over-cap without a caller lookup. `room` is what MAX_SYMBOLS leaves for the whole hook call. */
 function planSymbols(
   db: sqlite.DatabaseSync,
   edit: Edit,
@@ -252,9 +252,10 @@ function planSymbols(
     const key = `edit:${edit.abs}#${row.qualified}`;
     const none = { name: row.qualified, arm: null, files: [], key, text: null };
     if (seen.includes(key)) return { ...none, skip: "seen" };
+    if (reached >= room) return { ...none, skip: "over-cap" };
     const push = pushOf(db, edit.root, row, edit.rel);
     if (push === null) return { ...none, skip: "no-callers" };
-    if (++reached > room) return { ...none, skip: "over-cap" };
+    reached++;
     const arm = armOf(edit.session, edit.rel, row.qualified);
     return {
       ...none,
