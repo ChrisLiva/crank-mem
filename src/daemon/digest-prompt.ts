@@ -6,6 +6,7 @@ import {
   type ProposalKind,
 } from "../hooks/lib/wire.ts";
 import type { ModelRequest } from "./gateway.ts";
+import { escapeMarkers } from "./transcript.ts";
 
 export type Digest = {
   observations: {
@@ -177,9 +178,10 @@ export function digestRequest(
     previous === null
       ? ""
       : "[PRIOR SUMMARY]\n" +
-        SUMMARY_KEYS.map((key) => `${key}: ${previous[key]}\n`).join("") +
+        SUMMARY_KEYS.map((key) => `${key}: ${escapeMarkers(previous[key])}\n`).join("") +
         "\n";
-  const cerebrum = context.cerebrum === null ? "" : `[CEREBRUM]\n${context.cerebrum}\n\n`;
+  const cerebrum =
+    context.cerebrum === null ? "" : `[CEREBRUM]\n${escapeMarkers(context.cerebrum)}\n\n`;
   const projects =
     context.projects === null
       ? ""

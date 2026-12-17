@@ -257,8 +257,13 @@ const FORGED_MARKER = new RegExp(
   "gimu",
 );
 
+/** `text` with each line that starts like a digest-input marker escaped, so no inserted value can forge a block or header. */
+export function escapeMarkers(text: string): string {
+  return text.replace(FORGED_MARKER, "$1\\[");
+}
+
 function clean(text: string): string {
-  return redact(stripBlocks(text)).replace(FORGED_MARKER, "$1\\[");
+  return escapeMarkers(redact(stripBlocks(text)));
 }
 
 function cut(text: string, max: number): string {
