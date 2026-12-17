@@ -22,7 +22,7 @@ import {
   type UpdateStatus,
 } from "../hooks/lib/wire.ts";
 import { EMBED_MODEL } from "../daemon/embedder.ts";
-import { queryVector } from "./recall.ts";
+import { queryVector } from "./recall-search.ts";
 import { projectName } from "../hooks/lib/owner.ts";
 import { installedStores } from "../hooks/lib/registry.ts";
 import { readUntouched } from "../hooks/lib/untouched.ts";

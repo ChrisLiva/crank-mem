@@ -23,7 +23,7 @@ import {
 } from "./helpers.ts";
 import { initedCopy } from "./release-fixtures.ts";
 import { claudeSessionStart } from "./fixtures/payloads.ts";
-import { TEXT_LINES } from "../src/cli/recall.ts";
+import { TEXT_LINES } from "../src/cli/recall-search.ts";
 import { deleteCodeDb } from "../src/hooks/lib/code-db.ts";
 import { STORE_TEXT } from "../src/hooks/lib/wire.ts";
 import { workspace } from "./workspace.ts";

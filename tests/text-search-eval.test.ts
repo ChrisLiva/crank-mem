@@ -10,7 +10,7 @@ import {
   seedSessionText,
   tempDir,
 } from "./helpers.ts";
-import { TEXT_LINES } from "../src/cli/recall.ts";
+import { TEXT_LINES } from "../src/cli/recall-search.ts";
 import { initedCopy, makeModelHome } from "./release-fixtures.ts";
 import { workspace } from "./workspace.ts";
 

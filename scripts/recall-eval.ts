@@ -7,7 +7,7 @@
 import * as fs from "node:fs";
 import type * as sqlite from "node:sqlite";
 import { openNearestProject } from "../src/cli/project.ts";
-import { queryVector } from "../src/cli/recall.ts";
+import { queryVector } from "../src/cli/recall-search.ts";
 import { readCodeDb } from "../src/hooks/lib/code-db.ts";
 import {
   memoryPath,

@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import type * as sqlite from "node:sqlite";
 import * as path from "node:path";
 import { openNearestProject } from "../src/cli/project.ts";
-import { passageLines, queryVector, TEXT_LINES } from "../src/cli/recall.ts";
+import { passageLines, queryVector, TEXT_LINES } from "../src/cli/recall-search.ts";
 import { EMBED_MODEL, embed, modelPresent, modelsDir } from "../src/daemon/embedder.ts";
 import { sessionPassages } from "../src/daemon/passages.ts";
 import { openTextForWrite, readText, type TextWriter } from "../src/daemon/text-store.ts";

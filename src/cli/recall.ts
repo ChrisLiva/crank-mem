@@ -1,12 +1,6 @@
 import * as path from "node:path";
-import { EMBED_MODEL, embed, modelPresent } from "../daemon/embedder.ts";
-import {
-  passageById,
-  searchPassages,
-  type Passage,
-  type PassageHit,
-  type PassageQuery,
-} from "../daemon/passages.ts";
+import { EMBED_MODEL, modelPresent } from "../daemon/embedder.ts";
+import { passageById, type Passage } from "../daemon/passages.ts";
 import { redact } from "../daemon/redact.ts";
 import { readText, sessionTextOn } from "../daemon/text-store.ts";
 import type { Bullet, BulletKind } from "../hooks/lib/bullet-store.ts";
@@ -33,6 +27,13 @@ import { readPreferencesSync } from "../hooks/lib/preferences-store.ts";
 import { relatedFiles } from "../hooks/lib/related-files.ts";
 import { cliActor, recordUsage, type UsageEvent } from "../hooks/lib/usage.ts";
 import { crankHome } from "../hooks/lib/user-state.ts";
+import {
+  passageLines,
+  queryVector,
+  TEXT_LINES,
+  type PassageLine,
+  type Target,
+} from "./recall-search.ts";
 import {
   isObservationType,
   type Observation,
@@ -335,9 +336,6 @@ function pairedSeeds(
   return [...paths];
 }
 
-/** A store a search reads: `name` prefixes its lines (`""` for the current project). */
-type Target = { name: string; root: string };
-
 /** Which stores a search reads (`only`, or the current and its linked ones) and the `--file` path's owner. */
 type Scope = {
   only: Target | null;
@@ -520,24 +518,6 @@ function recordSearch(
   }
 }
 
-/**
- * The query's embedding, or null when the store holds no `EMBED_MODEL` vectors or the local model
- * cannot run. It never fetches and never prints.
- */
-export async function queryVector(
-  memory: MemoryReader,
-  text: string,
-  host?: string,
-): Promise<SearchQuery["vector"]> {
-  if (!memory.hasVectors(EMBED_MODEL)) return null;
-  try {
-    const [values] = await embed([text], { remote: false, host });
-    return { model: EMBED_MODEL, values: values! };
-  } catch {
-    return null;
-  }
-}
-
 const PASSAGE_HEADING = "Session text (open one: crank-mem get <id>):";
 
 /** The heading and one `<name>#t<id> <date> <preview>` line per passage; nothing when there is none. */
@@ -547,43 +527,6 @@ function printPassages(lines: PassageLine[]): void {
   for (const line of lines) {
     console.log(`${line.name}#t${line.id} ${localDate(Date.parse(line.endTs))} ${line.preview}`);
   }
-}
-
-/** How many passage lines a plain search shows. */
-export const TEXT_LINES = 5;
-export type PassageLine = PassageHit & { name: string; root: string };
-
-/** The passages a search shows: the searched project's and its linked projects', best first, one per session. */
-export function passageLines(
-  memory: MemoryReader,
-  current: string,
-  only: Target | null,
-  query: PassageQuery,
-): PassageLine[] {
-  const targets = only
-    ? [only]
-    : [{ name: "", root: current }, ...linkedProjects(memory).filter((l) => l.root !== current)];
-  const lists = targets.map((target) => {
-    const read = readText(target.root, (db) => searchPassages(db, query));
-    return read.status === "open" ? read.value.map((hit) => ({ ...hit, ...target })) : [];
-  });
-  // Each project's lines keep their order; a rank in one project says nothing about a rank in another, so the
-  // next line comes from the project whose next passage has the highest `strength`, the current project on a
-  // tie. `strength` favours the project with more passages.
-  const lines: PassageLine[] = [];
-  const seen = new Set<string>();
-  while (lines.length < query.limit) {
-    const next = lists
-      .filter((list) => list.length > 0)
-      .reduce<PassageLine[] | null>(
-        (best, list) => (best && best[0]!.strength >= list[0]!.strength ? best : list),
-        null,
-      );
-    if (!next) break;
-    const line = next.shift()!;
-    if (!seen.has(line.sessionId) && seen.add(line.sessionId)) lines.push(line);
-  }
-  return lines;
 }
 
 type Handle = NonNullable<ReturnType<typeof parseHandle>>;
