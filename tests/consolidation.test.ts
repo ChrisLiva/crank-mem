@@ -15,17 +15,14 @@ import {
   git,
   gitCommit,
   gitCommitAt,
-  hookContext,
   makeCrankHome,
   readRecord,
   runCli,
   runHook,
   seedBullets,
   seedMemory,
-  seedPreferences,
   temps,
   userRecord,
-  waitFor,
 } from "./helpers.ts";
 import {
   type FakeScenario,
@@ -37,7 +34,6 @@ import {
   laterRecords,
   rerun,
   search,
-  spawnJob,
   stop,
 } from "./fake-claude.ts";
 import {

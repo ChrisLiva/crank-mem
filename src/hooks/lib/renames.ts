@@ -1,6 +1,5 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type * as sqlite from "node:sqlite";
 import { readRepoHead, runGit } from "./activity.ts";
 import { isBusy, openCodeDb, readCodeDb } from "./code-db.ts";
 import { isCommit } from "./identity.ts";

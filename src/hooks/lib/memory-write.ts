@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import type * as sqlite from "node:sqlite";
 import { applyBulletEdits, unlandedProposals, type SkippedEdit } from "./bullet-store.ts";
 import { STAMPED_DATE } from "./bullets.ts";
-import type { DigestInput, Memory, NewObservation, Position, SessionKey } from "./memory.ts";
+import type { DigestInput, Memory, Position, SessionKey } from "./memory.ts";
 import { one, position } from "./memory-read.ts";
 import { transaction } from "./transaction.ts";
 import { dailyUpkeep } from "./store-upkeep.ts";

@@ -10,7 +10,6 @@ import {
   makeCrankHome,
   makeCrankProject,
   runHook,
-  setMtime,
   spoolEntry,
   spoolFiles,
 } from "./helpers.ts";
@@ -26,8 +25,6 @@ import {
 const STOP = "src/hooks/stop.ts";
 const SESSION_END = "src/hooks/session-end.ts";
 const TRANSCRIPT = "/x/abc-1.jsonl";
-// Any time after the files were written: cerebrum is fresher than all of them.
-const FRESH = Date.now() + 1_000_000_000;
 
 function entryFile(home: string, stem = "abc-1"): string {
   return path.join(home, "spool", `${stem}.json`);
